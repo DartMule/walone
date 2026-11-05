@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'dart:ui' show ImageByteFormat;
@@ -21,7 +22,20 @@ import 'package:walone/features/music/presentation/music_page.dart';
 import 'media_fakes.dart';
 
 class PlaylistProcess extends FakeProcess {
-  PlaylistProcess({this.artist = 'Автор', this.artists, this.metadataError});
+  PlaylistProcess({
+    this.artist = 'Автор',
+    this.artists,
+    this.metadataError,
+    this.searchResults,
+    this.soundcloudTracks = const {},
+    this.unavailable = const {},
+    this.failedDownloads = const {},
+  });
+  final List<Map<String, dynamic>>? searchResults;
+  final Map<String, Map<String, dynamic>> soundcloudTracks;
+  final Set<String> unavailable;
+  final Set<String> failedDownloads;
+  final downloadedIDs = <String>[];
   final String artist;
   final List<String>? artists;
   final Object? metadataError;
@@ -57,14 +71,30 @@ class PlaylistProcess extends FakeProcess {
     }
     if (arguments.contains('--dump-single-json')) {
       calls.add(arguments);
-      if (arguments.last.startsWith('ytsearch')) {
+      if (arguments.last.startsWith('scsearch')) {
         return jsonEncode({
-          'entries': [
-            {'id': 'abcdefghij0', 'title': 'Автор — Песня', 'duration': 10},
-          ],
+          'entries':
+              searchResults ??
+              [
+                {
+                  'id': '100',
+                  'title': 'Автор — Песня',
+                  'duration': 10,
+                  'uploader': artist,
+                  if (artists != null) 'artists': artists,
+                },
+              ],
         });
       }
       if (arguments.contains('--flat-playlist')) {
+        if (arguments.last.endsWith('/tracks')) {
+          return jsonEncode({
+            'title': 'Исполнитель (Tracks)',
+            'entries': [
+              for (final id in soundcloudTracks.keys) {'id': id},
+            ],
+          });
+        }
         return jsonEncode({
           'title': 'Список',
           'entries': [
@@ -73,11 +103,16 @@ class PlaylistProcess extends FakeProcess {
         });
       }
       if (metadataError case final error?) throw error;
-      final id = Uri.parse(arguments.last).queryParameters['v']!;
-      final index = int.parse(id.substring(10));
+      final url = Uri.parse(arguments.last);
+      final soundcloud = url.host == 'api.soundcloud.com';
+      final id = soundcloud ? url.pathSegments.last : url.queryParameters['v']!;
+      if (unavailable.contains(id)) throw StateError('Запись недоступна');
+      if (soundcloudTracks[id] case final track?) return jsonEncode(track);
+      final index = soundcloud ? 0 : int.parse(id.substring(10));
       return jsonEncode({
         'id': id,
         'track': 'Песня',
+        'title': 'Песня',
         'artist': artist,
         if (artists != null) 'artists': artists,
         'duration': 10 + index,
@@ -85,6 +120,13 @@ class PlaylistProcess extends FakeProcess {
     }
     if (tool != 'ffmpeg') {
       calls.add(arguments);
+      final info = jsonDecode(
+        await File(arguments[arguments.indexOf('--load-info-json') + 1])
+            .readAsString(),
+      );
+      final id = info['id'] as String;
+      downloadedIDs.add(id);
+      if (failedDownloads.contains(id)) throw StateError('Загрузка недоступна');
       await File(p.join(directory.path, 'source.m4a')).writeAsString('10');
       return '';
     }
@@ -109,9 +151,85 @@ class InterruptedSpotifyProcess extends PlaylistProcess {
     bool capture = false,
   }) async {
     if (arguments.contains('--dump-single-json') &&
-        arguments.last.startsWith('https://www.youtube.com/watch') &&
+        arguments.last.startsWith('https://api.soundcloud.com/tracks/') &&
         ++metadataCalls == 2) {
-      throw YoutubeAccessRequired('Не удалось прочитать cookies браузера');
+      throw ImportRateLimited();
+    }
+    return super.run(
+      tool,
+      arguments,
+      directory,
+      timeout: timeout,
+      capture: capture,
+    );
+  }
+}
+
+class TemporarySoundcloudProcess extends PlaylistProcess {
+  TemporarySoundcloudProcess({
+    this.failures = 2,
+    this.permanent = false,
+    this.cancelDuringWait = false,
+    this.stage = 'download',
+    this.failure,
+  }) : super(
+         soundcloudTracks: const {
+           '100': {
+             'id': '100',
+             'title': 'Песня',
+             'artist': 'Автор',
+             'duration': 10,
+           },
+         },
+       );
+  final String stage;
+  final Object? failure;
+  final int failures;
+  final bool permanent;
+  final bool cancelDuringWait;
+  int attempts = 0;
+  final waits = <Duration>[];
+
+  @override
+  Future<void> wait(Duration duration) async {
+    waits.add(duration);
+    if (cancelDuringWait) cancel();
+    check();
+  }
+
+  @override
+  Future<String> run(
+    String tool,
+    List<String> arguments,
+    Directory directory, {
+    Duration timeout = const Duration(minutes: 60),
+    bool capture = false,
+  }) async {
+    final failingStage = switch (stage) {
+      'catalog' =>
+        arguments.contains('--flat-playlist') &&
+            arguments.last.endsWith('/tracks'),
+      'metadata' =>
+        arguments.contains('--dump-single-json') &&
+            arguments.last.startsWith('https://api.soundcloud.com/tracks/'),
+      'search' => arguments.last.startsWith('scsearch'),
+      _ => arguments.contains('--load-info-json'),
+    };
+    if (failingStage && ++attempts <= failures) {
+      // Оставшийся после обрыва файл не должен испортить следующую попытку.
+      if (stage == 'download') {
+        await File(p.join(directory.path, 'source.m4a'))
+            .writeAsString('partial');
+      }
+      if (permanent) throw StateError('Запись недоступна');
+      if (failure case final error?) throw error;
+      throw ImportTemporaryFailure('Сервис не ответил вовремя');
+    }
+    if (arguments.contains('--load-info-json')) {
+      expect(
+        await File(p.join(directory.path, 'source.m4a')).exists(),
+        isFalse,
+      );
     }
     return super.run(
       tool,
@@ -182,6 +300,443 @@ void main() {
       () => MusicLink.detect('https://youtube.com/playlist?list=bad'),
       throwsFormatException,
     );
+  });
+
+  test('Профиль SoundCloud нормализуется в загрузки без репостов', () {
+    for (final path in [
+      'artist',
+      'artist/',
+      'artist/tracks',
+      'artist/tracks/',
+    ]) {
+      final link = MusicLink.detect(
+        'https://soundcloud.com/$path?utm_source=test',
+      );
+      expect(link.url, 'https://soundcloud.com/artist/tracks');
+      expect(link.playlist, isTrue);
+    }
+    expect(
+      MusicLink.detect('https://soundcloud.com/artist/track').playlist,
+      isFalse,
+    );
+    expect(
+      MusicLink.detect('https://soundcloud.com/artist/sets/album').playlist,
+      isTrue,
+    );
+    for (final path in [
+      'artist/likes',
+      'artist/reposts',
+      'search',
+      'discover',
+      'artist/sets',
+      'artist/track/extra',
+    ]) {
+      expect(
+        () => MusicLink.detect('https://soundcloud.com/$path'),
+        throwsFormatException,
+      );
+    }
+  });
+
+  for (final (failures, permanent, cancel, expectedAttempts, successful) in [
+    (2, false, false, 3, true),
+    (10, false, false, 3, false),
+    (2, true, false, 1, false),
+    (2, false, true, 1, false),
+  ]) {
+    test(
+      'SoundCloud повтор: ошибок $failures, постоянная $permanent, отмена $cancel',
+      () async {
+        final worker = TemporarySoundcloudProcess(
+          failures: failures,
+          permanent: permanent,
+          cancelDuringWait: cancel,
+        );
+        final importer = ImportCubit(
+          music,
+          FakeVkSession(root),
+          toolFinder: (name) async => name,
+          workerFactory: () => worker,
+          spotifyPlaylistLoader: PlaylistProcess.catalog,
+        );
+        addTearDown(importer.close);
+        await importer.remote(
+          ImportProvider.spotify,
+          'https://open.spotify.com/playlist/1234567890123456789012',
+        );
+        expect(worker.attempts, expectedAttempts);
+        expect(repository.library.tracks, hasLength(successful ? 1 : 0));
+        if (successful) expect(importer.state.error, isNull);
+        if (cancel) expect(importer.state.error, contains('Импорт отменён'));
+        if (!permanent && !cancel) {
+          expect(worker.waits, [
+            const Duration(seconds: 1),
+            const Duration(seconds: 2),
+          ]);
+        }
+      },
+    );
+  }
+
+  test('Подготовка трека повторяется при TimeoutException', () async {
+    final worker = TemporarySoundcloudProcess(
+      failure: TimeoutException('Ожидание ответа'),
+    );
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    await importer.remote(
+      ImportProvider.soundcloud,
+      'https://soundcloud.com/artist',
+    );
+    expect(importer.state.error, isNull);
+    expect(worker.attempts, 3);
+    expect(repository.library.tracks, hasLength(1));
+  });
+
+  for (final stage in ['catalog', 'metadata', 'download', 'search']) {
+    test(
+      'Повтор $stage сохраняет трек через настоящий импорт коллекции',
+      () async {
+        final worker = TemporarySoundcloudProcess(stage: stage);
+        final importer = ImportCubit(
+          music,
+          FakeVkSession(root),
+          toolFinder: (name) async => name,
+          workerFactory: () => worker,
+          spotifyPlaylistLoader: PlaylistProcess.catalog,
+        );
+        addTearDown(importer.close);
+        await importer.remote(
+          stage == 'search'
+              ? ImportProvider.spotify
+              : ImportProvider.soundcloud,
+          stage == 'search'
+              ? 'https://open.spotify.com/playlist/1234567890123456789012'
+              : 'https://soundcloud.com/artist',
+          limit: 0,
+        );
+        expect(importer.state.error, isNull);
+        expect(worker.attempts, 3);
+        expect(repository.library.tracks, hasLength(1));
+        expect(repository.library.playlists.single.trackIDs, hasLength(1));
+      },
+    );
+  }
+
+  test('SoundCloud: профиль и точность важнее прослушиваний', () {
+    final song = {'name': 'Песня', 'artist': 'Автор', 'duration': 180};
+    final ranked = rankedSpotifyMatches(song, [
+      {
+        'id': '1',
+        'title': 'Автор — Песня',
+        'duration': 180,
+        'uploader': 'Перезалив',
+        'view_count': 1000000,
+      },
+      {
+        'id': '2',
+        'title': 'Песня',
+        'artists': ['Автор'],
+        'duration': 180,
+        'uploader': 'Автор',
+        'view_count': 10,
+      },
+      {
+        'id': '3',
+        'title': 'Песня',
+        'artist': 'Автор',
+        'duration': 180,
+        'uploader': 'Автор',
+        'view_count': 100,
+      },
+      {
+        'id': '4',
+        'title': 'Песня',
+        'artist': 'Автор',
+        'duration': 180,
+        'uploader': 'Автор',
+      },
+      {
+        'id': '5',
+        'title': 'Песня',
+        'artist': 'Автор',
+        'duration': 181,
+        'uploader': 'Автор',
+        'view_count': 10000000,
+      },
+    ]);
+    expect(ranked.map((r) => r['id']), ['3', '2', '4', '5', '1']);
+    expect(
+      rankedSpotifyMatches(song, [
+        {'id': '6', 'title': 'Автор — Песня', 'duration': 180},
+        {'id': '7', 'title': 'Автор — Песня', 'duration': 180},
+      ]).map((r) => r['id']),
+      ['6', '7'],
+    );
+  });
+
+  test('SoundCloud отклоняет превью, неверных исполнителей и версии', () {
+    final song = {
+      'name': 'Песня',
+      'artists': ['Автор', 'Гость'],
+      'duration': 180,
+    };
+    final valid = <String, dynamic>{
+      'title': 'Песня',
+      'artists': ['Автор', 'Гость'],
+      'duration': 180,
+    };
+    expect(spotifyMatch(song, valid), isTrue);
+    for (final row in [
+      {
+        ...valid,
+        'artists': ['Автор'],
+      },
+      {...valid, 'duration': 30},
+      {...valid, 'duration': double.nan},
+      {...valid, 'duration': double.infinity},
+      {...valid, 'is_live': true},
+      {...valid, 'is_preview': true},
+      {
+        ...valid,
+        'formats': [
+          {'format_id': 'hls_preview'},
+        ],
+      },
+      for (final version in [
+        'live',
+        'remix',
+        'cover',
+        'nightcore',
+        'mashup',
+        'radio edit',
+        'instrumental',
+        'acoustic',
+        'extended',
+        'sped up',
+        'slowed',
+        'preview',
+      ])
+        {...valid, 'title': 'Песня ($version)'},
+    ]) {
+      expect(spotifyMatch(song, row), isFalse, reason: '$row');
+    }
+    expect(spotifyMatch({...song, 'name': 'Песня (Remix)'}, valid), isFalse);
+    expect(
+      spotifyMatch(
+        {...song, 'name': 'Песня (Remix)'},
+        {...valid, 'title': 'Песня (Remix)'},
+      ),
+      isTrue,
+    );
+  });
+
+  for (final limit in [0, 1]) {
+    test('Импорт загрузок исполнителя SoundCloud: лимит $limit', () async {
+      final worker = PlaylistProcess(
+        soundcloudTracks: {
+          for (var i = 1; i <= 3; i++)
+            '$i': {
+              'id': '$i',
+              'title': 'Песня $i',
+              'uploader': 'Исполнитель',
+              'duration': 9 + i,
+            },
+        },
+      );
+      final importer = ImportCubit(
+        music,
+        FakeVkSession(root),
+        toolFinder: (name) async => name,
+        workerFactory: () => worker,
+      );
+      addTearDown(importer.close);
+      await importer.remote(
+        ImportProvider.soundcloud,
+        'https://soundcloud.com/artist',
+        limit: limit,
+      );
+      expect(importer.state.error, isNull);
+      final count = limit == 0 ? 3 : 1;
+      expect(repository.library.tracks, hasLength(count));
+      expect(repository.library.tracks.map((t) => t.sourceID), [
+        for (var i = 1; i <= count; i++) 'soundcloud:$i',
+      ]);
+      expect(
+        repository.library.tracks.every((t) => t.artist == 'Исполнитель'),
+        isTrue,
+      );
+      expect(repository.library.playlists.single.trackIDs, hasLength(count));
+      final request = worker.calls.firstWhere(
+        (args) => args.contains('--flat-playlist'),
+      );
+      expect(request.last, 'https://soundcloud.com/artist/tracks');
+      expect(request.contains('--playlist-end'), limit != 0);
+      if (limit != 0) {
+        expect(request[request.indexOf('--playlist-end') + 1], '$limit');
+      }
+    });
+  }
+
+  test(
+    'Spotify повторно проверяет метаданные и пробует следующего кандидата',
+    () async {
+      final worker = PlaylistProcess(
+        searchResults: [
+          {
+            'id': '101',
+            'title': 'Песня',
+            'artist': 'Автор',
+            'uploader': 'Автор',
+            'duration': 10,
+            'view_count': 100,
+          },
+          {
+            'id': '102',
+            'title': 'Песня',
+            'artist': 'Автор',
+            'uploader': 'Автор',
+            'duration': 10,
+            'view_count': 10,
+          },
+        ],
+        soundcloudTracks: {
+          '101': {
+            'id': '101',
+            'title': 'Песня (Cover)',
+            'artist': 'Автор',
+            'duration': 10,
+          },
+          '102': {
+            'id': '102',
+            'title': 'Песня',
+            'artist': 'Автор',
+            'duration': 10,
+          },
+        },
+      );
+      final tools = <String>[];
+      final importer = ImportCubit(
+        music,
+        FakeVkSession(root),
+        spotifyPlaylistLoader: PlaylistProcess.catalog,
+        toolFinder: (name) async {
+          tools.add(name);
+          return name;
+        },
+        workerFactory: () => worker,
+      );
+      addTearDown(importer.close);
+      await importer.remote(
+        ImportProvider.spotify,
+        'https://open.spotify.com/playlist/1234567890123456789012',
+      );
+      expect(importer.state.error, isNull);
+      expect(tools, ['ffmpeg', 'yt-dlp']);
+      expect(repository.library.tracks.single.sourceID, 'spotify:spotify-song');
+      final fetched = worker.calls
+          .where((args) => args.contains('--dump-single-json'))
+          .map((args) => args.last);
+      expect(fetched, [
+        'scsearch15:Автор Песня',
+        'https://api.soundcloud.com/tracks/101',
+        'https://api.soundcloud.com/tracks/102',
+      ]);
+      final download = worker.calls.singleWhere(
+        (args) => args.contains('--load-info-json'),
+      );
+      expect(
+        download[download.indexOf('-f') + 1],
+        'bestaudio[format_id!*=preview]',
+      );
+      expect(download, contains('--impersonate'));
+      expect(download, isNot(contains('--cookies-from-browser')));
+    },
+  );
+
+  test('Spotify пробует следующую запись при недоступной загрузке', () async {
+    final worker = PlaylistProcess(
+      searchResults: [
+        for (final id in ['101', '102'])
+          {'id': id, 'title': 'Автор — Песня', 'duration': 10},
+      ],
+      failedDownloads: {'101'},
+    );
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      spotifyPlaylistLoader: PlaylistProcess.catalog,
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    await importer.remote(
+      ImportProvider.spotify,
+      'https://open.spotify.com/playlist/1234567890123456789012',
+    );
+    expect(importer.state.error, isNull);
+    expect(repository.library.tracks.single.title, 'Песня');
+    expect(worker.downloadedIDs, ['101', '102']);
+  });
+
+  test('Spotify ограничивает число попыток загрузки одного трека', () async {
+    final worker = PlaylistProcess(
+      searchResults: [
+        for (final id in ['101', '102', '103', '104'])
+          {'id': id, 'title': 'Автор — Песня', 'duration': 10},
+      ],
+      failedDownloads: {'101', '102', '103', '104'},
+    );
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      spotifyPlaylistLoader: PlaylistProcess.catalog,
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    const url = 'https://open.spotify.com/playlist/1234567890123456789012';
+    await importer.remote(ImportProvider.spotify, url);
+    expect(importer.state.error, contains('Загрузка недоступна'));
+    expect(worker.downloadedIDs, ['101', '102', '103']);
+    expect(repository.library.tracks, isEmpty);
+    expect(importer.hasImported(ImportProvider.spotify, url), isFalse);
+  });
+
+  test('Частичный Spotify-импорт не блокирует повтор ссылки', () async {
+    final worker = PlaylistProcess();
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      spotifyPlaylistLoader: (link, worker, limit, status) async => [
+        ...PlaylistProcess().spotifySongs,
+        {
+          ...PlaylistProcess().spotifySongs.first,
+          'song_id': 'missing',
+          'duration': 180,
+        },
+      ],
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    const url = 'https://open.spotify.com/playlist/1234567890123456789012';
+    await importer.remote(ImportProvider.spotify, url);
+    expect(importer.state.error, isNull);
+    expect(
+      importer.state.status,
+      contains('добавлено 1, не найдено или недоступно 1'),
+    );
+    expect(importer.hasImported(ImportProvider.spotify, url), isFalse);
+    await importer.remote(ImportProvider.spotify, url);
+    expect(importer.state.error, isNull);
+    expect(worker.downloadedIDs, ['100']);
+    expect(repository.library.tracks, hasLength(1));
   });
 
   for (final chapters in [true, false]) {
@@ -461,11 +1016,11 @@ void main() {
   });
 
   test(
-    'Spotify сохраняет причину ошибки YouTube и существующую медиатеку',
+    'Spotify сохраняет причину ошибки SoundCloud и существующую медиатеку',
     () async {
       final saved = await add('Сохранённая', 'Автор', 20);
       final worker = PlaylistProcess(
-        metadataError: StateError('YouTube запросил проверку «не бот»'),
+        metadataError: StateError('SoundCloud недоступен'),
       );
       final importer = ImportCubit(
         music,
@@ -478,10 +1033,7 @@ void main() {
         ImportProvider.spotify,
         'https://open.spotify.com/track/1234567890123456789012',
       );
-      expect(
-        importer.state.error,
-        contains('YouTube запросил проверку «не бот»'),
-      );
+      expect(importer.state.error, contains('SoundCloud недоступен'));
       expect(importer.state.busy, isFalse);
       expect(music.state.importing, isFalse);
       expect(repository.library.tracks.single.id, saved.id);
@@ -519,7 +1071,7 @@ void main() {
         );
         expect(calls, isNotEmpty);
         for (final args in calls) {
-          if (provider == ImportProvider.soundcloud) {
+          if (provider != ImportProvider.youtube) {
             expect(args, isNot(contains('--cookies-from-browser')));
           } else {
             expect(args[args.indexOf('--cookies-from-browser') + 1], 'firefox');
@@ -553,85 +1105,82 @@ void main() {
     },
   );
 
-  test('Spotify сохраняет и показывает добавленный трек при последующей ошибке cookies', () async {
-    final worker = InterruptedSpotifyProcess();
-    final importer = ImportCubit(
-      music,
-      FakeVkSession(root),
-      toolFinder: (name) async => name,
-      workerFactory: () => worker,
-      spotifyPlaylistLoader: (link, worker, limit, status) async => [
-        ...PlaylistProcess().spotifySongs,
-        {...PlaylistProcess().spotifySongs.first, 'song_id': 'second-song'},
-      ],
-    );
-    addTearDown(importer.close);
-    await importer.remote(
-      ImportProvider.spotify,
-      'https://open.spotify.com/playlist/6li523Zf0m6rr9j2tixnjJ',
-      youtubeBrowser: 'chrome',
-    );
-    expect(
-      importer.state.error,
-      contains('Не удалось прочитать cookies браузера'),
-    );
-    expect(importer.state.error, contains('Добавлено: 1'));
-    expect(importer.state.error, contains('Уже добавленные треки сохранены'));
-    expect(repository.library.tracks.single.sourceID, 'spotify:spotify-song');
-    expect(
-      music.state.library.tracks.single.id,
-      repository.library.tracks.single.id,
-    );
-    final saved = (await repository.database.load())!;
-    expect(saved.playlists.single.trackIDs, [saved.tracks.single.id]);
-    expect(saved.selectedID, saved.playlists.single.id);
-    expect(
-      await File(repository.pathFor(saved.tracks.single)).exists(),
-      isTrue,
-    );
-    expect(importer.state.busy, isFalse);
-    expect(music.state.importing, isFalse);
-  });
+  test(
+    'Spotify сохраняет и показывает добавленный трек при ограничении запросов',
+    () async {
+      final worker = InterruptedSpotifyProcess();
+      final importer = ImportCubit(
+        music,
+        FakeVkSession(root),
+        toolFinder: (name) async => name,
+        workerFactory: () => worker,
+        spotifyPlaylistLoader: (link, worker, limit, status) async => [
+          ...PlaylistProcess().spotifySongs,
+          {...PlaylistProcess().spotifySongs.first, 'song_id': 'second-song'},
+        ],
+      );
+      addTearDown(importer.close);
+      await importer.remote(
+        ImportProvider.spotify,
+        'https://open.spotify.com/playlist/6li523Zf0m6rr9j2tixnjJ',
+        youtubeBrowser: 'chrome',
+      );
+      expect(importer.state.error, contains('Сервис ограничил число запросов'));
+      expect(importer.state.error, contains('Добавлено: 1'));
+      expect(importer.state.error, contains('Уже добавленные треки сохранены'));
+      expect(repository.library.tracks.single.sourceID, 'spotify:spotify-song');
+      expect(
+        music.state.library.tracks.single.id,
+        repository.library.tracks.single.id,
+      );
+      final saved = (await repository.database.load())!;
+      expect(saved.playlists.single.trackIDs, [saved.tracks.single.id]);
+      expect(saved.selectedID, saved.playlists.single.id);
+      expect(
+        await File(repository.pathFor(saved.tracks.single)).exists(),
+        isTrue,
+      );
+      expect(importer.state.busy, isFalse);
+      expect(music.state.importing, isFalse);
+    },
+  );
 
-  test('Ошибка cookies прекращает Spotify после первой попытки', () async {
-    final invocations = File(p.join(root.path, 'cookie-attempts'));
-    final tool = File(p.join(root.path, 'cookie-tool'));
-    await tool.writeAsString(
-      "#!/bin/sh\necho attempt >> '${invocations.path}'\n"
-      "echo 'ERROR: Could not find Chrome cookies database in private-profile' >&2\nexit 1\n",
-    );
-    await Process.run('/bin/chmod', ['700', tool.path]);
-    final importer = ImportCubit(
-      music,
-      FakeVkSession(root),
-      toolFinder: (_) async => tool.path,
-      spotifyPlaylistLoader: (link, worker, limit, status) async =>
-          List.generate(3, (_) => PlaylistProcess().spotifySongs.first),
-    );
-    addTearDown(importer.close);
-    await importer.remote(
-      ImportProvider.spotify,
-      'https://open.spotify.com/playlist/6li523Zf0m6rr9j2tixnjJ',
-      youtubeBrowser: 'chrome',
-    );
-    expect((await invocations.readAsLines()).length, 1);
-    expect(
-      importer.state.error,
-      contains('Не удалось прочитать cookies браузера'),
-    );
-    expect(importer.state.error, isNot(contains('private-profile')));
-    expect(importer.state.error, contains('Добавлено: 0'));
-    expect(importer.state.error, contains('трек 1 из 3'));
-    expect(repository.library.tracks, isEmpty);
-    expect(importer.state.busy, isFalse);
-  }, skip: Platform.isWindows);
+  test(
+    'Ограничение запросов прекращает Spotify после первой попытки',
+    () async {
+      final invocations = File(p.join(root.path, 'cookie-attempts'));
+      final tool = File(p.join(root.path, 'cookie-tool'));
+      await tool.writeAsString(
+        "#!/bin/sh\necho attempt >> '${invocations.path}'\n"
+        "echo 'ERROR: HTTP Error 429: Too Many Requests in private-profile' >&2\nexit 1\n",
+      );
+      await Process.run('/bin/chmod', ['700', tool.path]);
+      final importer = ImportCubit(
+        music,
+        FakeVkSession(root),
+        toolFinder: (_) async => tool.path,
+        spotifyPlaylistLoader: (link, worker, limit, status) async =>
+            List.generate(3, (_) => PlaylistProcess().spotifySongs.first),
+      );
+      addTearDown(importer.close);
+      await importer.remote(
+        ImportProvider.spotify,
+        'https://open.spotify.com/playlist/6li523Zf0m6rr9j2tixnjJ',
+        youtubeBrowser: 'chrome',
+      );
+      expect((await invocations.readAsLines()).length, 1);
+      expect(importer.state.error, contains('Сервис ограничил число запросов'));
+      expect(importer.state.error, isNot(contains('private-profile')));
+      expect(importer.state.error, contains('Добавлено: 0'));
+      expect(importer.state.error, contains('трек 1 из 3'));
+      expect(repository.library.tracks, isEmpty);
+      expect(importer.state.busy, isFalse);
+    },
+    skip: Platform.isWindows,
+  );
 
-  test('Блокировка YouTube останавливает Spotify без повторов для остальных треков', () async {
-    final worker = PlaylistProcess(
-      metadataError: YoutubeAccessRequired(
-        'YouTube запросил проверку «не бот»',
-      ),
-    );
+  test('Ограничение SoundCloud останавливает Spotify без повторов для остальных треков', () async {
+    final worker = PlaylistProcess(metadataError: ImportRateLimited());
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
@@ -647,12 +1196,9 @@ void main() {
       ImportProvider.spotify,
       'https://open.spotify.com/playlist/6li523Zf0m6rr9j2tixnjJ',
     );
+    expect(importer.state.error, contains('Сервис ограничил число запросов'));
     expect(
-      importer.state.error,
-      contains('YouTube запросил проверку «не бот»'),
-    );
-    expect(
-      worker.calls.where((args) => args.last.startsWith('ytsearch')).length,
+      worker.calls.where((args) => args.last.startsWith('scsearch')).length,
       1,
     );
     expect(repository.library.tracks, isEmpty);
@@ -759,7 +1305,7 @@ void main() {
   );
 
   test(
-    'Spotify получает метаданные и сохраняет найденный трек YouTube',
+    'Spotify получает метаданные и сохраняет найденный трек SoundCloud',
     () async {
       final worker = PlaylistProcess();
       final importer = ImportCubit(
@@ -778,7 +1324,7 @@ void main() {
       expect(repository.library.tracks.single.title, 'Песня');
       expect(repository.library.tracks.single.sourceID, 'spotify:spotify-song');
       expect(
-        worker.calls.any((args) => args.contains('ytsearch5:Автор Песня')),
+        worker.calls.any((args) => args.contains('scsearch15:Автор Песня')),
         isTrue,
       );
       await importer.close();

@@ -319,12 +319,11 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                   const SizedBox(height: 16),
                   Text(switch (_provider) {
                     ImportProvider.youtube => 'Плейлист сохранится отдельным списком. В одиночном видео главы и таймкоды станут треками.',
-                    ImportProvider.soundcloud => 'Трек добавится в открытый плейлист, а альбом или плейлист сохранится отдельным списком.',
-                    ImportProvider.spotify => 'Названия и исполнители из Spotify будут найдены на YouTube. Совпадения проверяются по названию и длительности; некоторые записи могут быть пропущены.',
+                    ImportProvider.soundcloud => 'Трек добавится в открытый плейлист. Альбом, плейлист или треки исполнителя сохранятся отдельным списком. Для всех доступных загрузок профиля укажите лимит 0; репосты не включаются.',
+                    ImportProvider.spotify => 'Записи из Spotify будут найдены на SoundCloud. Проверяются название, исполнители, версия и длительность; приоритет получают совпадающие профили, затем популярность. Неподходящие записи и превью пропускаются.',
                     ImportProvider.vk => 'Для импорта войдите в VK. Можно вставить ссылку на трек, плейлист или раздел «Моя музыка»: https://vk.com/music.',
                   }),
-                  if (_provider == ImportProvider.youtube ||
-                      _provider == ImportProvider.spotify) ...[
+                  if (_provider == ImportProvider.youtube) ...[
                     const SizedBox(height: 12),
                     DesktopSelect<String>(
                       value: _youtubeBrowser,

@@ -313,7 +313,6 @@ void main() {
         'https://user@youtu.be/abcdefghijk',
         'https://youtu.be:444/abcdefghijk',
         'https://youtube.com/watch?v=bad',
-        'https://soundcloud.com/artist',
         'https://vk.ru/feed',
       ]) {
         expect(() => MusicLink.detect(url), throwsFormatException, reason: url);
@@ -361,12 +360,8 @@ void main() {
       try {
         for (final (provider, playlist, expected) in [
           (ImportProvider.youtube, false, ['ffmpeg', 'yt-dlp', 'deno']),
-          (ImportProvider.spotify, true, ['ffmpeg', 'yt-dlp', 'deno']),
-          (
-            ImportProvider.spotify,
-            false,
-            ['ffmpeg', 'yt-dlp', 'deno', 'spotdl'],
-          ),
+          (ImportProvider.spotify, true, ['ffmpeg', 'yt-dlp']),
+          (ImportProvider.spotify, false, ['ffmpeg', 'yt-dlp', 'spotdl']),
           (ImportProvider.soundcloud, false, ['ffmpeg', 'yt-dlp']),
           (ImportProvider.vk, false, ['ffmpeg']),
         ]) {
@@ -945,10 +940,7 @@ void main() {
       const link = 'https://open.spotify.com/playlist/6li523Zf0m6rr9j2tixnjJ';
       await tester.enterText(find.byType(TextField).first, link);
       await tester.enterText(find.byType(TextField).last, '0');
-      await tester.tap(find.text('Без cookies браузера'));
-      await tester.pumpAndSettle();
-      await tester.tap(find.text('Firefox'));
-      await tester.pumpAndSettle();
+      expect(find.text('Браузер для входа в YouTube'), findsNothing);
       expect(
         tester
             .widget<FilledButton>(
@@ -987,7 +979,7 @@ void main() {
         tester.widget<TextField>(find.byType(TextField).last).controller!.text,
         '0',
       );
-      expect(find.text('Firefox'), findsOneWidget);
+      expect(find.text('Firefox'), findsNothing);
       expect(toolChecks, beforeReopen);
       await tester.tap(find.text('Свернуть'));
       await transition();
@@ -1755,6 +1747,10 @@ void main() {
   test('Ошибки сервиса понятны и не раскрывают диагностические URL', () async {
     if (Platform.isWindows) return;
     for (final (diagnostic, expected) in [
+      (
+        'ERROR: HTTP Error 429: Too Many Requests https://private.invalid/token',
+        'Сервис ограничил число запросов',
+      ),
       (
         'ERROR: Sign in to confirm you’re not a bot. https://private.invalid/token',
         'YouTube запросил проверку',

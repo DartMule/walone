@@ -8,6 +8,88 @@ import 'package:walone/core/storage.dart';
 import 'package:walone/features/music/data/music_process.dart';
 
 void main() {
+  test('403 аудиопотока SoundCloud требует обновить метаданные', () async {
+    final root = await Directory.systemTemp.createTemp('walone-media-expired-');
+    try {
+      await expectLater(
+        MusicProcess().run('/bin/sh', [
+          '-c',
+          'echo "HTTP Error 403: Forbidden" >&2; exit 1',
+          'walone',
+          '--impersonate',
+          'chrome',
+          '--load-info-json',
+          'metadata.json',
+        ], root),
+        throwsA(isA<ImportTemporaryFailure>()),
+      );
+    } finally {
+      await root.delete(recursive: true);
+    }
+  }, skip: Platform.isWindows);
+
+  test(
+    'Медленный запуск измеряется и пересчитывается после замены файла',
+    () async {
+      final root = await Directory.systemTemp.createTemp('walone-startup-');
+      final tool = File('${root.path}/yt-dlp');
+      try {
+        await tool.writeAsString('#!/bin/sh\nsleep 2.1\necho 2026.08.19\n');
+        await Process.run('/bin/chmod', ['700', tool.path]);
+        await MusicProcess.verify(tool.path, 'yt-dlp');
+        expect(MusicProcess.hasSlowStartup(tool.path, 'yt-dlp'), isTrue);
+        await tool.writeAsString('#!/bin/sh\necho 2026.08.19\n');
+        await MusicProcess.verify(tool.path, 'yt-dlp', useCache: true);
+        expect(MusicProcess.hasSlowStartup(tool.path, 'yt-dlp'), isFalse);
+      } finally {
+        await root.delete(recursive: true);
+      }
+    },
+    skip: Platform.isWindows,
+  );
+
+  test('Ожидание повтора отменяется сразу', () async {
+    final worker = MusicProcess();
+    final waiting = worker.wait(const Duration(seconds: 30));
+    final result = expectLater(waiting, throwsA(isA<ImportCancelled>()));
+    worker.cancel();
+    await result.timeout(const Duration(seconds: 1));
+  });
+
+  for (final (diagnostic, temporary) in [
+    ('HTTP Error 503: Service Unavailable', true),
+    ('HTTP Error 500: Internal Server Error', true),
+    ('Read timed out', true),
+    ('Connection reset by peer', true),
+    ('HTTP Error 403: Forbidden', false),
+    ('HTTP Error 404: Not Found', false),
+    ('certificate verify failed', false),
+  ]) {
+    test('Классификация временной ошибки: $diagnostic', () async {
+      final root = await Directory.systemTemp.createTemp('walone-retry-');
+      try {
+        await expectLater(
+          MusicProcess().run('/bin/sh', [
+            '-c',
+            r'printf %s "$1" >&2; exit 1',
+            'walone',
+            diagnostic,
+          ], root),
+          throwsA(
+            temporary
+                ? isA<ImportTemporaryFailure>()
+                : allOf(
+                    isA<StateError>(),
+                    isNot(isA<ImportTemporaryFailure>()),
+                  ),
+          ),
+        );
+      } finally {
+        await root.delete(recursive: true);
+      }
+    }, skip: Platform.isWindows);
+  }
+
   for (final cancel in [true, false]) {
     test('Остановка завершает дочерний процесс: отмена=$cancel', () async {
       final root = await Directory.systemTemp.createTemp(

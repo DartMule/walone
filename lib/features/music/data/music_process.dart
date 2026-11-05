@@ -15,6 +15,16 @@ class YoutubeAccessRequired extends StateError {
   YoutubeAccessRequired(super.message);
 }
 
+class ImportTemporaryFailure extends StateError {
+  ImportTemporaryFailure(super.message);
+}
+
+class ImportRateLimited extends StateError {
+  ImportRateLimited([
+    super.message = 'Сервис ограничил число запросов. Повторите импорт позже. Уже добавленные треки сохранены.',
+  ]);
+}
+
 class MusicProcess {
   Process? _process;
   void Function()? _stop;
@@ -26,6 +36,24 @@ class MusicProcess {
   void cancel() {
     cancelled = true;
     _stop?.call();
+  }
+
+  Future<void> wait(Duration duration) async {
+    check();
+    final completed = Completer<void>();
+    void finish() {
+      if (!completed.isCompleted) completed.complete();
+    }
+
+    final timer = Timer(duration, finish);
+    _stop = finish;
+    try {
+      await completed.future;
+      check();
+    } finally {
+      timer.cancel();
+      if (identical(_stop, finish)) _stop = null;
+    }
   }
 
   // PyInstaller запускает дочерний процесс, который тоже держит stdout/stderr.
@@ -57,7 +85,12 @@ class MusicProcess {
   }
 
   // Успешная проверка живёт в памяти до изменения файла или ручного обновления.
-  static final _verifiedExecutables = <String, FileStat>{};
+  static final _verifiedExecutables =
+      <String, ({FileStat stat, Duration startup})>{};
+
+  static bool hasSlowStartup(String path, String name) =>
+      (_verifiedExecutables['$name\u0000$path']?.startup ?? Duration.zero) >
+      const Duration(seconds: 2);
 
   static Future<String> executable(
     String name, {
@@ -130,7 +163,7 @@ class MusicProcess {
     worker?.check();
     final key = '$name\u0000$path';
     final stat = await File(path).stat();
-    final cached = _verifiedExecutables[key];
+    final cached = _verifiedExecutables[key]?.stat;
     if (useCache &&
         stat.type == FileSystemEntityType.file &&
         cached != null &&
@@ -142,6 +175,7 @@ class MusicProcess {
       return;
     }
     _verifiedExecutables.remove(key);
+    final watch = Stopwatch()..start();
     final Process process;
     try {
       process = await Process.start(path, [
@@ -196,7 +230,7 @@ class MusicProcess {
           throw StateError('Нужен Deno 2.3+ или Node.js 22+');
         }
       }
-      _verifiedExecutables[key] = stat;
+      _verifiedExecutables[key] = (stat: stat, startup: watch.elapsed);
     } finally {
       timer.cancel();
       if (worker?._process == process) {
@@ -318,6 +352,19 @@ class MusicProcess {
         );
       }
       if (code != 0 || exceeded) {
+        if (RegExp(
+          r'http(?: error)?[: ]+429\b|status(?: code)?[: =]+429\b|too many requests',
+        ).hasMatch(diagnostic)) {
+          throw ImportRateLimited();
+        }
+        if (arguments.contains('--impersonate') &&
+            arguments.contains('--load-info-json') &&
+            RegExp(r'http(?: error)?[: ]+403\b').hasMatch(diagnostic)) {
+          // Подписанный адрес может истечь между извлечением и загрузкой.
+          throw ImportTemporaryFailure(
+            'Адрес аудиопотока недоступен. Обновите метаданные и повторите загрузку.',
+          );
+        }
         if (diagnostic.contains('impersonate target') &&
             diagnostic.contains('not available')) {
           throw StateError(
@@ -367,8 +414,15 @@ class MusicProcess {
         if (timedOut ||
             diagnostic.contains('timed out') ||
             diagnostic.contains('timeout')) {
-          throw StateError(
+          throw ImportTemporaryFailure(
             'Сервис не ответил вовремя. Проверьте сеть и повторите импорт.',
+          );
+        }
+        if (RegExp(
+          r'http(?: error)?[: ]+5\d\d\b|connection reset|connection refused|remote end closed|temporarily unavailable|temporary failure|network is unreachable|connection aborted|connection closed',
+        ).hasMatch(diagnostic)) {
+          throw ImportTemporaryFailure(
+            'Временная ошибка сети или сервиса. Повторите импорт.',
           );
         }
         throw StateError(

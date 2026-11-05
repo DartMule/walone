@@ -206,26 +206,51 @@ class MusicLink {
       );
     }
     if (provider == ImportProvider.soundcloud) {
+      final parts = uri.pathSegments.where((s) => s.isNotEmpty).toList();
+      const sections = {
+        'tracks',
+        'albums',
+        'sets',
+        'reposts',
+        'likes',
+        'spotlight',
+        'comments',
+      };
       if (![
             'soundcloud.com',
             'www.soundcloud.com',
             'm.soundcloud.com',
           ].contains(host) ||
-          uri.pathSegments.length < 2 ||
-          uri.pathSegments.length > 3 ||
-          uri.pathSegments.any(
-            (s) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(s),
-          ) ||
-          uri.pathSegments.length == 3 && uri.pathSegments[1] != 'sets') {
+          parts.isEmpty ||
+          uri.path.contains('//') ||
+          parts.length > 3 ||
+          {
+            'discover',
+            'search',
+            'you',
+            'stream',
+            'charts',
+            'stations',
+            'upload',
+            'settings',
+          }.contains(parts.first) ||
+          parts.any((s) => !RegExp(r'^[A-Za-z0-9_-]+$').hasMatch(s)) ||
+          parts.length == 3 && parts[1] != 'sets' ||
+          parts.length == 2 &&
+              sections.contains(parts[1]) &&
+              parts[1] != 'tracks') {
         throw const FormatException(
-          'Нужна полная ссылка на трек или плейлист SoundCloud',
+          'Нужна полная ссылка на трек, плейлист или исполнителя SoundCloud',
         );
       }
+      final profile =
+          parts.length == 1 || parts.length == 2 && parts[1] == 'tracks';
+      final path = profile ? '/${parts.first}/tracks' : '/${parts.join('/')}';
       return MusicLink(
         provider: provider,
-        url: 'https://soundcloud.com${uri.path}',
-        id: uri.path,
-        playlist: uri.pathSegments.length == 3,
+        url: 'https://soundcloud.com$path',
+        id: path,
+        playlist: profile || parts.length == 3,
       );
     }
     if (![
@@ -320,31 +345,29 @@ List<String> metadataArtistNames(Map<String, dynamic> row) {
 }
 
 bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
-  Set<String> words(String text) => text
-      .toLowerCase()
-      .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
-      .trim()
-      .split(RegExp(r'\s+'))
-      .where((w) => w.isNotEmpty)
-      .toSet();
-  final title = words(song['name'] as String);
-  final artist = words(song['artist'] as String);
-  final found = words(
-    '${candidate['title'] ?? ''} ${candidate['artist'] ?? candidate['uploader'] ?? candidate['channel'] ?? ''}',
+  final title = _matchWords(song['name'] as String);
+  final artist = _matchWords(metadataArtistNames(song).join(' '));
+  final candidateTitle = _matchWords('${candidate['title'] ?? ''}');
+  final found = _matchWords(
+    '${candidate['title'] ?? ''} ${metadataArtistNames(candidate).join(' ')} ${candidate['uploader'] ?? ''}',
   );
   final duration = candidate['duration'];
   final expected = song['duration'];
-  if (duration is! num ||
+  if (candidate['is_live'] == true ||
+      candidate['is_preview'] == true ||
+      duration is! num ||
+      !duration.isFinite ||
+      duration <= 0 ||
       expected is! num ||
+      !expected.isFinite ||
       expected <= 0 ||
-      (duration - expected).abs() >
-          (expected * 0.05 > 8 ? expected * 0.05 : 8)) {
+      (duration - expected).abs() > max(8, expected * 0.05)) {
     return false;
   }
   if (title.isEmpty ||
       artist.isEmpty ||
-      !found.containsAll(title) ||
-      !artist.every(found.contains)) {
+      !candidateTitle.containsAll(title) ||
+      !found.containsAll(artist)) {
     return false;
   }
   for (final version in [
@@ -354,10 +377,82 @@ bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
     'karaoke',
     'sped',
     'slowed',
+    'nightcore',
+    'mashup',
+    'instrumental',
+    'acoustic',
+    'radio',
+    'edit',
+    'extended',
+    'remaster',
+    'remastered',
+    'preview',
+    'snippet',
   ]) {
-    if (found.contains(version) && !title.contains(version)) return false;
+    if (candidateTitle.contains(version) != title.contains(version)) {
+      return false;
+    }
+  }
+  final formats = candidate['formats'];
+  if (formats is List &&
+      formats.isNotEmpty &&
+      formats.every(
+        (f) => f is Map && '${f['format_id']}'.contains('preview'),
+      )) {
+    return false;
   }
   return true;
+}
+
+Set<String> _matchWords(String text) => text
+    .toLowerCase()
+    .replaceAll(RegExp(r'[^\p{L}\p{N}]+', unicode: true), ' ')
+    .trim()
+    .split(RegExp(r'\s+'))
+    .where((w) => w.isNotEmpty)
+    .toSet();
+
+List<Map<String, dynamic>> rankedSpotifyMatches(
+  Map<String, dynamic> song,
+  Iterable<Map<String, dynamic>> candidates,
+) {
+  final artists = metadataArtistNames(song).map(_matchWords).toList();
+  bool same(Set<String> a, Set<String> b) =>
+      a.length == b.length && a.containsAll(b);
+  int sourceRank(Map<String, dynamic> row) {
+    // ponytail: совпадение имени — эвристика; подтверждённые URL профилей нужны для проверки подлинности.
+    final uploader = _matchWords('${row['uploader'] ?? ''}');
+    if (artists.any((a) => same(a, uploader))) return 2;
+    final metadata = _matchWords(metadataArtistNames(row).join(' '));
+    return artists.every(metadata.containsAll) ? 1 : 0;
+  }
+
+  int titleRank(Map<String, dynamic> row) =>
+      same(
+        _matchWords(trackDetails(row).title),
+        _matchWords(song['name'] as String),
+      )
+      ? 1
+      : 0;
+  double difference(Map<String, dynamic> row) =>
+      ((row['duration'] as num) - (song['duration'] as num)).abs().toDouble();
+  num plays(Map<String, dynamic> row) {
+    final count = row['view_count'];
+    return count is num && count.isFinite && count >= 0 ? count : -1;
+  }
+
+  final matches = candidates
+      .where((c) => spotifyMatch(song, c))
+      .indexed
+      .toList();
+  matches.sort((a, b) {
+    var order = sourceRank(b.$2).compareTo(sourceRank(a.$2));
+    if (order == 0) order = titleRank(b.$2).compareTo(titleRank(a.$2));
+    if (order == 0) order = difference(a.$2).compareTo(difference(b.$2));
+    if (order == 0) order = plays(b.$2).compareTo(plays(a.$2));
+    return order == 0 ? a.$1.compareTo(b.$1) : order;
+  });
+  return matches.map((m) => m.$2).toList();
 }
 
 const youtubeBrowsers = {

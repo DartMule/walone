@@ -17,8 +17,7 @@ List<String> requiredImportTools(
 }) => [
   'ffmpeg',
   if (provider != ImportProvider.vk) 'yt-dlp',
-  if (provider == ImportProvider.youtube || provider == ImportProvider.spotify)
-    'javascript',
+  if (provider == ImportProvider.youtube) 'javascript',
   if (provider == ImportProvider.spotify && !spotifyPlaylist) 'spotdl',
 ];
 

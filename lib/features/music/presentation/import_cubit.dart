@@ -294,21 +294,26 @@ class ImportCubit extends Cubit<ImportState> {
       throw const FormatException('Выберите браузер из списка');
     }
     final args = [
-      if (browser != null &&
-          (provider == ImportProvider.youtube ||
-              provider == ImportProvider.spotify)) ...[
+      if (browser != null && provider == ImportProvider.youtube) ...[
         '--cookies-from-browser',
         browser,
         // Диагностика сессии разбирается только в памяти MusicProcess.
         '--verbose',
       ],
-      if (provider == ImportProvider.soundcloud) ...['--impersonate', 'chrome'],
+      if (provider == ImportProvider.soundcloud ||
+          provider == ImportProvider.spotify) ...[
+        '--impersonate',
+        'chrome',
+      ],
       '--ignore-config',
       '--no-plugin-dirs',
       '--no-remote-components',
-      if (provider == ImportProvider.soundcloud) '--no-warnings',
+      if (provider == ImportProvider.soundcloud ||
+          provider == ImportProvider.spotify)
+        '--no-warnings',
       '--no-progress',
-      if (provider == ImportProvider.soundcloud) ...[
+      if (provider == ImportProvider.soundcloud ||
+          provider == ImportProvider.spotify) ...[
         '--cache-dir',
         p.join(music.repository.directory.parent.path, 'ImportCache'),
       ] else
@@ -324,11 +329,7 @@ class ImportCubit extends Cubit<ImportState> {
     ];
     var runtimeFound = false;
     for (final name in [
-      if (provider == ImportProvider.youtube ||
-          provider == ImportProvider.spotify) ...[
-        'deno',
-        'node',
-      ],
+      if (provider == ImportProvider.youtube) ...['deno', 'node'],
     ]) {
       try {
         args.addAll(['--js-runtimes', '$name:${await _findTool(name)}']);
@@ -340,14 +341,31 @@ class ImportCubit extends Cubit<ImportState> {
         /* Другой runtime может быть установлен. */
       }
     }
-    if ((provider == ImportProvider.youtube ||
-            provider == ImportProvider.spotify) &&
-        !runtimeFound) {
+    if (provider == ImportProvider.youtube && !runtimeFound) {
       throw StateError(
         'Для YouTube нужен JavaScript runtime. Скачайте Deno в окне импорта.',
       );
     }
     return args;
+  }
+
+  Future<T> _soundcloudRetry<T>(
+    MusicProcess worker,
+    Future<T> Function() operation,
+  ) async {
+    for (var attempt = 0; ; attempt++) {
+      worker.check();
+      try {
+        return await operation();
+      } catch (error) {
+        if ((error is! ImportTemporaryFailure && error is! TimeoutException) ||
+            attempt >= 2) {
+          rethrow;
+        }
+        _status('SoundCloud: временная ошибка. Повтор ${attempt + 1} из 2…');
+        await worker.wait(Duration(seconds: 1 << attempt));
+      }
+    }
   }
 
   Future<Map<String, dynamic>> _metadata(
@@ -424,6 +442,11 @@ class ImportCubit extends Cubit<ImportState> {
       '--no-playlist',
       '--downloader',
       'native',
+      if (soundcloud) ...[
+        '--concurrent-fragments',
+        '4',
+        '--abort-on-unavailable-fragments',
+      ],
       '--fixup',
       'never',
       '--max-filesize',
@@ -540,7 +563,9 @@ class ImportCubit extends Cubit<ImportState> {
     if ((track.duration - (section.end - section.start)).abs() >
         max(0.5, (section.end - section.start) * 0.02)) {
       await music.repository.discard([track]);
-      throw StateError('Получен неполный фрагмент. Исходная запись сохранена.');
+      throw ImportTemporaryFailure(
+        'Получен неполный фрагмент. Исходная запись сохранена.',
+      );
     }
     return track;
   }
@@ -645,7 +670,25 @@ class ImportCubit extends Cubit<ImportState> {
       }
       final link = MusicLink.parse(provider, text);
       final ffmpeg = await _findTool('ffmpeg');
-      final tool = await _findTool('yt-dlp');
+      var tool = await _findTool('yt-dlp');
+      if (toolFinder == null &&
+          Platform.isMacOS &&
+          provider != ImportProvider.youtube &&
+          MusicProcess.hasSlowStartup(tool, 'yt-dlp') &&
+          !await Directory(p.join(p.dirname(tool), '_internal')).exists()) {
+        _status('Устанавливаем быструю runtime-сборку yt-dlp…');
+        try {
+          await toolInstaller('yt-dlp', worker, root, _status);
+          tool = await _findTool('yt-dlp', force: true);
+        } on ImportCancelled {
+          rethrow;
+        } catch (_) {
+          worker.check();
+          _status(
+            'Быстрая сборка недоступна. Используем установленный yt-dlp…',
+          );
+        }
+      }
       final args = await _arguments(provider, youtubeBrowser);
       if (provider == ImportProvider.spotify) {
         final message = await _spotify(
@@ -659,11 +702,10 @@ class ImportCubit extends Cubit<ImportState> {
           limit,
         );
         worker.check();
-        _completedLinks.add(link.url);
         return message;
       }
       _status('Получаем список и разметку…');
-      final metadata = await _metadata(
+      Future<Map<String, dynamic>> loadMetadata() => _metadata(
         link.url,
         worker,
         root,
@@ -672,6 +714,9 @@ class ImportCubit extends Cubit<ImportState> {
         flat: link.playlist,
         limit: limit,
       );
+      final metadata = provider == ImportProvider.soundcloud
+          ? await _soundcloudRetry(worker, loadMetadata)
+          : await loadMetadata();
       if (provider == ImportProvider.youtube && !link.playlist) {
         if (metadata['id'] != link.id) {
           throw StateError('YouTube вернул другую запись');
@@ -815,7 +860,7 @@ class ImportCubit extends Cubit<ImportState> {
         _status('$label: ${i + 1} из ${entries.length}');
       }
       final row = entries[i];
-      final youtube = link.provider != ImportProvider.soundcloud;
+      final youtube = link.provider == ImportProvider.youtube;
       if (row is! Map<String, dynamic> ||
           !(youtube ? RegExp(r'^[A-Za-z0-9_-]{11}$') : RegExp(r'^\d+$'))
               .hasMatch('${row['id']}')) {
@@ -827,61 +872,86 @@ class ImportCubit extends Cubit<ImportState> {
           ? 'spotify:${row['spotifyID']}'
           : '${youtube ? 'youtube' : 'soundcloud'}:$id';
       MusicTrack? prepared;
-      final folder = await root.createTemp('track-');
       try {
         prepared = music.repository.library.tracks
             .where((t) => t.sourceID == sourceID)
             .firstOrNull;
         if (prepared == null) {
-          final url = youtube
-              ? 'https://www.youtube.com/watch?v=$id'
-              : 'https://api.soundcloud.com/tracks/$id';
-          final track = link.playlist || link.provider == ImportProvider.spotify
-              ? await _metadata(url, worker, folder, tool, args)
-              : row;
-          if ('${track['id']}' != id) {
-            throw StateError('$label вернул другой трек');
-          }
-          final duration = _duration(track);
-          if (row['spotifyDuration'] case final num expected) {
-            if ((expected - duration).abs() > max(8, expected * 0.05)) {
-              throw StateError('Длительность найденной записи не совпадает');
+          var useInitialMetadata =
+              !link.playlist && row['spotifyID'] is! String;
+          Future<MusicTrack> prepare() async {
+            final folder = await root.createTemp('track-');
+            try {
+              final url = youtube
+                  ? 'https://www.youtube.com/watch?v=$id'
+                  : 'https://api.soundcloud.com/tracks/$id';
+              final cached = useInitialMetadata;
+              useInitialMetadata = false;
+              final track = cached
+                  ? row
+                  : await _metadata(url, worker, folder, tool, args);
+              if ('${track['id']}' != id) {
+                throw StateError('$label вернул другой трек');
+              }
+              final duration = _duration(track);
+              if (row['spotifyID'] is String &&
+                  !spotifyMatch({
+                    'name': row['spotifyTitle'],
+                    'artists': row['spotifyArtists'],
+                    'duration': row['spotifyDuration'],
+                  }, track)) {
+                throw StateError(
+                  'Название, исполнитель, версия или длительность найденной записи не совпадают',
+                );
+              }
+              final details = trackDetails(track);
+              final artists =
+                  details.artists.isEmpty &&
+                      link.provider == ImportProvider.soundcloud &&
+                      link.url.endsWith('/tracks')
+                  ? splitArtistNames(track['uploader'] as String? ?? '')
+                  : details.artists;
+              final section = AudioSection(
+                0,
+                duration,
+                row['spotifyTitle'] as String? ?? details.title,
+              );
+              final input = await _download(
+                track,
+                worker,
+                folder,
+                tool,
+                args,
+                soundcloud: !youtube,
+              );
+              return await _prepared(
+                await _render(input, section, folder, worker, ffmpeg, 0),
+                section,
+                sourceID,
+                artists: row['spotifyArtists'] is List
+                    ? (row['spotifyArtists'] as List).cast<String>()
+                    : artists,
+              );
+            } finally {
+              await folder.delete(recursive: true);
             }
           }
-          final details = trackDetails(track);
-          final section = AudioSection(
-            0,
-            duration,
-            row['spotifyTitle'] as String? ?? details.title,
-          );
-          final input = await _download(
-            track,
-            worker,
-            folder,
-            tool,
-            args,
-            soundcloud: !youtube,
-          );
-          prepared = await _prepared(
-            await _render(input, section, folder, worker, ffmpeg, 0),
-            section,
-            sourceID,
-            artists: row['spotifyArtists'] is List
-                ? (row['spotifyArtists'] as List).cast<String>()
-                : details.artists,
-          );
+
+          prepared = youtube
+              ? await prepare()
+              : await _soundcloudRetry<MusicTrack>(worker, prepare);
         }
       } on ImportCancelled {
         rethrow;
       } on YoutubeAccessRequired {
+        rethrow;
+      } on ImportRateLimited {
         rethrow;
       } catch (error) {
         worker.check();
         lastError = error;
         skipped++;
         continue;
-      } finally {
-        await folder.delete(recursive: true);
       }
       try {
         worker.check();
@@ -959,7 +1029,7 @@ class ImportCubit extends Cubit<ImportState> {
         'Добавлено: $added. Пропущено: $skipped.';
     for (var i = 0; i < songs.length; i++) {
       worker.check();
-      _status('${progress(i)}\nИщем совпадение на YouTube…');
+      _status('${progress(i)}\nИщем совпадение на SoundCloud…');
       final song = songs[i];
       if (song is! Map<String, dynamic> ||
           song['name'] is! String ||
@@ -982,57 +1052,75 @@ class ImportCubit extends Cubit<ImportState> {
         continue;
       }
       try {
-        final search = await _metadata(
-          'ytsearch5:${metadataArtistNames(song).join(' ')} ${song['name']}',
+        final search = await _soundcloudRetry(
           worker,
-          root,
-          tool,
-          args,
-          flat: true,
-          limit: 5,
+          () => _metadata(
+            'scsearch15:${metadataArtistNames(song).join(' ')} ${song['name']}',
+            worker,
+            root,
+            tool,
+            args,
+            flat: true,
+            limit: 15,
+          ),
         );
-        final candidates = (search['entries'] as List<dynamic>? ?? [])
-            .whereType<Map<String, dynamic>>();
-        final match = candidates
-            .where((row) => spotifyMatch(song, row))
-            .firstOrNull;
-        if (match == null) {
+        final candidates = rankedSpotifyMatches(
+          song,
+          (search['entries'] as List<dynamic>? ?? [])
+              .whereType<Map<String, dynamic>>()
+              .where((row) => RegExp(r'^\d+$').hasMatch('${row['id']}')),
+        );
+        var imported = false;
+        Object? candidateError;
+        for (final match in candidates.take(3)) {
+          worker.check();
+          _status('${progress(i)}\nЗагружаем и сохраняем аудио…');
+          try {
+            await _onlineEntries(
+              MusicLink(
+                provider: ImportProvider.spotify,
+                url: link.url,
+                id: link.id,
+              ),
+              [
+                {
+                  ...match,
+                  'spotifyID': song['song_id'],
+                  'spotifyTitle': song['name'],
+                  'spotifyArtists': metadataArtistNames(song),
+                  'spotifyDuration': song['duration'],
+                },
+              ],
+              song['list_name'] as String? ?? 'Spotify',
+              playlistID,
+              worker,
+              root,
+              tool,
+              args,
+              ffmpeg,
+            );
+            imported = true;
+            break;
+          } on ImportCancelled {
+            rethrow;
+          } on ImportRateLimited {
+            rethrow;
+          } catch (error) {
+            worker.check();
+            candidateError = error;
+          }
+        }
+        if (!imported) {
+          lastError = candidateError ?? lastError;
           skipped++;
           continue;
         }
-        _status('${progress(i)}\nЗагружаем и сохраняем аудио…');
-        await _onlineEntries(
-          MusicLink(
-            provider: ImportProvider.spotify,
-            url: link.url,
-            id: link.id,
-          ),
-          [
-            {
-              ...match,
-              'spotifyID': song['song_id'],
-              'spotifyTitle': song['name'],
-              'spotifyArtists': metadataArtistNames(song),
-              'spotifyDuration': song['duration'],
-            },
-          ],
-          song['list_name'] as String? ?? 'Spotify',
-          playlistID,
-          worker,
-          root,
-          tool,
-          args,
-          ffmpeg,
-        );
         playlistID ??= music.repository.library.selectedID;
         added++;
       } on ImportCancelled {
         rethrow;
-      } on YoutubeAccessRequired catch (error) {
-        throw YoutubeAccessRequired(
-          '${error.message}\n${progress(i)}'
-          '${added > 0 ? '\nУже добавленные треки сохранены в плейлисте.' : ''}',
-        );
+      } on ImportRateLimited catch (error) {
+        throw ImportRateLimited('${error.message}\n${progress(i)}');
       } catch (error) {
         worker.check();
         lastError = error;
@@ -1042,9 +1130,10 @@ class ImportCubit extends Cubit<ImportState> {
     if (added == 0) {
       throw lastError ??
           StateError(
-            'Подходящие записи YouTube не найдены. Проверьте доступ Spotify и YouTube.',
+            'Подходящие полные записи SoundCloud не найдены. Проверьте доступ Spotify и SoundCloud.',
           );
     }
+    if (skipped == 0) _completedLinks.add(link.url);
     return 'Spotify: добавлено $added, не найдено или недоступно $skipped.';
   }
 
