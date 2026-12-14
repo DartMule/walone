@@ -125,6 +125,8 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
   ImportProvider _provider = ImportProvider.youtube;
   String _youtubeBrowser = '';
   Map<String, bool> _tools = {};
+  final _versions = <String, String>{};
+  final _updates = <String, Future<String?>>{};
   bool _checking = false;
   bool _forceCheck = false;
   bool _spotifyPlaylist = false;
@@ -166,7 +168,10 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
         final spotifyPlaylist = _spotifyPlaylist;
         final forceCheck = _forceCheck;
         _forceCheck = false;
-        final tools = await context.read<ImportCubit>().checkTools(
+        final cubit = context.read<ImportCubit>();
+        final versions = <String, String>{};
+        final tools = await cubit.checkTools(
+          onVersion: (name, version) => versions[name] = version,
           provider: provider,
           spotifyPlaylist: spotifyPlaylist,
           force: forceCheck,
@@ -177,7 +182,20 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
             _forceCheck) {
           continue;
         }
-        setState(() => _tools = tools);
+        setState(() {
+          _tools = tools;
+          _versions
+            ..clear()
+            ..addAll(versions);
+          _updates.clear();
+          for (final entry in versions.entries) {
+            _updates[entry.key] = cubit.checkUpdate(
+              entry.key,
+              entry.value,
+              force: forceCheck,
+            );
+          }
+        });
         break;
       }
     } catch (_) {
@@ -187,6 +205,82 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
     } finally {
       if (mounted) setState(() => _checking = false);
     }
+  }
+
+  Widget _toolRow(String name, bool busy) {
+    final theme = Theme.of(context);
+    final ready = _tools[name] == true;
+    final tool = name == 'javascript'
+        ? (_versions.containsKey('node') ? 'node' : 'deno')
+        : name;
+    final version = _versions[tool];
+    final label = switch (tool) {
+      'ffmpeg' => 'FFmpeg',
+      'node' => 'Node.js',
+      'deno' =>
+        version == null ? 'JavaScript runtime · Deno / Node.js' : 'Deno',
+      _ => tool,
+    };
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          children: [
+            Icon(
+              ready ? Icons.check_circle_outline : Icons.download_outlined,
+              size: 18,
+              color: ready
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: 8),
+            Expanded(child: Text(label)),
+            Text(
+              version ?? (ready ? 'Готов' : 'Нужен'),
+              style: theme.textTheme.bodySmall,
+            ),
+          ],
+        ),
+        if (version != null)
+          FutureBuilder<String?>(
+            future: _updates[tool],
+            builder: (context, snapshot) {
+              if (snapshot.connectionState != ConnectionState.done) {
+                return const SizedBox.shrink();
+              }
+              final latest = snapshot.data;
+              if (latest == null) {
+                return Text(
+                  'Не удалось проверить обновления',
+                  style: theme.textTheme.bodySmall,
+                );
+              }
+              if (!ImportTools.isNewer(version, latest)) {
+                return const SizedBox.shrink();
+              }
+              if (tool == 'node') {
+                return Text(
+                  'Доступна версия $latest. Обновите Node.js через менеджер версий или установщик Node.js.',
+                  style: theme.textTheme.bodySmall,
+                );
+              }
+              return TextButton.icon(
+                onPressed: busy
+                    ? null
+                    : () async {
+                        await context.read<ImportCubit>().updateTool(
+                          tool,
+                          latest,
+                        );
+                        if (mounted) await _checkTools();
+                      },
+                icon: const Icon(Icons.system_update_alt),
+                label: Text('Обновить $label до $latest'),
+              );
+            },
+          ),
+      ],
+    );
   }
 
   void _changed(String text) {
@@ -394,33 +488,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                           for (final name in needed)
                             Padding(
                               padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    _tools[name] == true
-                                        ? Icons.check_circle_outline
-                                        : Icons.download_outlined,
-                                    size: 18,
-                                    color: _tools[name] == true
-                                        ? theme.colorScheme.primary
-                                        : theme.colorScheme.onSurfaceVariant,
-                                  ),
-                                  const SizedBox(width: 8),
-                                  Expanded(
-                                    child: Text(
-                                      name == 'javascript'
-                                          ? 'JavaScript runtime · Deno / Node.js'
-                                          : name == 'ffmpeg'
-                                          ? 'FFmpeg'
-                                          : name,
-                                    ),
-                                  ),
-                                  Text(
-                                    _tools[name] == true ? 'Готов' : 'Нужен',
-                                    style: theme.textTheme.bodySmall,
-                                  ),
-                                ],
-                              ),
+                              child: _toolRow(name, state.busy),
                             ),
                           const SizedBox(height: 8),
                           Wrap(
@@ -440,18 +508,6 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                                         },
                                   icon: const Icon(Icons.download),
                                   label: const Text('Скачать недостающее'),
-                                ),
-                              if (needed.contains('yt-dlp') &&
-                                  _tools['yt-dlp'] == true)
-                                TextButton.icon(
-                                  onPressed: state.busy || _checking
-                                      ? null
-                                      : () async {
-                                          await cubit.updateDownloader();
-                                          if (mounted) await _checkTools();
-                                        },
-                                  icon: const Icon(Icons.system_update_alt),
-                                  label: const Text('Обновить yt-dlp'),
                                 ),
                               TextButton.icon(
                                 onPressed: state.busy || _checking

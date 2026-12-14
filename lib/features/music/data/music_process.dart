@@ -86,7 +86,10 @@ class MusicProcess {
 
   // Успешная проверка живёт в памяти до изменения файла или ручного обновления.
   static final _verifiedExecutables =
-      <String, ({FileStat stat, Duration startup})>{};
+      <String, ({FileStat stat, Duration startup, String version})>{};
+
+  static String? versionOutput(String name, String path) =>
+      _verifiedExecutables['$name\u0000$path']?.version;
 
   static bool hasSlowStartup(String path, String name) =>
       (_verifiedExecutables['$name\u0000$path']?.startup ?? Duration.zero) >
@@ -230,7 +233,11 @@ class MusicProcess {
           throw StateError('Нужен Deno 2.3+ или Node.js 22+');
         }
       }
-      _verifiedExecutables[key] = (stat: stat, startup: watch.elapsed);
+      _verifiedExecutables[key] = (
+        stat: stat,
+        startup: watch.elapsed,
+        version: version.trim().split('\n').first,
+      );
     } finally {
       timer.cancel();
       if (worker?._process == process) {
@@ -417,7 +424,7 @@ class MusicProcess {
             diagnostic.contains('[youtube]') &&
                 diagnostic.contains('requested format is not available')) {
           throw StateError(
-            'yt-dlp не получил аудио YouTube. Нажмите «Обновить yt-dlp» и повторите импорт.',
+            'yt-dlp не получил аудио YouTube. Нажмите «Проверить снова» и выберите «Обновить yt-dlp», если доступна новая версия.',
           );
         }
         if (timedOut ||

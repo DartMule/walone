@@ -26,6 +26,8 @@ class ImportCubit extends Cubit<ImportState> {
     this.music,
     this.vk, {
     this.toolFinder,
+    this.versionOutput = MusicProcess.versionOutput,
+    this.latestVersion = ImportTools.latestVersion,
     this.spotifyPlaylistLoader = SpotifyCatalog.playlist,
     this.workerFactory = MusicProcess.new,
     this.toolInstaller = ImportTools.install,
@@ -68,14 +70,55 @@ class ImportCubit extends Cubit<ImportState> {
   )
   toolInstaller;
 
+  final String? Function(String, String) versionOutput;
+  final Future<String?> Function(String, String) latestVersion;
+  final _versionChecks = <String, ({DateTime time, Future<String?> result})>{};
+
+  Future<String?> checkUpdate(
+    String tool,
+    String installed, {
+    bool force = false,
+  }) {
+    final key = '$tool:$installed';
+    final cached = _versionChecks[key];
+    final now = DateTime.now();
+    if (!force &&
+        cached != null &&
+        now.difference(cached.time) < const Duration(hours: 6)) {
+      return cached.result;
+    }
+    Future<String?> lookup() async {
+      try {
+        return await latestVersion(tool, installed);
+      } catch (_) {
+        // Без сети локальные инструменты остаются доступными для импорта.
+        return null;
+      }
+    }
+
+    final result = lookup();
+    _versionChecks[key] = (time: now, result: result);
+    result.then((value) {
+      if (value == null && identical(_versionChecks[key]?.result, result)) {
+        _versionChecks.remove(key);
+      }
+    });
+    return result;
+  }
+
   Future<Map<String, bool>> checkTools({
     ImportProvider? provider,
     bool spotifyPlaylist = false,
     bool force = false,
+    void Function(String tool, String version)? onVersion,
   }) async {
     Future<bool> available(String name) async {
       try {
-        await _findTool(name, force: force);
+        final path = await _findTool(name, force: force);
+        final version = ImportTools.parseVersion(
+          versionOutput(name, path) ?? '',
+        );
+        if (version != null) onVersion?.call(name, version);
         return true;
       } on ImportCancelled {
         rethrow;
@@ -101,10 +144,31 @@ class ImportCubit extends Cubit<ImportState> {
     return found;
   }
 
-  Future<void> updateDownloader() => _run((worker, root) async {
-    await toolInstaller('yt-dlp', worker, root, _status);
-    await _findTool('yt-dlp', force: true);
-    return 'Установлена последняя стабильная версия yt-dlp. Повторите импорт.';
+  Future<void> updateTool(String tool, String target) => _run((
+    worker,
+    root,
+  ) async {
+    if (!const {'yt-dlp', 'deno', 'ffmpeg', 'spotdl'}.contains(tool)) {
+      throw StateError('Этот компонент обновляется отдельно');
+    }
+    Future<String?> current() async {
+      final path = await _findTool(tool, force: true);
+      return ImportTools.parseVersion(versionOutput(tool, path) ?? '');
+    }
+
+    final installed = await current();
+    if (installed == null) {
+      throw StateError('Не удалось определить версию $tool');
+    }
+    if (!ImportTools.isNewer(installed, target)) return '$tool уже обновлён.';
+    await toolInstaller(tool, worker, root, _status);
+    final version = await current();
+    if (version == null || !ImportTools.isNewer(installed, version)) {
+      throw StateError(
+        'Не удалось подтвердить обновление $tool. Проверьте версию снова.',
+      );
+    }
+    return '$tool обновлён до версии $version.';
   });
 
   Future<void> installTools(

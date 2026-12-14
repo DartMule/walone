@@ -234,6 +234,10 @@ void main() {
       await writeTool('version-two-changed');
       expect(await MusicProcess.executable('ffmpeg'), tool.path);
       expect(await calls.readAsLines(), hasLength(2));
+      expect(
+        MusicProcess.versionOutput('ffmpeg', tool.path),
+        'version-two-changed',
+      );
       expect(await MusicProcess.executable('ffmpeg', force: true), tool.path);
       expect(await calls.readAsLines(), hasLength(3));
       final cancelled = MusicProcess()..cancel();

@@ -24,6 +24,158 @@ List<String> requiredImportTools(
 /// Инструменты хранятся отдельно от медиатеки и системных программ.
 class ImportTools {
   static const _networkTimeout = Duration(minutes: 2);
+  static const _ffmpegHost = 'https://ffmpeg.martin-riedl.de';
+  static String get _macArch =>
+      Platform.version.contains('arm64') ? 'arm64' : 'amd64';
+  static String get _macFfmpeg =>
+      '$_ffmpegHost/redirect/latest/macos/$_macArch/release/ffmpeg.zip';
+
+  // /redirect/latest иногда возвращает 404 при наличии стабильной сборки в каталоге.
+  static String macFfmpegPath(String catalog, String arch) {
+    final path = RegExp(
+      'href="(/download/macos/$arch/'
+      r'\d+_\d+(?:\.\d+)+/ffmpeg\.zip)"',
+    ).firstMatch(catalog)?[1];
+    if (path == null) {
+      throw StateError('Не найдена стабильная сборка FFmpeg для macOS');
+    }
+    return path;
+  }
+
+  static Future<String> _catalogFfmpeg(
+    HttpClient client,
+    MusicProcess worker,
+  ) async {
+    final catalog = await _text(client, '$_ffmpegHost/', worker);
+    return macFfmpegPath(catalog, _macArch);
+  }
+
+  static String _releases(String tool) {
+    final repo = switch (tool) {
+      'yt-dlp' => 'yt-dlp/yt-dlp',
+      'deno' => 'denoland/deno',
+      'spotdl' => 'spotDL/spotify-downloader',
+      'ffmpeg' => 'BtbN/FFmpeg-Builds',
+      _ => throw ArgumentError.value(tool),
+    };
+    return 'https://api.github.com/repos/$repo/releases';
+  }
+
+  static Map<String, dynamic> _asset(
+    String tool,
+    Map<String, dynamic> release,
+  ) {
+    final arch = Platform.version.contains('arm64') ? 'aarch64' : 'x86_64';
+    final assetName = switch (tool) {
+      'yt-dlp' => Platform.isMacOS ? 'yt-dlp_macos.zip' : 'yt-dlp.exe',
+      'spotdl' =>
+        'spotdl-${(release['tag_name'] as String).replaceFirst('v', '')}-${Platform.isMacOS ? 'darwin' : 'win32.exe'}',
+      'deno' =>
+        'deno-$arch-${Platform.isMacOS ? 'apple-darwin' : 'pc-windows-msvc'}.zip',
+      _ => 'ffmpeg-master-latest-win64-gpl.zip',
+    };
+    return (release['assets'] as List<dynamic>)
+        .cast<Map<String, dynamic>>()
+        .firstWhere(
+          (item) => item['name'] == assetName,
+          orElse: () =>
+              throw StateError('Нет сборки $tool для этого компьютера'),
+        );
+  }
+
+  static String? parseVersion(String output) => RegExp(
+    r'^(?:ffmpeg version |deno |spotdl )?v?(N-\d+|\d+\.\d+(?:\.\d+)*)(?=$|[\s+-])',
+    caseSensitive: false,
+  ).firstMatch(output.trim())?[1];
+
+  static bool isNewer(String installed, String latest) {
+    if (installed.startsWith('N-') != latest.startsWith('N-')) return false;
+    final a = installed.replaceFirst('N-', '').split('.');
+    final b = latest.replaceFirst('N-', '').split('.');
+    for (var i = 0; i < a.length || i < b.length; i++) {
+      final current = i < a.length ? int.tryParse(a[i]) : 0;
+      final candidate = i < b.length ? int.tryParse(b[i]) : 0;
+      if (current == null || candidate == null) return false;
+      if (candidate != current) return candidate > current;
+    }
+    return false;
+  }
+
+  // У Windows-архива latest нет версии в имени. Номер есть у соответствующей
+  // сборки autobuild, опубликованной вместе с ним.
+  static String? windowsFfmpegVersion(List<dynamic> releases) {
+    final builds = releases.cast<Map<String, dynamic>>();
+    final latest = builds.firstWhere((r) => r['tag_name'] == 'latest');
+    final date = RegExp(r'\d{4}-\d{2}-\d{2} \d{2}:\d{2}')
+        .firstMatch(latest['name'] as String)?[0];
+    if (date == null) return null;
+    final tag = 'autobuild-${date.replaceAll(RegExp(r'[ :]'), '-')}';
+    for (final build in builds) {
+      if (build['tag_name'] != tag) continue;
+      for (final asset
+          in (build['assets'] as List).cast<Map<String, dynamic>>()) {
+        final version = RegExp(r'^ffmpeg-(N-\d+)-g[\da-f]+-win64-gpl\.zip$')
+            .firstMatch(asset['name'] as String)?[1];
+        if (version != null) return version;
+      }
+    }
+    return null;
+  }
+
+  static Future<String?> latestVersion(String tool, String installed) async {
+    final client = HttpClient()..connectionTimeout = const Duration(seconds: 5);
+    final worker = MusicProcess();
+    Future<String?> lookup() async {
+      if (tool == 'ffmpeg' && Platform.isMacOS) {
+        final request = await client.headUrl(Uri.parse(_macFfmpeg));
+        request.followRedirects = false;
+        request.headers.set(HttpHeaders.userAgentHeader, 'Walone');
+        final response = await request.close();
+        await response.drain<void>();
+        final path = response.isRedirect
+            ? Uri.tryParse(
+                response.headers.value(HttpHeaders.locationHeader) ?? '',
+              )?.path
+            : await _catalogFfmpeg(client, worker);
+        return RegExp(r'_(\d+(?:\.\d+)+)/ffmpeg\.zip$')
+            .firstMatch(path ?? '')?[1];
+      }
+      if (tool == 'node') {
+        final major = int.parse(installed.split('.').first);
+        final request = await client.getUrl(
+          Uri.https('nodejs.org', '/dist/latest-v$major.x/SHASUMS256.txt'),
+        );
+        request.followRedirects = false;
+        final response = await request.close();
+        if (response.statusCode != HttpStatus.ok) return null;
+        final line = await response
+            .transform(utf8.decoder)
+            .transform(const LineSplitter())
+            .first;
+        return RegExp(r'\bnode-v(\d+\.\d+\.\d+)-').firstMatch(line)?[1];
+      }
+      final releases = _releases(tool);
+      if (tool == 'ffmpeg') {
+        final data = await _text(client, '$releases?per_page=3', worker);
+        return windowsFfmpegVersion(jsonDecode(data) as List<dynamic>);
+      }
+      final data = await _text(client, '$releases/latest', worker);
+      final release = jsonDecode(data) as Map<String, dynamic>;
+      final asset = _asset(tool, release);
+      if (!(asset['digest'] as String? ?? '').startsWith('sha256:')) {
+        return null;
+      }
+      return parseVersion(release['tag_name'] as String);
+    }
+
+    try {
+      return await lookup().timeout(const Duration(seconds: 10));
+    } finally {
+      worker.cancel();
+      client.close(force: true);
+    }
+  }
+
   static Future<void> install(
     String name,
     MusicProcess worker,
@@ -48,41 +200,13 @@ class ImportTools {
       int? size;
       String? member;
       if (tool == 'ffmpeg' && Platform.isMacOS) {
-        final arch = Platform.version.contains('arm64') ? 'arm64' : 'amd64';
-        url =
-            'https://ffmpeg.martin-riedl.de/redirect/latest/macos/$arch/release/ffmpeg.zip';
+        url = _macFfmpeg;
         member = 'ffmpeg';
       } else {
-        final repo = switch (tool) {
-          'yt-dlp' => 'yt-dlp/yt-dlp',
-          'deno' => 'denoland/deno',
-          'spotdl' => 'spotDL/spotify-downloader',
-          'ffmpeg' => 'BtbN/FFmpeg-Builds',
-          _ => throw ArgumentError.value(name),
-        };
         final release = jsonDecode(
-          await _text(
-            client,
-            'https://api.github.com/repos/$repo/releases/latest',
-            worker,
-          ),
+          await _text(client, '${_releases(tool)}/latest', worker),
         ) as Map<String, dynamic>;
-        final arch = Platform.version.contains('arm64') ? 'aarch64' : 'x86_64';
-        final assetName = switch (tool) {
-          'yt-dlp' => Platform.isMacOS ? 'yt-dlp_macos.zip' : 'yt-dlp.exe',
-          'spotdl' =>
-            'spotdl-${(release['tag_name'] as String).replaceFirst('v', '')}-${Platform.isMacOS ? 'darwin' : 'win32.exe'}',
-          'deno' =>
-            'deno-$arch-${Platform.isMacOS ? 'apple-darwin' : 'pc-windows-msvc'}.zip',
-          _ => 'ffmpeg-master-latest-win64-gpl.zip',
-        };
-        final asset = (release['assets'] as List<dynamic>)
-            .cast<Map<String, dynamic>>()
-            .firstWhere(
-              (item) => item['name'] == assetName,
-              orElse: () =>
-                  throw StateError('Нет сборки $tool для этого компьютера'),
-            );
+        final asset = _asset(tool, release);
         url = asset['browser_download_url'] as String;
         digest = asset['digest'] as String?;
         if (digest == null || !digest.startsWith('sha256:')) {
@@ -363,6 +487,12 @@ class ImportTools {
       if (response.isRedirect && response.headers.value('location') != null) {
         uri = uri.resolve(response.headers.value('location')!);
         await response.listen(null).cancel();
+        continue;
+      }
+      if (response.statusCode == HttpStatus.notFound &&
+          uri.toString() == _macFfmpeg) {
+        await response.listen(null).cancel();
+        uri = uri.resolve(await _catalogFfmpeg(client, worker));
         continue;
       }
       if (response.statusCode >= 500 ||

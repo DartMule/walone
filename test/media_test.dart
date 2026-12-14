@@ -437,6 +437,8 @@ void main() {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      versionOutput: (name, path) =>
+          installed.contains(name) ? '2026.12.12' : '2026.09.01',
       toolFinder: (name) async {
         if (!available.contains(name)) throw StateError('Нет $name');
         return name;
@@ -459,7 +461,9 @@ void main() {
     await importer.installTools(ImportProvider.vk);
     expect(installed, ['javascript', 'ffmpeg']);
     available.add('yt-dlp');
-    await importer.updateDownloader();
+    await importer.updateTool('yt-dlp', '2026.12.12');
+    expect(importer.state.status, contains('2026.12.12'));
+    await importer.updateTool('yt-dlp', '2026.12.12');
     expect(installed, ['javascript', 'ffmpeg', 'yt-dlp']);
     expect(importer.state.error, isNull);
     expect(requiredImportTools(ImportProvider.soundcloud), [
@@ -523,13 +527,46 @@ void main() {
     },
   );
 
+  test('Проверка обновлений объединяет запросы, повторяет сбой и учитывает ручную проверку', () async {
+    var calls = 0;
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      latestVersion: (tool, version) async {
+        if (++calls == 1) throw const SocketException('offline');
+        return '4.6.0';
+      },
+    );
+    addTearDown(importer.close);
+    Future<String?> check({bool force = false}) =>
+        importer.checkUpdate('spotdl', '4.5.2', force: force);
+    expect(await check(), isNull);
+    expect(await Future.wait([check(), check()]), ['4.6.0', '4.6.0']);
+    expect(await check(), '4.6.0');
+    expect(calls, 2);
+    expect(await check(force: true), '4.6.0');
+    expect(calls, 3);
+  });
+
   testWidgets(
     'Окно импорта: автоисточник, ошибка ссылки и готовность компонентов',
     (tester) async {
       final available = {'ffmpeg', 'yt-dlp'};
+      final release = Completer<String>();
       final importer = ImportCubit(
         music,
         FakeVkSession(root),
+        versionOutput: (name, path) => switch (name) {
+          'yt-dlp' => '2026.09.01',
+          'ffmpeg' => 'ffmpeg version 9.1',
+          'node' => 'v24.18.1',
+          _ => null,
+        },
+        latestVersion: (name, current) async => switch (name) {
+          'yt-dlp' => await release.future,
+          'node' => '24.24.0',
+          _ => current,
+        },
         toolFinder: (name) async {
           if (!available.contains(name)) throw StateError('Нет $name');
           return name;
@@ -637,6 +674,12 @@ void main() {
         isTrue,
       );
       expect(importButton().onPressed, isNotNull);
+      expect(find.textContaining('Обновить yt-dlp'), findsNothing);
+      release.complete('2026.12.12');
+      await tester.pumpAndSettle();
+      expect(find.text('Обновить yt-dlp до 2026.12.12'), findsOneWidget);
+      expect(find.textContaining('Обновить FFmpeg'), findsNothing);
+      expect(importButton().onPressed, isNotNull);
       await tester.enterText(
         find.byType(TextField).first,
         'https://example.com/song',
@@ -663,6 +706,7 @@ void main() {
       await tester.ensureVisible(find.text('Проверить снова'));
       await tester.tap(find.text('Проверить снова'));
       await tester.pumpAndSettle();
+      expect(find.textContaining('Обновите Node.js'), findsOneWidget);
       expect(importButton().onPressed, isNotNull);
       await tester.enterText(
         find.byType(TextField).first,
@@ -683,6 +727,7 @@ void main() {
         'https://vk.ru/audio1_2',
       );
       await tester.pumpAndSettle();
+      expect(find.textContaining('Обновить yt-dlp'), findsNothing);
       expect(find.text('Войти в VK'), findsOneWidget);
       expect(find.text('JavaScript runtime · Deno / Node.js'), findsNothing);
       for (final width in [420.0, 900.0]) {
