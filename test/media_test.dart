@@ -269,6 +269,117 @@ void main() {
     expect(await files.where((e) => e.path.endsWith('.m4a')).length, 1);
   });
 
+  test(
+    'VK обновляет тот же список после переименования и смены ссылки',
+    () async {
+      final worker = FakeProcess();
+      final importer = ImportCubit(
+        music,
+        FakeVkSession(root),
+        toolFinder: (name) async => name,
+        workerFactory: () => worker,
+      );
+      addTearDown(importer.close);
+      await importer.remote(
+        ImportProvider.vk,
+        'https://vk.ru/music/playlist/-7_2_key',
+      );
+      final id = repository.library.playlists.single.id;
+      await music.savePlaylist('Мой список', id: id);
+      await importer.remote(
+        ImportProvider.vk,
+        'https://vk.com/music/playlist/-8_2',
+      );
+      final other = repository.library.selectedID;
+      expect(other, isNot(id));
+      await importer.remote(
+        ImportProvider.vk,
+        'https://vk.com/music/playlist/-7_2',
+      );
+      expect(importer.state.error, isNull);
+      final saved = (await repository.database.load())!;
+      expect(saved.playlists, hasLength(2));
+      expect(saved.selectedID, id);
+      expect(saved.playlist(id)!.name, 'Мой список');
+      for (final playlist in saved.playlists) {
+        expect(playlist.trackIDs, [saved.tracks.single.id]);
+      }
+      expect(worker.renders, 1);
+    },
+  );
+
+  test('Изменение лимита VK дополняет «Мою музыку» без дублей', () async {
+    final worker = FakeProcess();
+    final vk = FakeVkSession(root);
+    final importer = ImportCubit(
+      music,
+      vk,
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    vk.extraTracks.add({
+      'ownerID': '1',
+      'id': '3',
+      'artist': 'Автор',
+      'title': 'Второй',
+      'duration': 11,
+    });
+    await importer.remote(ImportProvider.vk, 'https://vk.ru/music', limit: 1);
+    final first = repository.library.playlists.single;
+    expect(first.trackIDs, hasLength(1));
+    await importer.remote(ImportProvider.vk, 'https://vk.com/audios1');
+    expect(importer.state.error, isNull);
+    expect(repository.library.playlists.single.id, first.id);
+    expect(repository.library.playlists.single.trackIDs, [
+      first.trackIDs.first,
+      repository.library.tracks.last.id,
+    ]);
+    await importer.remote(ImportProvider.vk, 'https://vk.ru/music');
+    expect(importer.state.status, contains('уже в списке 2'));
+    expect(repository.library.playlists.single.trackIDs, hasLength(2));
+    expect(worker.renders, 2);
+  });
+
+  test('Повтор VK распознаёт старый список по названию и составу', () async {
+    final vk = FakeVkSession(root);
+    final importer = ImportCubit(
+      music,
+      vk,
+      toolFinder: (name) async => name,
+      workerFactory: FakeProcess.new,
+    );
+    addTearDown(importer.close);
+    await music.savePlaylist('VK test');
+    final old = repository.library.selectedID;
+    await importer.remote(ImportProvider.vk, 'https://vk.ru/audio1_2');
+    vk.extraTracks.add({
+      'ownerID': '1',
+      'id': '4',
+      'title': 'Нет доступа',
+      'artist': 'Автор',
+      'duration': 132,
+      'noPlaybackData': true,
+    });
+    await importer.remote(
+      ImportProvider.vk,
+      'https://vk.ru/music/playlist/1_3',
+    );
+    expect(importer.state.status, contains('Автор — Нет доступа'));
+    expect(importer.state.status, contains('пропущено 1'));
+    expect(importer.state.error, isNull);
+    expect(repository.library.playlists.single.id, old);
+    expect(repository.library.playlists.single.trackIDs, hasLength(1));
+    await music.accept(repository.library.tracks, newPlaylistName: 'VK test');
+    await importer.remote(
+      ImportProvider.vk,
+      'https://vk.ru/music/playlist/1_3',
+    );
+    expect(importer.state.error, isNull);
+    expect(repository.library.playlists, hasLength(2));
+    expect(repository.library.selectedID, old);
+  });
+
   test('Импорт ссылки VK показывает причину сбоя единственного трека', () async {
     final importer = ImportCubit(
       music,

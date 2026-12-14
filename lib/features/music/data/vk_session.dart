@@ -265,6 +265,9 @@ class VkSession {
       worker,
       timeout: const Duration(minutes: 30),
     );
+    if (result['reason'] == 'restricted') {
+      throw StateError('VK ограничил доступ к этой записи. Аудио недоступно.');
+    }
     if (result['tracks'] is! List<dynamic> ||
         (result['tracks'] as List<dynamic>).isEmpty) {
       throw StateError(

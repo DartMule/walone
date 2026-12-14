@@ -15,10 +15,12 @@
         const items = data?.items ?? data;
         if (!Array.isArray(items)) return;
         const track = items.find(item => String(item?.owner_id) === target[1] &&
-            String(item?.id) === target[2] && item.url?.startsWith('https://'));
+            String(item?.id) === target[2] && (item.url?.startsWith('https://') || item.content_restricted === 1));
         if (!track) return;
         const {owner_id, id, title, artist, duration} = track;
-        window.__waloneVKTrack = {owner_id, id, title, artist, duration, url: track.url};
+        window.__waloneVKTrack = track.content_restricted === 1 && !track.url
+            ? {owner_id, id, restricted: true}
+            : {owner_id, id, title, artist, duration, url: track.url};
         if (window.fetch === fetchTrack) window.fetch = original;
     }
     async function fetchTrack(...args) {

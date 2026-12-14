@@ -416,6 +416,7 @@ class MusicCubit extends Cubit<MusicState> {
     List<MusicTrack> tracks, {
     String? playlistID,
     String? newPlaylistName,
+    String? importPlaylistID,
     String? replacing,
     bool repairMissingArtists = false,
   }) => _transaction(() async {
@@ -432,7 +433,7 @@ class MusicCubit extends Cubit<MusicState> {
         known[track.id] = track;
       }
     }
-    final id = playlistID ?? const Uuid().v4();
+    final id = playlistID ?? importPlaylistID ?? const Uuid().v4();
     if (id == allMusicID ||
         library.artists.any((a) => artistMusicID(a) == id)) {
       await repository.commit(library.copyWith(tracks: known.values.toList()));
@@ -472,7 +473,9 @@ class MusicCubit extends Cubit<MusicState> {
         playlists: existing == null
             ? [...library.playlists, playlist]
             : library.playlists.map((p) => p.id == id ? playlist : p).toList(),
-        selectedID: existing == null ? id : library.selectedID,
+        selectedID: existing == null || importPlaylistID != null
+            ? id
+            : library.selectedID,
         trackID: stops ? null : library.trackID,
         position: stops ? 0 : library.position,
       ),

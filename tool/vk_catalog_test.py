@@ -28,7 +28,7 @@ global.fetch = async (url, {body}) => {
   offsets.push(Number(body.get('offset')));
   const first = offsets.length === 1;
   return {ok: true, text: async () => JSON.stringify({data: [{
-    list: first ? [[1,123,'','Первый','Автор',10], [2,123,'','Второй','Автор',11]] : [[3,123,'','Третий','Автор',12]],
+    list: first ? [[1,123,'','Первый','Автор',10,0,0,null,1,1029,null,'','//a/b///c'], [2,123,'','Второй','Автор',11]] : [[3,123,'','Третий','Автор',12]],
     hasMore: first, nextOffset: 2000,
   }]})};
 };
@@ -81,6 +81,10 @@ window.top = window;
   assert.equal(result.tracks[0].raw.url, track.url);
   assert.equal(result.tracks[0].raw.extra, undefined);
   assert.equal(window.fetch, fetch);
+  TRACK_SCRIPT
+  await window.fetch(endpoint, [{...track, url: '', content_restricted: 1}]);
+  assert.equal((await run('-7', '42', 'key', false, 1)).reason, 'restricted');
+  assert.equal(window.fetch, fetch);
 })();
 '''.replace('CATALOG', json.dumps((imports / 'catalogScript.js').read_text()))
         script = script.replace('TRACK_SCRIPT', (imports / 'trackScript.js').read_text())
@@ -89,8 +93,10 @@ window.top = window;
     def test_limit_stops_before_second_page(self):
         data = self.run_catalog(1)
         self.assertEqual(len(data['result']['tracks']), 1)
+        self.assertTrue(data['result']['tracks'][0]['noPlaybackData'])
         self.assertEqual(data['offsets'], [0])
         self.assertEqual(data['result']['name'], 'Моя музыка VK')
+        self.assertEqual(data['result']['ownerID'], '123')
 
     def test_unlimited_uses_server_offset(self):
         data = self.run_catalog(0)

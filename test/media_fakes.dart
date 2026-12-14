@@ -185,6 +185,7 @@ class FakeProcess extends MusicProcess {
 
 class FakeVkSession extends VkSession {
   FakeVkSession(super.directory);
+  final extraTracks = <Map<String, dynamic>>[];
   int releases = 0;
   @override
   void release() => releases++;
@@ -195,6 +196,7 @@ class FakeVkSession extends VkSession {
     int limit = 500,
   }) async => {
     'name': 'VK test',
+    'ownerID': '1',
     'tracks': [
       {
         'ownerID': '1',
@@ -204,13 +206,16 @@ class FakeVkSession extends VkSession {
         'title': 'Трек',
         'duration': 10,
       },
+      ...extraTracks,
     ],
   };
   @override
   Future<Map<String, dynamic>> resolve(
     Map<String, dynamic> track,
     MusicProcess worker,
-  ) async => {'url': 'https://example.com/audio.m3u8'};
+  ) async => track['noPlaybackData'] == true
+      ? {'reason': 'unavailable'}
+      : {'url': 'https://example.com/audio.m3u8'};
   @override
   Future<void> cancel() async {}
   @override

@@ -12,7 +12,9 @@
         const sourceID = `vk:${ownerID}_${trackID}`;
         if (seen.has(sourceID)) return;
         seen.add(sourceID);
-        tracks.push({ownerID, id: trackID, raw,
+        const noPlaybackData = Array.isArray(raw) && !raw[2] &&
+            typeof raw[13] === 'string' && !raw[13].split('/')[5];
+        tracks.push({ownerID, id: trackID, raw, noPlaybackData,
             title: clean(Array.isArray(raw) ? raw[3] : raw.title),
             artist: clean(Array.isArray(raw) ? raw[4] : raw.artist),
             duration: Number(Array.isArray(raw) ? raw[5] : raw.duration) || 0});
@@ -27,6 +29,7 @@
             const track = window.__waloneVKTrack;
             if (matches(track)) {
                 delete window.__waloneVKTrack;
+                if (track.restricted) return {reason: 'restricted'};
                 add(track);
                 return {tracks, name: '', unavailable};
             }
@@ -72,7 +75,7 @@
         if (!more || trackLimit > 0 && tracks.length >= trackLimit) {
             const heading = document.querySelector('.au_playlist_title, .audio_playlist_title, [data-playlist-title], h1');
             const pageTitle = clean(document.title).replace(/\s*[|—–]\s*ВКонтакте.*$/, '');
-            return {tracks, unavailable, name: (id === 'all' ? 'Моя музыка VK' : name) || clean(heading?.textContent) || pageTitle || 'Плейлист VK'};
+            return {tracks, ownerID: owner, unavailable, name: (id === 'all' ? 'Моя музыка VK' : name) || clean(heading?.textContent) || pageTitle || 'Плейлист VK'};
         }
         if (!section.list.length || tracks.length === previousCount) return {reason: 'pagination'};
         const nextOffset = Number(section.nextOffset);

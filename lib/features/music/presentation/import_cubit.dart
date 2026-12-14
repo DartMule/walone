@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
@@ -1211,6 +1212,38 @@ class ImportCubit extends Cubit<ImportState> {
     return 'Spotify: добавлено $added, не найдено или недоступно $skipped.';
   }
 
+  String _vkPlaylistID(
+    String owner,
+    String id,
+    String name,
+    List<dynamic> rows,
+  ) {
+    final library = music.repository.library;
+    final key = 'vk:playlist:${owner}_$id';
+    if (library.isSavedPlaylist(key)) return key;
+
+    // Старые версии сохраняли только имя и упорядоченный список треков.
+    final sources = {for (final t in library.tracks) t.id: t.sourceID};
+    final saved = sources.values.toSet();
+    final incoming = <String>[];
+    for (final row in rows) {
+      final source = 'vk:${row['ownerID']}_${row['id']}';
+      // В старом списке нет пропущенных записей без адреса аудио.
+      if (row['noPlaybackData'] != true || saved.contains(source)) {
+        incoming.add(source);
+      }
+    }
+    if (incoming.isEmpty) return key;
+    final matches = library.playlists.where(
+      (p) =>
+          !p.id.startsWith('vk:playlist:') &&
+          p.name == name &&
+          listEquals(p.trackIDs.map((id) => sources[id]).toList(), incoming),
+    );
+    // Если копии уже есть, используем первую, не удаляя остальные.
+    return matches.firstOrNull?.id ?? key;
+  }
+
   Future<String> _vk(
     MusicLink link,
     String? destination,
@@ -1244,7 +1277,20 @@ class ImportCubit extends Cubit<ImportState> {
     final catalog = await vk.catalog(link, worker, limit: limit);
     final rows = catalog['tracks'] as List<dynamic>;
     final tracks = limit == 0 ? rows : rows.take(limit).toList();
-    String? playlistID = link.playlist ? null : destination;
+    final title = (catalog['name'] as String? ?? 'VK').trim();
+    final name = title.isEmpty
+        ? 'VK'
+        : String.fromCharCodes(title.runes.take(80));
+    final playlistID = link.playlist
+        ? _vkPlaylistID(
+            link.owner.isEmpty ? catalog['ownerID'] as String : link.owner,
+            link.id,
+            name,
+            tracks,
+          )
+        : null;
+    final failures = <String>[];
+    var reused = 0;
     var added = 0, skipped = 0;
     Object? lastError;
     for (var i = 0; i < tracks.length; i++) {
@@ -1259,7 +1305,8 @@ class ImportCubit extends Cubit<ImportState> {
       }
       final sourceID = 'vk:${owner}_$id';
       MusicTrack? prepared;
-      final folder = await root.createTemp('vk-');
+      Directory? folder;
+      var failure = 'не удалось загрузить запись';
       try {
         if (link.playlist) {
           prepared = music.repository.library.tracks
@@ -1267,9 +1314,14 @@ class ImportCubit extends Cubit<ImportState> {
               .firstOrNull;
         }
         if (prepared == null) {
+          folder = await root.createTemp('vk-');
           await Future<void>.delayed(const Duration(milliseconds: 1500));
           worker.check();
           final resolved = await vk.resolve(row, worker);
+          if (resolved['reason'] == 'unavailable') {
+            failure = 'VK не предоставил аудио';
+            throw StateError(failure);
+          }
           final uri = Uri.tryParse(resolved['url'] as String? ?? '');
           if (uri == null ||
               uri.scheme != 'https' ||
@@ -1308,33 +1360,53 @@ class ImportCubit extends Cubit<ImportState> {
       } catch (error) {
         worker.check();
         lastError = error;
+        if (failures.length < 5) {
+          final label = [
+            row['artist'],
+            row['title'],
+          ].whereType<String>().where((s) => s.isNotEmpty).join(' — ');
+          failures.add('$label — $failure.');
+        }
         skipped++;
         continue;
       } finally {
-        await folder.delete(recursive: true);
+        await folder?.delete(recursive: true);
       }
       try {
         worker.check();
+        if (playlistID != null &&
+            music.repository.library
+                    .playlist(playlistID)
+                    ?.trackIDs
+                    .contains(prepared.id) ==
+                true) {
+          reused++;
+          continue;
+        }
         await music.accept(
           [prepared],
-          playlistID: playlistID,
-          newPlaylistName: (catalog['name'] as String? ?? 'VK')
-              .trim()
-              .substring(
-                0,
-                min(80, (catalog['name'] as String? ?? 'VK').trim().length),
-              ),
+          playlistID: link.playlist ? null : destination,
+          importPlaylistID: playlistID,
+          newPlaylistName: name,
         );
-        playlistID ??= music.repository.library.selectedID;
         added++;
       } finally {
         await music.repository.discard([prepared]);
       }
     }
-    if (added == 0) {
+    if (playlistID != null &&
+        music.repository.library.selectedID != playlistID &&
+        reused > 0) {
+      await music.select(playlistID);
+    }
+    if (added + reused == 0) {
       throw lastError ?? StateError('VK не вернул доступных записей');
     }
-    return 'VK: добавлено $added, пропущено $skipped.';
+    final existing = reused == 0 ? '' : ' уже в списке $reused,';
+    return [
+      'VK: добавлено $added,$existing пропущено $skipped.',
+      ...failures,
+    ].join('\n');
   }
 
   @override
