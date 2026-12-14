@@ -732,8 +732,7 @@ class ImportCubit extends Cubit<ImportState> {
       if (provider == ImportProvider.vk) {
         try {
           final link = MusicLink.parse(provider, text);
-          final ffmpeg = await _findTool('ffmpeg');
-          return await _vk(link, destination, worker, root, ffmpeg, limit);
+          return await _vk(link, destination, worker, root, limit);
         } finally {
           vk.release();
         }
@@ -1217,9 +1216,30 @@ class ImportCubit extends Cubit<ImportState> {
     String? destination,
     MusicProcess worker,
     Directory root,
-    String ffmpeg,
     int limit,
   ) async {
+    worker.check();
+    if (!link.playlist) {
+      final library = music.repository.library;
+      final existing = library.tracks
+          .where((t) => t.sourceID == 'vk:${link.owner}_${link.id}')
+          .firstOrNull;
+      if (existing != null &&
+          await File(music.repository.pathFor(existing)).exists()) {
+        worker.check();
+        if (library.playlist(destination)?.trackIDs.contains(existing.id) ==
+            true) {
+          return 'VK: трек уже в выбранном списке.';
+        }
+        await music.accept(
+          [existing],
+          playlistID: destination,
+          newPlaylistName: 'VK',
+        );
+        return 'VK: трек добавлен из медиатеки.';
+      }
+    }
+    final ffmpeg = await _findTool('ffmpeg');
     _status('Проверяем вход и получаем список VK…');
     final catalog = await vk.catalog(link, worker, limit: limit);
     final rows = catalog['tracks'] as List<dynamic>;
@@ -1241,9 +1261,11 @@ class ImportCubit extends Cubit<ImportState> {
       MusicTrack? prepared;
       final folder = await root.createTemp('vk-');
       try {
-        prepared = music.repository.library.tracks
-            .where((t) => t.sourceID == sourceID)
-            .firstOrNull;
+        if (link.playlist) {
+          prepared = music.repository.library.tracks
+              .where((t) => t.sourceID == sourceID)
+              .firstOrNull;
+        }
         if (prepared == null) {
           await Future<void>.delayed(const Duration(milliseconds: 1500));
           worker.check();

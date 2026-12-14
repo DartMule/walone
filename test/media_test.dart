@@ -238,6 +238,37 @@ void main() {
     expect(repository.library.tracks, isEmpty);
   });
 
+  test('Повторный импорт VK не дублирует трек и файл', () async {
+    final worker = FakeProcess();
+    final vk = FakeVkSession(root);
+    final importer = ImportCubit(
+      music,
+      vk,
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    await music.savePlaylist('Первый');
+    const links = ['https://vk.ru/audio1_2_key', 'https://vk.com/audio1_2'];
+    for (final url in links) {
+      await importer.remote(ImportProvider.vk, url);
+      expect(importer.state.error, isNull);
+    }
+    expect(importer.state.status, contains('уже'));
+    await music.savePlaylist('Второй');
+    await importer.remote(ImportProvider.vk, 'https://m.vk.ru/audio1_2');
+    expect(importer.state.error, isNull);
+    expect(worker.renders, 1);
+    final track = repository.library.tracks.single;
+    expect(track.sourceID, 'vk:1_2');
+    expect(repository.library.playlists, hasLength(2));
+    for (final playlist in repository.library.playlists) {
+      expect(playlist.trackIDs, [track.id]);
+    }
+    final files = repository.directory.list();
+    expect(await files.where((e) => e.path.endsWith('.m4a')).length, 1);
+  });
+
   test('Импорт ссылки VK показывает причину сбоя единственного трека', () async {
     final importer = ImportCubit(
       music,
@@ -787,6 +818,10 @@ void main() {
         'https://vk.com/music/playlist/-1_2_abc',
       ).url,
       'https://m.vk.ru/audio?act=audio_playlist-1_2_abc',
+    );
+    expect(
+      MusicLink.detect('https://m.vk.com/audio-7_42_key').url,
+      'https://vk.ru/audio-7_42_key',
     );
     expect(VkSession.allows('https://id.vk.com/authorize'), isTrue);
     expect(VkSession.allows('https://vk.com.evil.test/'), isFalse);

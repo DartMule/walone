@@ -220,6 +220,13 @@ class VkSession {
   }) async {
     await open();
     final view = _view!;
+    if (!link.playlist) {
+      final script = await rootBundle.loadString(
+        'assets/import/trackScript.js',
+      );
+      worker.check();
+      view.addScriptToExecuteOnDocumentCreated(script);
+    }
     view.launch(link.url);
     await Future<void>.delayed(const Duration(milliseconds: 500));
     final deadline = DateTime.now().add(const Duration(seconds: 30));

@@ -43,7 +43,7 @@ run('', 'all', '', true, LIMIT).then(result => console.log(JSON.stringify({resul
 const run = new (Object.getPrototypeOf(async function(){}).constructor)(
   'targetOwnerID', 'targetID', 'accessKey', 'isPlaylist', 'trackLimit', SOURCE);
 global.window = {getAudioPlayer: () => ({getCurrentAudio: () =>
-  ({id: 42, owner_id: -7, title: 'Песня', duration: 123})})};
+  ({id: 42, owner_id: -7, title: 'Песня', duration: 123, url: 'https://example.com/song'})})};
 global.document = {querySelectorAll: () => [],
   createElement: () => ({set innerHTML(s) {this.value = s;}})};
 global.setTimeout = fn => fn();
@@ -51,6 +51,40 @@ run('-7', '42', '', false, 1).then(result => console.log(JSON.stringify(result))
 '''.replace('SOURCE', json.dumps(source))
         result = subprocess.run(['node', '-e', script], text=True, capture_output=True, check=True)
         self.assertEqual(json.loads(result.stdout)['tracks'][0]['title'], 'Песня')
+
+    def test_single_track_from_page_response(self):
+        imports = Path(__file__).parent / 'resource_sources/import'
+        script = r'''
+const assert = require('node:assert/strict');
+const run = new (Object.getPrototypeOf(async function(){}).constructor)(
+  'targetOwnerID', 'targetID', 'accessKey', 'isPlaylist', 'trackLimit', CATALOG);
+const previous = {id: 42, owner_id: 8, title: 'Песня', duration: 123};
+const track = {...previous, owner_id: -7, url: 'https://example.com/song', extra: 'private'};
+global.location = {origin: 'https://vk.ru', pathname: '/audio-7_42_key'};
+global.document = {querySelectorAll: () => [],
+  createElement: () => ({set innerHTML(s) {this.value = s;}})};
+global.setTimeout = fn => fn();
+const fetch = async (url, items) => ({url, clone: () => ({json: async () => ({response: items})})});
+global.window = {fetch, getAudioPlayer: () => ({getCurrentAudio: () => previous})};
+window.top = window;
+(async () => {
+  TRACK_SCRIPT
+  const endpoint = 'https://web.api.vk.ru/method/audio.getById';
+  await window.fetch(endpoint + 'Other', [track]);
+  await window.fetch('https://example.org/method/audio.getById', [track]);
+  await window.fetch(endpoint, [previous, {...track, id: 43}]);
+  assert.equal((await run('-7', '42', 'key', false, 1)).reason, 'missing');
+  await window.fetch(endpoint, [previous, track]);
+  const result = await run('-7', '42', 'key', false, 1);
+  assert.equal(result.tracks.length, 1);
+  assert.equal(result.tracks[0].ownerID, '-7');
+  assert.equal(result.tracks[0].raw.url, track.url);
+  assert.equal(result.tracks[0].raw.extra, undefined);
+  assert.equal(window.fetch, fetch);
+})();
+'''.replace('CATALOG', json.dumps((imports / 'catalogScript.js').read_text()))
+        script = script.replace('TRACK_SCRIPT', (imports / 'trackScript.js').read_text())
+        subprocess.run(['node', '-e', script], text=True, check=True)
 
     def test_limit_stops_before_second_page(self):
         data = self.run_catalog(1)

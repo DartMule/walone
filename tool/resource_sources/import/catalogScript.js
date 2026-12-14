@@ -24,6 +24,12 @@
         }
         for (let attempt = 0; attempt < 40; attempt++) {
             if (window.__waloneVKCancelled) return {reason: 'cancelled'};
+            const track = window.__waloneVKTrack;
+            if (matches(track)) {
+                delete window.__waloneVKTrack;
+                add(track);
+                return {tracks, name: '', unavailable};
+            }
             for (const element of document.querySelectorAll('[data-audio]')) {
                 try {
                     const raw = JSON.parse(element.getAttribute('data-audio'));
@@ -33,7 +39,7 @@
             // На странице отдельного трека данные могут остаться только в плеере.
             try {
                 const current = window.getAudioPlayer?.()?.getCurrentAudio?.();
-                if (matches(current)) { add(current); return {tracks, name: '', unavailable}; }
+                if (matches(current) && (Array.isArray(current) ? current[2] : current.url)) { add(current); return {tracks, name: '', unavailable}; }
             } catch (_) {}
             await new Promise(resolve => setTimeout(resolve, 250));
         }

@@ -30,7 +30,7 @@ for path in (ASSETS / 'licenses').iterdir():
     assert path.read_bytes() == original.read_bytes(), path.name
 for name in ['CC0-1.0.txt', 'CC-BY-3.0.txt', 'CC-BY-4.0.txt']:
     assert (ASSETS / 'licenses' / name).stat().st_size > 0
-for name in ['catalogScript.js', 'resolveScript.js']:
+for name in ['catalogScript.js', 'resolveScript.js', 'trackScript.js']:
     assert (ASSETS / 'import' / name).read_bytes() == (SOURCE / 'import' / name).read_bytes(), name
 # Эталон переноса хранится в самом проекте, а не в архиве старого приложения.
 baseline = json.loads((SOURCE / 'bundled-sha256.json').read_text(encoding='utf-8'))

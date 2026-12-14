@@ -45,10 +45,18 @@ class CatalogView extends LoginView {
   final ValueNotifier<bool> isNavigating = ValueNotifier(false);
   Timer? ready;
   bool catalogStarted = false;
+  bool trackScriptReady = false;
+
+  @override
+  void addScriptToExecuteOnDocumentCreated(String javaScript) {
+    trackScriptReady = javaScript.contains('audio.getById');
+  }
 
   @override
   void launch(String url, {bool triggerOnUrlRequestEvent = true}) {
     if (!url.contains('/audio')) return;
+    expect(trackScriptReady, isTrue);
+    expect(url, 'https://vk.ru/audio123_1');
     // Документ загружен, но VK ещё восстанавливает сессию в новой странице.
     signedIn = false;
     ready = Timer(const Duration(milliseconds: 900), () => signedIn = true);

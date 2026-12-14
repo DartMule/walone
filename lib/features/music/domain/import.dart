@@ -307,8 +307,9 @@ class MusicLink {
       owner: owner,
       accessKey: access,
       playlist: playlist,
-      url:
-          'https://m.vk.ru/${playlist ? 'audio?act=audio_playlist$owner' : 'audio$owner'}_$id$key',
+      url: playlist
+          ? 'https://m.vk.ru/audio?act=audio_playlist${owner}_$id$key'
+          : 'https://vk.ru/audio${owner}_$id$key',
     );
   }
 }
