@@ -18,15 +18,23 @@
             duration: Number(Array.isArray(raw) ? raw[5] : raw.duration) || 0});
     }
     if (!isPlaylist) {
+        function matches(raw) {
+            return String(Array.isArray(raw) ? raw[0] : raw?.id) === id &&
+                String(Array.isArray(raw) ? raw[1] : raw?.owner_id) === owner;
+        }
         for (let attempt = 0; attempt < 40; attempt++) {
             if (window.__waloneVKCancelled) return {reason: 'cancelled'};
             for (const element of document.querySelectorAll('[data-audio]')) {
                 try {
                     const raw = JSON.parse(element.getAttribute('data-audio'));
-                    if (String(Array.isArray(raw) ? raw[0] : raw.id) === id &&
-                        String(Array.isArray(raw) ? raw[1] : raw.owner_id) === owner) { add(raw); return {tracks, name: '', unavailable}; }
+                    if (matches(raw)) { add(raw); return {tracks, name: '', unavailable}; }
                 } catch (_) {}
             }
+            // На странице отдельного трека данные могут остаться только в плеере.
+            try {
+                const current = window.getAudioPlayer?.()?.getCurrentAudio?.();
+                if (matches(current)) { add(current); return {tracks, name: '', unavailable}; }
+            } catch (_) {}
             await new Promise(resolve => setTimeout(resolve, 250));
         }
         return {reason: 'missing'};

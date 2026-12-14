@@ -300,6 +300,26 @@ void main() {
         !const bool.fromEnvironment('VERIFY_INSTALLED_IMPORT_TOOLS'),
   );
 
+  test('YouTube без аудиоформатов предлагает обновить yt-dlp', () async {
+    final root = await Directory.systemTemp.createTemp('walone-youtube-');
+    addTearDown(() => root.delete(recursive: true));
+    await expectLater(
+      MusicProcess().run('/bin/sh', [
+        '-c',
+        'echo "WARNING: [youtube] Signature solving failed. Only images are available for download. ERROR: Requested format is not available" >&2; exit 1',
+        'walone',
+        '--dump-single-json',
+      ], root),
+      throwsA(
+        isA<StateError>().having(
+          (error) => error.message,
+          'решение',
+          contains('Обновить yt-dlp'),
+        ),
+      ),
+    );
+  }, skip: Platform.isWindows);
+
   for (final sample in [
     (
       'WARNING: find-generic-password failed\nWARNING: cannot decrypt v10 cookies: no key found\nERROR: Sign in to confirm you are not a bot.',

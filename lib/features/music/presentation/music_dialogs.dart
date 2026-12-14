@@ -441,6 +441,18 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                                   icon: const Icon(Icons.download),
                                   label: const Text('Скачать недостающее'),
                                 ),
+                              if (needed.contains('yt-dlp') &&
+                                  _tools['yt-dlp'] == true)
+                                TextButton.icon(
+                                  onPressed: state.busy || _checking
+                                      ? null
+                                      : () async {
+                                          await cubit.updateDownloader();
+                                          if (mounted) await _checkTools();
+                                        },
+                                  icon: const Icon(Icons.system_update_alt),
+                                  label: const Text('Обновить yt-dlp'),
+                                ),
                               TextButton.icon(
                                 onPressed: state.busy || _checking
                                     ? null

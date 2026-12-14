@@ -261,7 +261,9 @@ class VkSession {
     if (result['tracks'] is! List<dynamic> ||
         (result['tracks'] as List<dynamic>).isEmpty) {
       throw StateError(
-        'VK не вернул полный список. Проверьте вход и доступ к плейлисту.',
+        link.playlist
+            ? 'VK не вернул полный список. Проверьте вход и доступ к плейлисту.'
+            : 'VK не вернул трек по этой ссылке. Проверьте, доступен ли он в вашем аккаунте.',
       );
     }
     await _setLoginVisible(view, false);

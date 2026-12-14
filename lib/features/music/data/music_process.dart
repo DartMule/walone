@@ -411,6 +411,15 @@ class MusicProcess {
             'YouTube запросил проверку «не бот». Откройте видео в браузере, войдите и пройдите проверку. Затем выберите этот браузер в окне импорта и повторите. Если не помогло, попробуйте позже или другую сеть.',
           );
         }
+        if (diagnostic.contains('signature solving failed') ||
+            diagnostic.contains('challenge solving failed') ||
+            diagnostic.contains('only images are available') ||
+            diagnostic.contains('[youtube]') &&
+                diagnostic.contains('requested format is not available')) {
+          throw StateError(
+            'yt-dlp не получил аудио YouTube. Нажмите «Обновить yt-dlp» и повторите импорт.',
+          );
+        }
         if (timedOut ||
             diagnostic.contains('timed out') ||
             diagnostic.contains('timeout')) {

@@ -122,7 +122,8 @@ class FakeKeyboard implements KeyboardRepository {
 }
 
 class FakeProcess extends MusicProcess {
-  FakeProcess({this.youtubeMetadata});
+  FakeProcess({this.youtubeMetadata, this.soundcloudMetadata});
+  final Map<String, dynamic>? soundcloudMetadata;
   final Map<String, dynamic>? youtubeMetadata;
   int renders = 0;
   int? failAt;
@@ -149,11 +150,10 @@ class FakeProcess extends MusicProcess {
     }
     if (arguments.contains('--dump-single-json')) {
       if (arguments.last.contains('soundcloud')) {
-        return jsonEncode({
-          'id': '123',
-          'title': 'SoundCloud test',
-          'duration': 10,
-        });
+        return jsonEncode(
+          soundcloudMetadata ??
+              {'id': '123', 'title': 'SoundCloud test', 'duration': 10},
+        );
       }
       return jsonEncode(
         youtubeMetadata ??

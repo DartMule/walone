@@ -101,6 +101,12 @@ class ImportCubit extends Cubit<ImportState> {
     return found;
   }
 
+  Future<void> updateDownloader() => _run((worker, root) async {
+    await toolInstaller('yt-dlp', worker, root, _status);
+    await _findTool('yt-dlp', force: true);
+    return 'Установлена последняя стабильная версия yt-dlp. Повторите импорт.';
+  });
+
   Future<void> installTools(
     ImportProvider provider, {
     bool spotifyPlaylist = false,
@@ -893,6 +899,11 @@ class ImportCubit extends Cubit<ImportState> {
               if ('${track['id']}' != id) {
                 throw StateError('$label вернул другой трек');
               }
+              if (!youtube && soundcloudPreviewOnly(track)) {
+                throw StateError(
+                  'SoundCloud отдаёт только превью. Для импорта нужна ссылка на полную запись.',
+                );
+              }
               final duration = _duration(track);
               if (row['spotifyID'] is String &&
                   !spotifyMatch({
@@ -1151,6 +1162,7 @@ class ImportCubit extends Cubit<ImportState> {
     final tracks = limit == 0 ? rows : rows.take(limit).toList();
     String? playlistID = link.playlist ? null : destination;
     var added = 0, skipped = 0;
+    Object? lastError;
     for (var i = 0; i < tracks.length; i++) {
       worker.check();
       _status('VK: ${i + 1} из ${tracks.length}');
@@ -1207,8 +1219,9 @@ class ImportCubit extends Cubit<ImportState> {
         }
       } on ImportCancelled {
         rethrow;
-      } catch (_) {
+      } catch (error) {
         worker.check();
+        lastError = error;
         skipped++;
         continue;
       } finally {
@@ -1231,6 +1244,9 @@ class ImportCubit extends Cubit<ImportState> {
       } finally {
         await music.repository.discard([prepared]);
       }
+    }
+    if (added == 0) {
+      throw lastError ?? StateError('VK не вернул доступных записей');
     }
     return 'VK: добавлено $added, пропущено $skipped.';
   }

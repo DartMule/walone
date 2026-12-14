@@ -344,6 +344,16 @@ List<String> metadataArtistNames(Map<String, dynamic> row) {
   return (title: title, artists: artists);
 }
 
+bool soundcloudPreviewOnly(Map<String, dynamic> track) {
+  final formats = track['formats'];
+  return track['is_preview'] == true ||
+      formats is List &&
+          formats.isNotEmpty &&
+          formats.every(
+            (f) => f is Map && '${f['format_id']}'.contains('preview'),
+          );
+}
+
 bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
   final title = _matchWords(song['name'] as String);
   final artist = _matchWords(metadataArtistNames(song).join(' '));
@@ -354,7 +364,7 @@ bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
   final duration = candidate['duration'];
   final expected = song['duration'];
   if (candidate['is_live'] == true ||
-      candidate['is_preview'] == true ||
+      soundcloudPreviewOnly(candidate) ||
       duration is! num ||
       !duration.isFinite ||
       duration <= 0 ||
@@ -392,14 +402,6 @@ bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
     if (candidateTitle.contains(version) != title.contains(version)) {
       return false;
     }
-  }
-  final formats = candidate['formats'];
-  if (formats is List &&
-      formats.isNotEmpty &&
-      formats.every(
-        (f) => f is Map && '${f['format_id']}'.contains('preview'),
-      )) {
-    return false;
   }
   return true;
 }

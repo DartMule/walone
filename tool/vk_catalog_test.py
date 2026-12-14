@@ -37,6 +37,21 @@ run('', 'all', '', true, LIMIT).then(result => console.log(JSON.stringify({resul
         result = subprocess.run(['node', '-e', script], text=True, capture_output=True, check=True)
         return json.loads(result.stdout)
 
+    def test_single_track_from_player_without_dom_row(self):
+        source = (Path(__file__).parent / 'resource_sources/import/catalogScript.js').read_text()
+        script = r'''
+const run = new (Object.getPrototypeOf(async function(){}).constructor)(
+  'targetOwnerID', 'targetID', 'accessKey', 'isPlaylist', 'trackLimit', SOURCE);
+global.window = {getAudioPlayer: () => ({getCurrentAudio: () =>
+  ({id: 42, owner_id: -7, title: 'Песня', duration: 123})})};
+global.document = {querySelectorAll: () => [],
+  createElement: () => ({set innerHTML(s) {this.value = s;}})};
+global.setTimeout = fn => fn();
+run('-7', '42', '', false, 1).then(result => console.log(JSON.stringify(result)));
+'''.replace('SOURCE', json.dumps(source))
+        result = subprocess.run(['node', '-e', script], text=True, capture_output=True, check=True)
+        self.assertEqual(json.loads(result.stdout)['tracks'][0]['title'], 'Песня')
+
     def test_limit_stops_before_second_page(self):
         data = self.run_catalog(1)
         self.assertEqual(len(data['result']['tracks']), 1)

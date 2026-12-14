@@ -212,6 +212,45 @@ void main() {
     await importer.close();
   });
 
+  test('Импорт ссылки SoundCloud распознаёт только превью', () async {
+    final worker = FakeProcess(soundcloudMetadata: {
+      'id': '2164301742',
+      'title': 'Loser',
+      'duration': 30,
+      'formats': [
+        {'format_id': 'hls_mp3_1_0_preview'},
+        {'format_id': 'http_mp3_1_0_preview'},
+      ],
+    });
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    await importer.remote(
+      ImportProvider.soundcloud,
+      'https://soundcloud.com/tame-impala/loser?utm_source=clipboard',
+    );
+    expect(importer.state.error, contains('превью'));
+    expect(worker.calls, hasLength(1));
+    expect(repository.library.tracks, isEmpty);
+  });
+
+  test('Импорт ссылки VK показывает причину сбоя единственного трека', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      toolFinder: (name) async => name,
+      workerFactory: () => FakeProcess()..failAt = 1,
+    );
+    addTearDown(importer.close);
+    await importer.remote(ImportProvider.vk, 'https://vk.ru/audio1_2');
+    expect(importer.state.error, 'Ошибка нарезки');
+    expect(repository.library.tracks, isEmpty);
+  });
+
   test(
     'YouTube, SoundCloud и VK сохраняют локальные треки и ID источника',
     () async {
@@ -419,6 +458,10 @@ void main() {
     available.clear();
     await importer.installTools(ImportProvider.vk);
     expect(installed, ['javascript', 'ffmpeg']);
+    available.add('yt-dlp');
+    await importer.updateDownloader();
+    expect(installed, ['javascript', 'ffmpeg', 'yt-dlp']);
+    expect(importer.state.error, isNull);
     expect(requiredImportTools(ImportProvider.soundcloud), [
       'ffmpeg',
       'yt-dlp',
