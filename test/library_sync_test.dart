@@ -14,6 +14,7 @@ import 'package:walone/features/statistics/data/statistics_database.dart';
 import 'package:walone/playback_session.dart';
 
 import 'package:walone/features/shared_playlists/shared_store.dart';
+import 'package:walone/features/shared_playlists/shared_playlist.dart';
 
 import 'media_fakes.dart';
 
@@ -103,6 +104,49 @@ void main() {
     await allow(a, b);
     await allow(b, a);
   });
+
+  test(
+    'Два устройства владельца согласуют права через личную синхронизацию',
+    () async {
+      final store = SharedStore(a.devices.store, a.devices.owner);
+      final group = await store.create('Rights', []);
+      final key = await store.key(group.id);
+      final peer = (await SharedStore(
+        b.devices.store,
+        b.devices.owner,
+      ).key(group.id)).id;
+      final initial = await store.save(
+        await group.setRole(key, peer, 'B', MemberRole.editor),
+      );
+      final other = await device(
+        'same',
+        recovery: await a.devices.store.recoveryKey(a.devices.owner),
+      );
+      await allow(a, other);
+      await allow(other, a);
+      await sync(a, other);
+      final copy = SharedStore(other.devices.store, other.devices.owner);
+      final secondKey = await copy.key(group.id);
+      await store.save(await initial.setRole(key, peer, 'B', null));
+      await copy.save(
+        await (await copy.find(group.id))!
+            .setRole(secondKey, peer, 'B', MemberRole.listener),
+      );
+      await sync(other, a);
+      final merged = (await copy.find(group.id))!;
+      expect(merged.members[peer], isNull);
+      expect(merged.conflicts[peer], hasLength(2));
+      expect((await store.find(group.id))!.version, merged.version);
+      await copy.save(
+        await merged.setRole(secondKey, peer, 'B', MemberRole.listener),
+      );
+      await sync(a, other);
+      final resolved = (await store.find(group.id))!;
+      expect(resolved.conflicts, isEmpty);
+      expect(resolved.members[peer]!.role, MemberRole.listener);
+      expect(resolved.toJson(), (await copy.find(group.id))!.toJson());
+    },
+  );
 
   test('Только свои устройства профиля получают подписанное участие', () async {
     final track = await add(a, 'one');

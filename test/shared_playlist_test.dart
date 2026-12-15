@@ -159,6 +159,156 @@ void main() {
     await expectLater(closed.add(a.key, [third]), throwsStateError);
   });
 
+  test(
+    'Назначения разным людям объединяются без потери правок обеих ветвей',
+    () async {
+      final left = await (await group.setRole(
+        a.key,
+        b.key.id,
+        'B',
+        MemberRole.editor,
+      )).add(b.key, [second]);
+      final right = await (await group.setRole(
+        a.key,
+        c.key.id,
+        'C',
+        MemberRole.editor,
+      )).add(c.key, [third]);
+      final merged = left.merge(right);
+      expect(merged.conflicts, isEmpty);
+      expect(merged.canEdit(b.key.id), isTrue);
+      expect(merged.canEdit(c.key.id), isTrue);
+      expect(merged.tracks, hasLength(3));
+      expect(merged.history.where(merged.blocked), isEmpty);
+      expect(merged.toJson(), right.merge(left).merge(left).toJson());
+      final edit = await merged.remove(b.key, third.id);
+      final loaded = await SharedPlaylist.read(
+        jsonDecode(jsonEncode(edit.toJson())) as Map<String, dynamic>,
+      );
+      expect(loaded.tracks, hasLength(2));
+      expect(loaded.version, merged.version);
+    },
+  );
+
+  test(
+    'Отзыв сильнее параллельного назначения даже в более длинной ветке',
+    () async {
+      final initial = await roles();
+      final revoked = await initial.setRole(a.key, b.key.id, 'B', null);
+      final other = await initial.setRole(
+        a.key,
+        c.key.id,
+        'C',
+        MemberRole.editor,
+      );
+      final promoted = await other.setRole(
+        a.key,
+        b.key.id,
+        'B',
+        MemberRole.editor,
+      );
+      final edited = await promoted.add(b.key, [second]);
+      final merged = revoked.merge(edited);
+      expect(merged.toJson(), edited.merge(revoked).toJson());
+      expect(merged.members[b.key.id], isNull);
+      expect(merged.conflicts[b.key.id], hasLength(2));
+      expect(merged.canEdit(c.key.id), isTrue);
+      expect(merged.history.where(merged.blocked), hasLength(1));
+      expect(merged.tracks.single.id, first.id);
+      await expectLater(merged.add(b.key, [third]), throwsStateError);
+      final proof = await SharedPlaylist.read(merged.policyFor(b.key.id));
+      expect(proof.version, revoked.version);
+      expect(edited.merge(proof).members[b.key.id], isNull);
+      final denied = await merged.setRole(a.key, b.key.id, 'B', null);
+      expect(denied.merge(edited).conflicts, isEmpty);
+      expect(denied.members[b.key.id], isNull);
+      final resolved = await merged.setRole(
+        a.key,
+        b.key.id,
+        'B',
+        MemberRole.editor,
+      );
+      final again = await SharedPlaylist.read(resolved.merge(edited).toJson());
+      expect(again.conflicts, isEmpty);
+      expect(again.canEdit(b.key.id), isTrue);
+      expect(again.history.where(again.blocked), hasLength(1));
+      expect((await again.add(b.key, [third])).tracks.last.id, third.id);
+      await expectLater(
+        merged.setRole(c.key, b.key.id, 'B', MemberRole.editor),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'Независимые решения конфликта также сходятся, роспуск окончателен',
+    () async {
+      final left = await group.setRole(a.key, b.key.id, 'B', MemberRole.editor);
+      final right = await group.setRole(
+        a.key,
+        b.key.id,
+        'B',
+        MemberRole.listener,
+      );
+      final granted = await group.setRole(
+        a.key,
+        c.key.id,
+        'C',
+        MemberRole.listener,
+      );
+      final both = left.merge(right);
+      expect(both.members[b.key.id]!.role, MemberRole.listener);
+      expect(
+        both.merge(granted).toJson(),
+        granted.merge(left.merge(right)).toJson(),
+      );
+      expect(
+        both.merge(granted).toJson(),
+        left.merge(right.merge(granted)).toJson(),
+      );
+      final one = await both.setRole(a.key, b.key.id, 'B', MemberRole.listener);
+      final two = await both.setRole(a.key, b.key.id, 'B', MemberRole.editor);
+      expect(one.conflicts, isEmpty);
+      expect(one.merge(two).canEdit(b.key.id), isFalse);
+      expect(two.merge(one).conflicts.keys, [b.key.id]);
+      final closed = await left.dissolve(a.key);
+      final result = two.merge(closed);
+      expect(result.closed, isTrue);
+      expect(result.conflicts, isEmpty);
+      expect(result.members, isEmpty);
+      expect(result.toJson(), closed.merge(two).toJson());
+      await expectLater(
+        result.setRole(a.key, b.key.id, 'B', MemberRole.editor),
+        throwsStateError,
+      );
+    },
+  );
+
+  test(
+    'Потерянный родитель, вторая запись создания и подмена ветви отклоняются',
+    () async {
+      final left = await group.setRole(a.key, b.key.id, 'B', MemberRole.editor);
+      final right = await group.setRole(
+        a.key,
+        c.key.id,
+        'C',
+        MemberRole.editor,
+      );
+      final resolved = await left
+          .merge(right)
+          .setRole(a.key, b.key.id, 'B', MemberRole.listener);
+      final data = resolved.toJson();
+      (data['policy'] as List).removeAt(1);
+      await expectLater(SharedPlaylist.read(data), throwsFormatException);
+      final fakeRoot = await SharedPlaylist.create(a.key, 'Another', 'A', []);
+      expect(() => group.merge(fakeRoot), throwsFormatException);
+      final tampered =
+          jsonDecode(jsonEncode(resolved.toJson())) as Map<String, dynamic>;
+      tampered['policy'].last[0][1] = left.version;
+      await expectLater(SharedPlaylist.read(tampered), throwsFormatException);
+    },
+  );
+
   Future<void> exchange(
     InternetAddress ip,
     User host,
@@ -246,6 +396,50 @@ void main() {
       throwsStateError,
     );
   });
+
+  test(
+    'TLS: конфликтующий отзыв блокирует передачу до решения владельца',
+    () async {
+      final ip = (await lanAddresses()).firstOrNull;
+      if (ip == null) {
+        markTestSkipped('No LAN');
+        return;
+      }
+      await exchange(ip, a, b, invite: MemberRole.listener);
+      final original = (await a.store.find(id))!;
+      final editor = await original.setRole(
+        a.key,
+        b.key.id,
+        'B',
+        MemberRole.editor,
+      );
+      await b.store.save(editor);
+      final revoked = await original.setRole(a.key, b.key.id, 'B', null);
+      final merged = await a.store.save(
+        await editor.merge(revoked).add(a.key, [third]),
+      );
+      await exchange(ip, a, b, selection: [third]);
+      final denied = (await b.store.find(id))!;
+      expect(denied.members[b.key.id], isNull);
+      expect(denied.tracks.single.id, first.id);
+      expect(b.music.state.library.track(third.id), isNull);
+      await a.store.save(
+        await merged.setRole(a.key, b.key.id, 'B', MemberRole.listener),
+      );
+      await exchange(ip, a, b, selection: [third]);
+      final resolved = (await b.store.find(id))!;
+      expect(resolved.conflicts, isEmpty);
+      expect(resolved.members[b.key.id]!.role, MemberRole.listener);
+      expect(resolved.history.where(resolved.resolves), hasLength(1));
+      expect(
+        await b.music.repository.matches(
+          File(b.music.repository.pathFor(third)),
+          third.id,
+        ),
+        isTrue,
+      );
+    },
+  );
 
   test('TLS: три участника, приглашение, ретрансляция через слушателя, отзыв и роспуск', () async {
     final ip = (await lanAddresses()).firstOrNull;

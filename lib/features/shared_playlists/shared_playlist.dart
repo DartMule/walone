@@ -7,6 +7,8 @@ import '../music/data/playlist_offer.dart';
 import '../music/domain/music.dart';
 import '../profile/data/profile_store.dart';
 
+part 'membership.dart';
+
 enum MemberRole { owner, editor, listener }
 
 typedef Member = ({String name, MemberRole role});
@@ -103,7 +105,7 @@ class PlaylistEvent {
   }
 }
 
-/// Цепочка прав подписывается владельцем. Правки ссылаются на конкретную
+/// Граф прав подписывается владельцем. Правки ссылаются на конкретную
 /// версию прав и упорядочиваются независимо от порядка их доставки.
 class SharedPlaylist {
   SharedPlaylist._(this.id);
@@ -117,13 +119,16 @@ class SharedPlaylist {
   final _blocked = <String>{};
   final _approved = <String>{};
   int _clock = 0;
-  bool _closed = false;
+  final _authority = _Membership();
+  final _conflicts = <String, List<PlaylistEvent>>{};
+  Map<String, List<PlaylistEvent>> get conflicts =>
+      Map.unmodifiable(_conflicts);
 
   String get owner => _policy.first.author;
   String get name => _policy.first.args[0] as String;
-  String get version => _policy.last.signature;
+  String get version => _authority.version;
   String get localId => 'shared-$id';
-  bool get closed => _closed;
+  bool get closed => _authority.closed;
   Map<String, Member> get members => Map.unmodifiable(_members);
   String by(String id) => _names[id]!;
   String titleFor(String id) {
@@ -156,21 +161,23 @@ class SharedPlaylist {
     'edits': policyOnly ? <dynamic>[] : [for (final e in _edits) e.json],
   };
 
+  bool resolves(PlaylistEvent event) => _authority.resolves(event);
+
   bool known(String peer) => _names.containsKey(peer);
 
-  // Передаём исключённому только цепочку прав до момента исключения.
   Map<String, dynamic> policyFor(String peer) {
-    final rows = <List<dynamic>>[];
-    for (final e in _policy) {
-      rows.add(e.json);
-      if (!_members.containsKey(peer) &&
-          e.action == 'role' &&
-          e.args[0] == peer &&
-          e.args[2] == null) {
-        break;
-      }
+    if (_members.containsKey(peer) || !known(peer)) {
+      return toJson(policyOnly: true);
     }
-    return {'id': id, 'policy': rows, 'edits': <dynamic>[]};
+    final proof = _authority.denial(peer);
+    return {
+      'id': id,
+      'policy': [
+        for (final e in _policy)
+          if (proof.contains(e.signature)) e.json,
+      ],
+      'edits': <dynamic>[],
+    };
   }
 
   List<dynamic> grant(String peer) => _policy
@@ -257,7 +264,9 @@ class SharedPlaylist {
   ) {
     if (role == MemberRole.owner ||
         owner == peer ||
-        (role == null && !_members.containsKey(peer))) {
+        (role == null &&
+            !_members.containsKey(peer) &&
+            !_conflicts.containsKey(peer))) {
       throw StateError('Invalid member');
     }
     final keep = <String>[
@@ -313,14 +322,14 @@ class SharedPlaylist {
       throw const FormatException('Wrong playlist');
     }
     final result = SharedPlaylist._(id);
-    final longer = _policy.length >= other._policy.length
-        ? _policy
-        : other._policy;
-    final shorter = identical(longer, _policy) ? other._policy : _policy;
-    if (longer[shorter.length - 1].signature != shorter.last.signature) {
-      throw const FormatException('Conflicting membership chains');
+    if (_policy.first.signature != other._policy.first.signature) {
+      throw const FormatException('Different founding event');
     }
-    result._policy.addAll(longer);
+    final policy = {
+      for (final event in [..._policy, ...other._policy])
+        event.signature: event,
+    };
+    result._policy.addAll(policy.values);
     final edits = {
       for (final e in [..._edits, ...other._edits]) e.signature: e,
     };
@@ -333,22 +342,16 @@ class SharedPlaylist {
     if (_policy.length > 1024 || _edits.length > 10000) {
       throw const FormatException('Oversized history');
     }
-    final epochs = <String, int>{};
-    final rights = <Set<String>>[];
-    final cuts = <(int, String, Set<String>)>[];
+    _policy.sort(_compare);
+    final cuts = <(String, String, Set<String>)>[];
     for (final e in _policy) {
-      if (e.author != owner ||
-          _closed ||
-          e.parent !=
-              (_members.isEmpty ? '' : _policy[epochs.length - 1].signature) ||
-          e.clock <= _clock) {
-        throw const FormatException('Invalid authority');
-      }
+      if (e.author != owner) throw const FormatException('Invalid authority');
+      _authority.record(e);
       _clock = e.clock;
       final args = e.args;
       switch (e.action) {
         case 'create':
-          if (epochs.isNotEmpty || args.length != 2) {
+          if (args.length != 2) {
             throw const FormatException('Invalid owner');
           }
           checkedName(name);
@@ -360,7 +363,7 @@ class SharedPlaylist {
         case 'role':
           final peer = args[0] as String;
           decodeKey(peer);
-          if (epochs.isEmpty || peer == owner || args.length != 4) {
+          if (peer == owner || args.length != 4) {
             throw const FormatException('Invalid role');
           }
           final label = checkedName(args[1] as String);
@@ -372,45 +375,43 @@ class SharedPlaylist {
           }
           if (role != MemberRole.editor) {
             cuts.add((
-              epochs.length,
+              e.signature,
               peer,
               (args[3] as List<dynamic>).cast<String>().toSet(),
             ));
-          }
-          if (role == null) {
-            _members.remove(peer);
-          } else {
-            _members[peer] = (name: label, role: role);
           }
           _names[peer] = label;
         case 'approve':
           _approved.add(args.single as String);
         case 'close':
-          _closed = true;
           _members.clear();
         default:
           throw const FormatException('Invalid membership event');
       }
-      if (epochs.isEmpty && e.action != 'create') {
-        throw const FormatException('Missing owner');
+    }
+    if (!closed) {
+      for (final peer in _names.keys.where((id) => id != owner)) {
+        final choices = _authority.decisions(peer);
+        final role = _authority.effective(choices);
+        if (_authority.conflicting(choices)) {
+          _conflicts[peer] = List.unmodifiable(choices);
+        }
+        if (role != null) _members[peer] = (name: by(peer), role: role);
       }
-      epochs[e.signature] = rights.length;
-      rights.add(_members.keys.where(canEdit).toSet());
     }
     _edits.sort(_compare);
     final seen = <String>{};
     for (final e in _edits) {
-      final epoch = epochs[e.parent];
-      if (epoch == null ||
-          !rights[epoch].contains(e.author) ||
-          e.clock <= _policy[epoch].clock ||
-          e.clock > _policy.last.clock + _edits.length ||
+      if (e.clock > _policy.last.clock + _edits.length ||
           !seen.add(e.signature)) {
-        throw const FormatException('Unauthorized edit');
+        throw const FormatException('Invalid edit');
       }
+      final visible = _authority.checkEdit(e, owner);
       if (e.clock > _clock) _clock = e.clock;
-      for (final (index, peer, keep) in cuts) {
-        if (epoch < index && peer == e.author && !keep.contains(e.signature)) {
+      for (final (cut, peer, keep) in cuts) {
+        if (!visible.contains(cut) &&
+            peer == e.author &&
+            !keep.contains(e.signature)) {
           _blocked.add(e.signature);
         }
       }
