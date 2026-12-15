@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../music/presentation/music_trash.dart';
 import '../../pairing/data/paired_devices.dart';
 import '../../pairing/presentation/devices_page.dart';
+import '../data/backup_file.dart';
 import '../data/profile_backups.dart';
 import '../data/profile_store.dart';
 
@@ -149,13 +150,50 @@ class _ProfilePageState extends State<_ProfilePage> {
   }
 
   Future<void> _export() async {
+    Future<bool> save(File file) async {
+      try {
+        await backups.export(file);
+      } on MissingBackupAudio catch (error) {
+        if (!mounted) return false;
+        final count = error.ids.length;
+        final proceed = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            scrollable: true,
+            title: Text(
+              t('В копии будет не вся музыка', 'Some audio is unavailable'),
+            ),
+            content: Text(
+              t(
+                'Нет файлов для треков: $count. Сохраним их названия и место в плейлистах. Для восстановления понадобится обновлённый Walone.',
+                'Missing audio files: $count. Track names and playlist positions will be saved. Restore with an updated Walone.',
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx, false),
+                child: Text(t('Отмена', 'Cancel')),
+              ),
+              FilledButton(
+                onPressed: () => Navigator.pop(ctx, true),
+                child: Text(t('Продолжить', 'Continue')),
+              ),
+            ],
+          ),
+        );
+        if (proceed != true || !mounted) return false;
+        await backups.export(file, allowMissing: error.ids);
+      }
+      return true;
+    }
+
     final fileName =
         'Walone-${DateTime.now().millisecondsSinceEpoch}.walonebackup';
     if (mobile) {
       final temp = await Directory.systemTemp.createTemp('walone-export-');
       try {
         final file = File(p.join(temp.path, fileName));
-        await backups.export(file);
+        if (!await save(file)) return;
         final result = await FlutterFileDialog.saveFile(
           params: SaveFileDialogParams(
             sourceFilePath: file.path,
@@ -177,7 +215,7 @@ class _ProfilePageState extends State<_ProfilePage> {
         );
         return;
       }
-      await backups.export(file);
+      if (!await save(file)) return;
     }
     message = t(
       'Копия сохранена. Для восстановления нужен ключ.',

@@ -13,10 +13,16 @@ import '../../music/data/music_archive.dart';
 import '../../music/domain/music.dart';
 import 'profile_store.dart';
 
+class MissingBackupAudio extends FormatException {
+  MissingBackupAudio(this.ids) : super('Missing audio');
+  final Set<String> ids;
+}
+
 /// Подписанный тегом AEAD манифест задаёт точный порядок и размеры файлов.
 /// Каждый блок получает уникальный номер в пределах ключа этой копии.
 class BackupFile {
   static const _magic = 'WALONE01';
+  static const _partial = 'WALONE02';
   static const _block = 512 * 1024;
   static const _maxMetadata = 64 * 1024 * 1024;
   final _cipher = Chacha20.poly1305Aead();
@@ -52,14 +58,21 @@ class BackupFile {
     File destination,
     Directory music,
     Map<String, dynamic> metadata,
-    List<int> root,
-  ) => Isolate.run(() async {
+    List<int> root, {
+    Set<String> allowMissing = const {},
+  }) => Isolate.run(() async {
     final library = MusicLibrary.fromJson(jsonMap(metadata['library']));
     final lengths = <int>[];
+    final missing = <String>{};
     for (final track in library.tracks) {
       final path = p.join(music.path, track.filename);
-      if (await FileSystemEntity.type(path, followLinks: false) !=
-          FileSystemEntityType.file) {
+      final type = await FileSystemEntity.type(path, followLinks: false);
+      if (type == FileSystemEntityType.notFound) {
+        lengths.add(0);
+        missing.add(track.id);
+        continue;
+      }
+      if (type != FileSystemEntityType.file) {
         throw const FormatException('Missing audio');
       }
       final length = await File(path).length();
@@ -68,6 +81,7 @@ class BackupFile {
       }
       lengths.add(length);
     }
+    if (!allowMissing.containsAll(missing)) throw MissingBackupAudio(missing);
     final manifest = utf8.encode(jsonEncode({...metadata, 'lengths': lengths}));
     if (manifest.length > _maxMetadata) {
       throw const FormatException('Metadata too large');
@@ -79,13 +93,16 @@ class BackupFile {
       final staging = File(p.join(temporary.path, 'backup'));
       final output = await staging.open(mode: FileMode.write);
       try {
-        await output.writeFrom(ascii.encode(_magic));
+        await output.writeFrom(
+          ascii.encode(missing.isEmpty ? _magic : _partial),
+        );
         await output.writeFrom(salt);
         await output.writeFrom(
           (ByteData(4)..setUint32(0, manifest.length)).buffer.asUint8List(),
         );
         await codec._seal(output, manifest);
         for (var i = 0; i < library.tracks.length; i++) {
+          if (lengths[i] == 0) continue;
           final track = library.tracks[i];
           final input = await File(p.join(music.path, track.filename)).open();
           try {
@@ -125,7 +142,8 @@ class BackupFile {
   ) => Isolate.run(() async {
     final input = await source.open();
     try {
-      if (ascii.decode(await _exact(input, 8)) != _magic) {
+      final magic = ascii.decode(await _exact(input, 8));
+      if (magic != _magic && magic != _partial) {
         throw const FormatException('Unknown backup');
       }
       final salt = await _exact(input, 32);
@@ -144,6 +162,7 @@ class BackupFile {
       }
       var total = await input.position();
       for (final size in lengths) {
+        if (size == 0 && magic == _partial) continue;
         if (size <= 0 || size > MusicArchive.maxAudio) {
           throw const FormatException('Invalid audio length');
         }
@@ -154,6 +173,7 @@ class BackupFile {
       }
       await music.create();
       for (var i = 0; i < lengths.length; i++) {
+        if (lengths[i] == 0) continue;
         final track = library.tracks[i];
         final file = File(p.join(music.path, track.filename));
         await file.create(exclusive: true);

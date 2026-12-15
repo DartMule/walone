@@ -12,6 +12,7 @@ import '../../music/data/music_database.dart';
 import '../../music/domain/music.dart';
 import '../../music/domain/library_replica.dart';
 import '../../statistics/data/statistics_database.dart';
+import '../../shared_playlists/shared_store.dart';
 import 'backup_file.dart';
 import 'profile_store.dart';
 
@@ -59,7 +60,10 @@ class ProfileBackups {
     });
   }
 
-  Future<void> export(File output) async {
+  Future<void> export(
+    File output, {
+    Set<String> allowMissing = const {},
+  }) async {
     final current = (await profile.read())!;
     final key = await profile.recoveryKey(current);
     if (session.music.state.importing ||
@@ -92,20 +96,27 @@ class ProfileBackups {
         p.isWithin(p.absolute(base.path), p.absolute(output.path))) {
       throw StateError('Choose a new file outside the application directory');
     }
-    await BackupFile.write(output, session.music.repository.directory, {
-      'profile': current.portable,
-      'libraryVersions': versions.toJson(),
-      'library': music.library.copyWith(position: music.position).toJson(),
-      'statistics': stats,
-      'atmosphere': {
-        'version': 1,
-        'mix': atmosphere.mix.toJson(),
-        'masterVolume': atmosphere.master,
-        'backgroundVolume': atmosphere.backgroundVolume,
-        'presets': atmosphere.presets.map((a) => a.toJson()).toList(),
-        'selectedPresetID': atmosphere.selectedID,
+    await BackupFile.write(
+      output,
+      session.music.repository.directory,
+      {
+        'profile': current.portable,
+        'sharedPlaylists': await SharedStore(profile, current).snapshot(),
+        'libraryVersions': versions.toJson(),
+        'library': music.library.copyWith(position: music.position).toJson(),
+        'statistics': stats,
+        'atmosphere': {
+          'version': 1,
+          'mix': atmosphere.mix.toJson(),
+          'masterVolume': atmosphere.master,
+          'backgroundVolume': atmosphere.backgroundVolume,
+          'presets': atmosphere.presets.map((a) => a.toJson()).toList(),
+          'selectedPresetID': atmosphere.selectedID,
+        },
       },
-    }, key);
+      key,
+      allowMissing: allowMissing,
+    );
   }
 
   Future<void> restore(File source, String recovery) async {
@@ -130,6 +141,12 @@ class ProfileBackups {
         recovery: key,
       );
       try {
+        if (data['sharedPlaylists'] != null) {
+          await SharedStore(
+            store,
+            created,
+          ).restore(data['sharedPlaylists'] as List);
+        }
         await pointer.write({'active': slot, 'previous': previous});
       } catch (_) {
         await store.discardKeys(created);

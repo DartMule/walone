@@ -10,6 +10,7 @@ import 'package:walone/features/statistics/domain/activity.dart';
 import 'package:walone/features/statistics/data/statistics_database.dart';
 import 'package:walone/features/statistics/domain/history_merge.dart';
 
+import 'package:walone/features/shared_playlists/shared_store.dart';
 import 'package:walone/playback_session.dart';
 
 import 'media_fakes.dart';
@@ -85,6 +86,10 @@ void main() {
       ('music', 'a'): 'Study',
     });
     final before = await db.history();
+    final list = await SharedStore(
+      backups.profile,
+      profile,
+    ).create('Together', [track]);
     await backups.export(output);
     final raw = latin1.decode(await output.readAsBytes());
     for (final value in [
@@ -111,6 +116,10 @@ void main() {
     try {
       await restored.initialize();
       final identity = (await ProfileStore(dir).read())!;
+      final restoredGroups = SharedStore(ProfileStore(dir), identity);
+      final shared = (await restoredGroups.find(list.id))!;
+      expect(shared.owner, (await restoredGroups.key(list.id)).id);
+      expect(shared.tracks.single.id, track.id);
       expect(identity.id, profile.id);
       expect(identity.deviceId, isNot(profile.deviceId));
       expect(
@@ -229,6 +238,12 @@ void main() {
       final other = File('${root.path}/other');
       await expectLater(backups.export(other), throwsFormatException);
       expect(await other.exists(), isFalse);
+      await backups.export(other, allowMissing: {track.id});
+      final music = Directory('${root.path}/restored-music');
+      final data = await BackupFile.read(other, music, decodeKey(recovery));
+      expect(data['lengths'], [0]);
+      expect(data['library']['playlists'].single['trackIDs'], [track.id]);
+      expect(await music.list().isEmpty, isTrue);
     },
   );
 }
