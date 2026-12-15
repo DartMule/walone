@@ -169,6 +169,20 @@ void main() {
     await tester.tap(find.text('Музыка'));
     await tester.pumpAndSettle();
     expect(find.text('Добавить файлы'), findsOneWidget);
+    await tester.runAsync(() async {
+      await session.music.savePlaylist('Новый список');
+      await session.music.addToPlaylist({
+        session.music.state.library.tracks.single.id,
+      }, session.music.state.library.selectedID!);
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Новый список'), findsOneWidget);
+    expect(find.text('Sunrise'), findsWidgets);
+    await tester.tap(find.byTooltip('Плейлисты'));
+    await tester.pumpAndSettle();
+    expect(find.text('Удалить плейлист'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(session.close);
   });

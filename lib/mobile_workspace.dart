@@ -159,6 +159,25 @@ class _Library extends StatelessWidget {
   const _Library({required this.wide});
   final bool wide;
 
+  Future<bool> _confirm(BuildContext context, String message) async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          content: Text(message),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: Text(context.text('Отмена', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(context.text('Удалить', 'Delete')),
+            ),
+          ],
+        ),
+      ) ??
+      false;
+
   Future<void> _add(BuildContext context) async {
     final music = context.read<MusicCubit>();
     if (music.state.importing) return;
@@ -177,7 +196,13 @@ class _Library extends StatelessWidget {
         if (music.isClosed) return;
         final track = await music.repository.prepareFile(file.path);
         try {
-          await music.accept([track], playlistID: allMusicID);
+          final library = music.state.library;
+          await music.accept(
+            [track],
+            playlistID: library.isSavedPlaylist(library.selectedID)
+                ? library.selectedID
+                : allMusicID,
+          );
         } catch (_) {
           await music.repository.discard([track]);
           rethrow;
@@ -196,17 +221,111 @@ class _Library extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit>();
-    final (tracks, selected, busy, error) = context.select(
-      (MusicCubit c) => (
-        c.state.library.tracks,
-        c.state.library.trackID,
-        c.state.importing,
-        c.state.error,
-      ),
+    final (library, busy, error) = context.select(
+      (MusicCubit c) => (c.state.library, c.state.importing, c.state.error),
     );
+    final selected = library.trackID;
+    final saved = library.isSavedPlaylist(library.selectedID);
+    final playlist = saved ? library.selectedID! : allMusicID;
+    final tracks = saved ? library.tracksIn(playlist) : library.tracks;
     final actions = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        Row(
+          children: [
+            Expanded(
+              child: DropdownButton<String>(
+                value: playlist,
+                isExpanded: true,
+                items: [
+                  DropdownMenuItem(
+                    value: allMusicID,
+                    child: Text(context.text('Все треки', 'All tracks')),
+                  ),
+                  for (final list in library.playlists)
+                    DropdownMenuItem(
+                      value: list.id,
+                      child: Text(list.name, overflow: TextOverflow.ellipsis),
+                    ),
+                ],
+                onChanged: busy
+                    ? null
+                    : (id) {
+                        if (id != null) music.select(id);
+                      },
+              ),
+            ),
+            PopupMenuButton<String>(
+              enabled: !busy,
+              icon: const Icon(Icons.playlist_add),
+              tooltip: context.text('Плейлисты', 'Playlists'),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'create',
+                  child: Text(
+                    context.text('Создать плейлист', 'Create playlist'),
+                  ),
+                ),
+                if (saved)
+                  PopupMenuItem(
+                    value: 'rename',
+                    child: Text(context.text('Переименовать', 'Rename')),
+                  ),
+                if (saved)
+                  PopupMenuItem(
+                    value: 'delete',
+                    child: Text(
+                      context.text('Удалить плейлист', 'Delete playlist'),
+                    ),
+                  ),
+              ],
+              onSelected: (action) async {
+                if (action == 'delete') {
+                  if (await _confirm(
+                    context,
+                    context.text(
+                      'Удалить плейлист? Треки останутся в медиатеке. Удаление передастся при обмене.',
+                      'Delete playlist? Tracks stay in the library. Deletion will sync.',
+                    ),
+                  )) {
+                    await music.deletePlaylist(playlist);
+                  }
+                } else {
+                  final id = action == 'rename' ? playlist : null;
+                  var name = id == null ? '' : library.playlist(id)!.name;
+                  final result = await showDialog<String>(
+                    context: context,
+                    builder: (ctx) => AlertDialog(
+                      scrollable: true,
+                      title: Text(
+                        context.text('Название плейлиста', 'Playlist name'),
+                      ),
+                      content: TextFormField(
+                        initialValue: name,
+                        maxLength: 80,
+                        autofocus: true,
+                        onChanged: (v) => name = v,
+                      ),
+                      actions: [
+                        TextButton(
+                          onPressed: () => Navigator.pop(ctx),
+                          child: Text(context.text('Отмена', 'Cancel')),
+                        ),
+                        FilledButton(
+                          onPressed: () => Navigator.pop(ctx, name.trim()),
+                          child: Text(context.text('Сохранить', 'Save')),
+                        ),
+                      ],
+                    ),
+                  );
+                  if (result != null && result.isNotEmpty) {
+                    await music.savePlaylist(result, id: id);
+                  }
+                }
+              },
+            ),
+          ],
+        ),
         FilledButton.icon(
           onPressed: busy ? null : () => _add(context),
           icon: const Icon(Icons.add),
@@ -231,7 +350,70 @@ class _Library extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
           subtitle: track.artist.isEmpty ? null : Text(track.artist),
-          onTap: () => music.play(trackID: track.id, playlistID: allMusicID),
+          onTap: () => music.play(trackID: track.id, playlistID: playlist),
+          trailing: PopupMenuButton<String>(
+            enabled: !busy,
+            itemBuilder: (_) => [
+              for (final p in library.playlists)
+                if (!p.trackIDs.contains(track.id))
+                  PopupMenuItem(
+                    value: 'add/${p.id}',
+                    child: Text(
+                      context.text(
+                        'Добавить в «${p.name}»',
+                        'Add to “${p.name}”',
+                      ),
+                    ),
+                  ),
+              if (saved && i > 0)
+                PopupMenuItem(
+                  value: 'up',
+                  child: Text(context.text('Выше', 'Move up')),
+                ),
+              if (saved && i < tracks.length - 1)
+                PopupMenuItem(
+                  value: 'down',
+                  child: Text(context.text('Ниже', 'Move down')),
+                ),
+              if (saved)
+                PopupMenuItem(
+                  value: 'remove',
+                  child: Text(
+                    context.text('Убрать из плейлиста', 'Remove from playlist'),
+                  ),
+                ),
+              PopupMenuItem(
+                value: 'delete',
+                child: Text(context.text('В корзину', 'Move to trash')),
+              ),
+            ],
+            onSelected: (action) async {
+              if (action.startsWith('add/')) {
+                await music.addToPlaylist({track.id}, action.substring(4));
+              } else if (action == 'remove') {
+                await music.removeTrack(track.id, playlist);
+              } else if (action == 'delete') {
+                if (await _confirm(
+                  context,
+                  context.text(
+                    'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
+                    'Move “${track.title}” to trash for 30 days? Deletion will sync.',
+                  ),
+                )) {
+                  await music.removeTracks({track.id});
+                }
+              } else if (identical(
+                library.playlist(playlist),
+                music.state.library.playlist(playlist),
+              )) {
+                await music.reorder(
+                  playlist,
+                  i,
+                  action == 'up' ? i - 1 : i + 2,
+                );
+              }
+            },
+          ),
         );
       },
     );
@@ -241,7 +423,10 @@ class _Library extends StatelessWidget {
       children: [
         SizedBox(
           width: wide ? 220 : double.infinity,
-          child: Padding(padding: const EdgeInsets.all(12), child: actions),
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(12),
+            child: actions,
+          ),
         ),
         Expanded(child: list),
       ],
