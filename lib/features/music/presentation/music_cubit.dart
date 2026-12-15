@@ -679,12 +679,64 @@ class MusicCubit extends Cubit<MusicState> {
     });
   }
 
-  Future<void> play({String? trackID, String? playlistID}) => _run(() async {
+  PlaybackPoint? get playbackPoint {
+    final current = state;
+    final track = current.library.track(current.library.trackID);
+    if (track == null || !current.position.isFinite) return null;
+    final point = (
+      trackId: track.id,
+      milliseconds: (current.position * 1000).floor(),
+    );
+    return point.fits(track) ? point : null;
+  }
+
+  /// До явного выбора пользователя удалённая позиция не влияет на плеер.
+  Future<void> continueFrom(PlaybackPoint point) => _transaction(() async {
+    final library = repository.library;
+    final track = library.track(point.trackId);
+    if (_importing ||
+        _storageError != null ||
+        track == null ||
+        !point.fits(track) ||
+        !await repository.matches(File(repository.pathFor(track)), track.id)) {
+      throw StateError('Track unavailable');
+    }
+    final playlist = library.playlist(library.playingID);
+    final queue = playlist != null && playlist.trackIDs.contains(track.id)
+        ? playlist.id
+        : allMusicID;
+    _error = null;
+    onUserPlay?.call();
+    await _reset();
+    await repository.commit(
+      library.copyWith(
+        trackID: track.id,
+        playingID: queue,
+        position: point.seconds,
+      ),
+    );
+    _remaining = [];
+    _history = [];
+    _position = point.seconds;
+    _intent = true;
+    await _start();
+  });
+
+  Future<void> play({
+    String? trackID,
+    String? playlistID,
+    bool fromQueue = false,
+  }) => _run(() async {
     onUserPlay?.call();
     final library = repository.library;
     if (trackID != null && playlistID != null) {
       if (!(library.playlist(playlistID)?.trackIDs.contains(trackID) ??
           false)) {
+        return;
+      }
+      if (fromQueue &&
+          (library.playingID != playlistID ||
+              !playbackQueue.contains(trackID))) {
         return;
       }
       if (library.trackID != trackID || library.playingID != playlistID) {
@@ -696,8 +748,20 @@ class MusicCubit extends Cubit<MusicState> {
             position: 0,
           ),
         );
-        _remaining = [];
-        _history = [];
+        if (fromQueue && library.shuffle) {
+          final skip = _remaining.indexOf(trackID);
+          if (library.repeatMode == MusicRepeat.playlist &&
+              _remaining.length ==
+                  library.playlist(playlistID)!.trackIDs.length - 1) {
+            _history = [];
+          }
+          _history.add(library.trackID!);
+          _history.addAll(_remaining.take(skip));
+          _remaining.removeRange(0, skip + 1);
+        } else {
+          _remaining = [];
+          _history = [];
+        }
       }
     } else if (library.trackID == null) {
       final ids = library.playlist(library.selectedID)?.trackIDs ?? [];
@@ -810,6 +874,41 @@ class MusicCubit extends Cubit<MusicState> {
       await _switch(id);
     }
   });
+  // Предпросмотр и переход используют один и тот же случайный порядок.
+  bool _prepareShuffle(
+    MusicLibrary library,
+    List<String> ids, {
+    required bool automatic,
+  }) {
+    if (_remaining.isNotEmpty) return true;
+    if (automatic &&
+        _history.length >= ids.length - 1 &&
+        library.repeatMode != MusicRepeat.playlist) {
+      return false;
+    }
+    _remaining = ids.where((id) => id != library.trackID).toList()
+      ..shuffle(_random);
+    return true;
+  }
+
+  List<String> get playbackQueue {
+    final library = repository.library;
+    final ids =
+        library.playlist(library.playingID)?.trackIDs ?? const <String>[];
+    final current = library.trackID;
+    if (current == null || !ids.contains(current)) return [];
+    if (library.repeatMode == MusicRepeat.track) return [current];
+    if (library.shuffle) {
+      _prepareShuffle(library, ids, automatic: true);
+      return [current, ..._remaining];
+    }
+    final index = ids.indexOf(current);
+    return [
+      ...ids.skip(index),
+      if (library.repeatMode == MusicRepeat.playlist) ...ids.take(index),
+    ];
+  }
+
   Future<void> next() => _run(() => _next());
   Future<void> _next({bool automatic = false}) async {
     final library = repository.library;
@@ -831,19 +930,16 @@ class MusicCubit extends Cubit<MusicState> {
     }
     String? next;
     if (library.shuffle) {
-      if (_remaining.isEmpty) {
-        if (automatic &&
-            _history.length >= ids.length - 1 &&
-            library.repeatMode != MusicRepeat.playlist) {
-          _intent = false;
-          _position = 0;
-          await _output?.pause();
-          await _savePosition();
-          return;
-        }
-        _remaining = ids.where((id) => id != library.trackID).toList()
-          ..shuffle(_random);
-        if (library.repeatMode == MusicRepeat.playlist) _history = [];
+      if (!_prepareShuffle(library, ids, automatic: automatic)) {
+        _intent = false;
+        _position = 0;
+        await _output?.pause();
+        await _savePosition();
+        return;
+      }
+      if (library.repeatMode == MusicRepeat.playlist &&
+          _remaining.length == ids.length - 1) {
+        _history = [];
       }
       next = _remaining.isNotEmpty
           ? _remaining.removeAt(0)

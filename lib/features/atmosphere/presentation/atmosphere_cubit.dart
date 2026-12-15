@@ -318,51 +318,61 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     if (keyboard.state.error != null) throw StateError(keyboard.state.error!);
   }
 
-  Future<void> savePreset(String name, {String? id, bool update = false}) =>
-      _run(() async {
-        final clean = checkedName(name);
-        if (id != null) {
-          _presets = _presets
-              .map(
-                (p) => p.id == id
-                    ? AtmospherePreset(
-                        id: id,
-                        name: clean,
-                        mix: update ? _mix : p.mix,
-                      )
-                    : p,
-              )
-              .toList();
-        } else {
-          final preset = AtmospherePreset(
-            id: const Uuid().v4(),
-            name: clean,
-            mix: _mix,
-          );
-          _presets = [..._presets, preset];
-          _selected = preset.id;
-        }
-        await _save();
-      });
+  Future<void> savePreset(
+    String name, {
+    String? id,
+    bool update = false,
+    bool layersOnly = false,
+  }) => _run(() async {
+    final clean = checkedName(name);
+    if (id != null) {
+      _presets = _presets
+          .map(
+            (p) => p.id == id
+                ? AtmospherePreset(
+                    id: id,
+                    name: clean,
+                    mix: !update
+                        ? p.mix
+                        : layersOnly
+                        ? p.mix.copyWith(layers: _mix.layers)
+                        : _mix,
+                  )
+                : p,
+          )
+          .toList();
+    } else {
+      final preset = AtmospherePreset(
+        id: const Uuid().v4(),
+        name: clean,
+        mix: layersOnly ? AtmosphereMix(layers: _mix.layers) : _mix,
+      );
+      _presets = [..._presets, preset];
+      _selected = preset.id;
+    }
+    await _save();
+  });
   Future<void> deletePreset(String id) => _run(() async {
     _presets = _presets.where((p) => p.id != id).toList();
     if (_selected == id) _selected = null;
     await _save();
   });
-  Future<void> selectPreset(String id) => _run(() async {
-    final preset = _presets.where((p) => p.id == id).firstOrNull;
-    if (preset == null) return;
-    _undo = state;
-    _mix = preset.mix;
-    _selected = id;
-    _running = true;
-    _paused = false;
-    _until = null;
-    _timer?.cancel();
-    await _applyKeyboard();
-    await _environment();
-    await _save();
-  });
+  Future<void> selectPreset(String id, {bool layersOnly = false}) => _run(
+    () async {
+      final preset = _presets.where((p) => p.id == id).firstOrNull;
+      if (preset == null) return;
+      _undo = state;
+      _mix = layersOnly ? _mix.copyWith(layers: preset.mix.layers) : preset.mix;
+      _selected = id;
+      _running = true;
+      _paused = false;
+      _until = null;
+      _timer?.cancel();
+      if (!layersOnly) await _applyKeyboard();
+      await _environment();
+      await _save();
+    },
+  );
   Future<void> undo() => _run(() async {
     final previous = _undo;
     if (previous == null) return;

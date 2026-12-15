@@ -85,6 +85,32 @@ void main() {
     await root.delete(recursive: true);
   });
 
+  test('Продолжение с другого устройства сразу запускает с нужного места и сохраняет очередь', () async {
+    await music.continueFrom((trackId: other.id, milliseconds: 4567));
+    expect(audio.playbackPositions.single, const Duration(milliseconds: 4567));
+    expect(music.state.library.playingID, playlist);
+    expect(music.state.library.trackID, other.id);
+    expect(music.state.library.position, 4.567);
+  });
+
+  test('Недоступная позиция не прерывает текущую музыку', () async {
+    await music.play();
+    for (final ms in [-1, 0, 11000, 12000]) {
+      await expectLater(
+        music.continueFrom((trackId: other.id, milliseconds: ms)),
+        throwsStateError,
+      );
+    }
+    await File(music.repository.pathFor(other)).writeAsString('changed');
+    await expectLater(
+      music.continueFrom((trackId: other.id, milliseconds: 1234)),
+      throwsStateError,
+    );
+    expect(audio.playing, isTrue);
+    expect(music.state.library.trackID, track.id);
+    expect(audio.loads, hasLength(1));
+  });
+
   test(
     'Инициализация, громкость и пауза не создают музыкальный плеер',
     () async {
