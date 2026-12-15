@@ -13,6 +13,8 @@ import 'package:walone/features/profile/data/profile_store.dart';
 import 'package:walone/features/statistics/data/statistics_database.dart';
 import 'package:walone/playback_session.dart';
 
+import 'package:walone/features/shared_playlists/shared_store.dart';
+
 import 'media_fakes.dart';
 
 typedef Device = ({PlaybackSession app, PairedDevices devices});
@@ -21,10 +23,10 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Device a, b;
   late Directory root;
-  Future<Device> device(String name) async {
+  Future<Device> device(String name, {List<int>? recovery}) async {
     final dir = await Directory('${root.path}/$name').create();
     final store = ProfileStore(dir);
-    final profile = await store.create(name);
+    final profile = await store.create(name, recovery: recovery);
     final app = PlaybackSession(dir, audio: FakeAudio.new);
     addTearDown(app.close);
     await app.initialize();
@@ -100,6 +102,27 @@ void main() {
     b = await device('b');
     await allow(a, b);
     await allow(b, a);
+  });
+
+  test('Только свои устройства профиля получают подписанное участие', () async {
+    final track = await add(a, 'one');
+    final store = SharedStore(a.devices.store, a.devices.owner);
+    final group = await store.create('Shared', [track]);
+    await store.materialize(a.app.music, group);
+    final other = await device(
+      'same',
+      recovery: await a.devices.store.recoveryKey(a.devices.owner),
+    );
+    await allow(a, other);
+    await allow(other, a);
+    await sync(a, other);
+    final copy = SharedStore(other.devices.store, other.devices.owner);
+    expect((await copy.find(group.id))!.owner, (await copy.key(group.id)).id);
+    expect(other.app.music.state.library.playlist(group.localId)!.trackIDs, [
+      track.id,
+    ]);
+    await sync(a, b);
+    expect(await SharedStore(b.devices.store, b.devices.owner).read(), isEmpty);
   });
 
   test(

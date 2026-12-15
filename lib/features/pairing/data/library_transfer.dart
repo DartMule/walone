@@ -6,7 +6,7 @@ class _LibraryTransfer {
   _LibraryTransfer(this.session, this.socket, this.wire, this.host, this.peer);
   final StatisticsConnection session;
   final SecureSocket socket;
-  final _Reader wire;
+  final ByteReader wire;
   final bool host;
   final String peer;
   int sent = 0, received = 0, total = 0;
@@ -52,7 +52,15 @@ class _LibraryTransfer {
     if (music.state.importing) throw StateError('Import in progress');
     final local = repo.versions;
     final library = repo.library;
-    final remote = LibraryVersions.fromJson(await _swap(local.toJson()));
+    final devices = session.devices;
+    final sameProfile =
+        (await session._trusted(peer)).peer.id == devices.owner.id;
+    final groups = SharedStore(devices.store, devices.owner);
+    final manifest = await _swap({
+      ...local.toJson(),
+      if (sameProfile) 'sharedPlaylists': await groups.snapshot(),
+    });
+    final remote = LibraryVersions.fromJson(manifest);
     final merged = local.merge(remote);
     final tracks = merged.materialize(library).tracks;
     final existing = {for (final t in library.tracks) t.id: t};
@@ -202,6 +210,9 @@ class _LibraryTransfer {
         session._check,
       );
       session.committed = true;
+      if (sameProfile && manifest['sharedPlaylists'] != null) {
+        await groups.restore(manifest['sharedPlaylists'] as List);
+      }
       await session._barrier(socket, wire, 2);
     } finally {
       await cache.prune();

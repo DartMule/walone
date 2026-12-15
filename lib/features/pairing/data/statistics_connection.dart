@@ -5,11 +5,13 @@ import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
 
+import '../../../core/byte_reader.dart';
 import '../../music/data/music_archive.dart';
 import '../../music/data/partial_audio.dart';
 import '../../music/domain/library_replica.dart';
 import '../../music/presentation/music_cubit.dart';
 import '../../profile/data/profile_store.dart';
+import '../../shared_playlists/shared_store.dart';
 import '../../statistics/data/statistics_sync.dart';
 import '../../statistics/presentation/statistics_cubit.dart';
 import 'paired_devices.dart';
@@ -101,7 +103,7 @@ class StatisticsConnection {
     );
     try {
       _check();
-      final preface = await _Reader(raw).take(128).timeout(_timeout);
+      final preface = await ByteReader(raw).take(128).timeout(_timeout);
       final pin = encodeKey(preface.sublist(0, 32));
       final challenge = encodeKey(preface.sublist(32, 64));
       await _verify(peer, ['listen', pin, challenge], preface.sublist(64));
@@ -114,7 +116,7 @@ class StatisticsConnection {
       if (fingerprint(socket.peerCertificate!.der) != pin) {
         throw const SyncDenied();
       }
-      final wire = _Reader(socket);
+      final wire = ByteReader(socket);
       final nonce = encodeKey(randomBytes(32));
       final me = devices.owner.deviceId;
       final fields = [
@@ -159,7 +161,7 @@ class StatisticsConnection {
         tls.context,
       ).timeout(_timeout);
       _socket = socket;
-      final wire = _Reader(socket);
+      final wire = ByteReader(socket);
       final hello = await wire.take(129).timeout(_timeout);
       if (hello[64] != 0 && hello[64] != 2) throw const SyncDenied();
       libraryMode = hello[64] == 2;
@@ -185,7 +187,7 @@ class StatisticsConnection {
 
   Future<void> _exchange(
     SecureSocket socket,
-    _Reader wire,
+    ByteReader wire,
     String id,
     bool host,
   ) async {
@@ -279,7 +281,7 @@ class StatisticsConnection {
     await socket.close().timeout(_timeout);
   }
 
-  Future<void> _barrier(SecureSocket socket, _Reader wire, int step) async {
+  Future<void> _barrier(SecureSocket socket, ByteReader wire, int step) async {
     _check();
     socket.add([step]);
     await socket.flush().timeout(_timeout);
@@ -288,30 +290,5 @@ class StatisticsConnection {
       throw const FormatException('Unexpected sync stage');
     }
     _check();
-  }
-}
-
-class _Reader {
-  _Reader(Socket socket) : input = StreamIterator(socket);
-  final StreamIterator<Uint8List> input;
-  Uint8List remaining = Uint8List(0);
-
-  Future<Uint8List> take(int length, {void Function(int)? progress}) async {
-    final bytes = Uint8List(length);
-    var offset = 0;
-    while (offset < length) {
-      if (remaining.isEmpty) {
-        if (!await input.moveNext()) {
-          throw const SocketException('Sync interrupted');
-        }
-        remaining = input.current;
-      }
-      final count = (length - offset).clamp(0, remaining.length);
-      bytes.setRange(offset, offset + count, remaining);
-      remaining = Uint8List.sublistView(remaining, count);
-      offset += count;
-      progress?.call(offset);
-    }
-    return bytes;
   }
 }
