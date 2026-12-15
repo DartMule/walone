@@ -112,6 +112,11 @@ class _DevicesPageState extends State<DevicesPage> {
         'Устройства сопряжены. Данные профилей сохранены раздельно.',
         'Devices paired. Profile data remains separate.',
       );
+    } on DeviceRevoked {
+      status = t(
+        'Доступ этой установки отозван. Для сопряжения нужен новый ключ устройства.',
+        'This installation was revoked. Pairing requires a new device key.',
+      );
     } on PairingDeclined {
       status = t(
         'Сопряжение отменено или соединение прервано.',
@@ -183,17 +188,30 @@ class _DevicesPageState extends State<DevicesPage> {
     if (mounted && text != null) await _start(text: text);
   }
 
-  Future<void> _forget(LocalProfile peer) async {
+  Future<void> _remove(LocalProfile peer, bool revoke) async {
+    final label = revoke
+        ? t('Отозвать доступ', 'Revoke access')
+        : t('Забыть', 'Forget');
+    final id = peer.deviceId.substring(0, 12);
+    final message = revoke
+        ? t(
+            'Эта установка больше не сможет подключиться даже по новому QR-коду. Другие устройства вашего профиля получат запрет при синхронизации музыки или статистики. Уже полученные данные останутся на устройстве.',
+            'This installation will be blocked even with a new QR code. Other devices on your profile will receive the block when syncing music or statistics. Existing data stays on the device.',
+          )
+        : t(
+            'Привязка будет удалена только на этом устройстве.',
+            'Only the local pairing will be removed.',
+          );
     final remove = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: Text(t('Забыть устройство?', 'Forget device?')),
-        content: Text(
-          t(
-            'Привязка будет удалена только на этом устройстве.',
-            'Only the local pairing will be removed.',
-          ),
+        scrollable: true,
+        title: Text(
+          revoke
+              ? t('Отозвать доступ?', 'Revoke access?')
+              : t('Забыть устройство?', 'Forget device?'),
         ),
+        content: Text('${peer.name} · $id…\n\n$message'),
         actions: [
           TextButton(
             onPressed: () => Navigator.pop(ctx, false),
@@ -201,15 +219,24 @@ class _DevicesPageState extends State<DevicesPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.pop(ctx, true),
-            child: Text(t('Забыть', 'Forget')),
+            child: Text(label),
           ),
         ],
       ),
     );
     if (remove != true || !mounted) return;
     try {
-      await widget.devices.forget(peer.deviceId);
-      status = null;
+      if (widget.sync.busy) throw StateError('Sync busy');
+      if (revoke) {
+        await widget.devices.revoke(peer.deviceId);
+        status = t(
+          'Доступ отозван. Синхронизируйте остальные устройства этого профиля.',
+          'Access revoked. Sync your other devices on this profile.',
+        );
+      } else {
+        await widget.devices.forget(peer.deviceId);
+        status = null;
+      }
       await _refresh();
     } catch (_) {
       if (mounted) {
@@ -276,7 +303,7 @@ class _DevicesPageState extends State<DevicesPage> {
                     sync: widget.sync,
                     owner: widget.devices.owner,
                     russian: widget.russian,
-                    forget: _forget,
+                    remove: _remove,
                   ),
                 ] else if (peer != null) ...[
                   Text(

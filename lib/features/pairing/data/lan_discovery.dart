@@ -16,6 +16,7 @@ class LanDiscovery {
   final void Function() changed;
   static const serviceType = '_walone._tcp';
   static const port = 48732;
+  static const remotePort = 48733;
   static const _scope = 'walone/lan/v1';
   nsd.Discovery? _browser;
   nsd.Registration? _registration;
@@ -30,13 +31,14 @@ class LanDiscovery {
 
   static Future<nsd.Service> announcement(
     PairedDevices devices,
-    List<String> addresses,
-  ) async {
+    List<String> addresses, {
+    int servicePort = port,
+  }) async {
     final name = const Uuid().v4();
     return nsd.Service(
       name: name,
       type: serviceType,
-      port: port,
+      port: servicePort,
       txt: {
         for (final ip in addresses.take(8))
           _key(name, ip): utf8.encode(
@@ -44,7 +46,7 @@ class LanDiscovery {
               _scope,
               name,
               ip,
-              port,
+              servicePort,
             ]),
           ),
       },
@@ -58,7 +60,13 @@ class LanDiscovery {
     final result = <String, String>{};
     for (final service in services.take(64)) {
       final name = service.name;
-      if (name == null || name.length != 36 || service.port != port) continue;
+      final advertised = service.port;
+      if (name == null ||
+          name.length != 36 ||
+          advertised == null ||
+          advertised != port && advertised != remotePort) {
+        continue;
+      }
       for (final ip
           in (service.addresses ?? <InternetAddress>[])
               .where(isPrivateLan)
@@ -73,7 +81,7 @@ class LanDiscovery {
               _scope,
               name,
               ip.address,
-              port,
+              advertised,
             ], proof)) {
               result[peer.deviceId] = ip.address;
               break;
@@ -103,11 +111,12 @@ class LanDiscovery {
   Future<void> update(
     PairedDevices devices,
     List<LocalProfile> peers,
-    List<String> addresses,
-  ) async {
+    List<String> addresses, {
+    int servicePort = port,
+  }) async {
     _peers = peers;
     found.removeWhere((id, _) => !peers.any((peer) => peer.deviceId == id));
-    final key = [devices.owner.deviceId, ...addresses].join('/');
+    final key = [devices.owner.deviceId, servicePort, ...addresses].join('/');
     if (_advertising != key || (_expires?.isBefore(DateTime.now()) ?? false)) {
       await _withdraw();
     }
@@ -126,7 +135,7 @@ class LanDiscovery {
     if (addresses.isNotEmpty && _registration == null) {
       try {
         _registration = await nsd.register(
-          await announcement(devices, addresses),
+          await announcement(devices, addresses, servicePort: servicePort),
         );
         _advertising = key;
         _expires = DateTime.now().add(const Duration(minutes: 15));

@@ -14,6 +14,13 @@ import 'package:walone/features/music/data/playlist_offer.dart';
 import 'package:walone/features/music/presentation/playlist_exchange.dart';
 import 'package:walone/features/pairing/data/playlist_transfer.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/core/storage.dart';
+import 'package:walone/features/atmosphere/data/atmosphere_audio.dart';
+import 'package:walone/features/atmosphere/presentation/atmosphere_cubit.dart';
+import 'package:walone/features/timer/presentation/sleep_timer_cubit.dart';
+import 'package:walone/features/timer/presentation/timer_cubit.dart';
+import 'package:walone/features/pairing/data/remote_player.dart';
+import 'package:walone/features/pairing/data/auto_sync.dart';
 import 'package:walone/features/pairing/data/statistics_service.dart';
 import 'package:walone/features/statistics/data/statistics_database.dart';
 import 'package:walone/features/statistics/domain/activity.dart';
@@ -35,17 +42,20 @@ void main() {
   testWidgets('Сопряжение по TLS с ключами из системного хранилища', (
     tester,
   ) async {
-    Future<PairedDevices> device(String name) async {
+    Future<PairedDevices> device(String name, {List<int>? recovery}) async {
       final directory = await Directory.systemTemp.createTemp('walone-local-');
       addTearDown(() => directory.delete(recursive: true));
       final store = ProfileStore(directory);
-      final profile = await store.create(name);
+      final profile = await store.create(name, recovery: recovery);
       addTearDown(() => store.discardKeys(profile));
       return PairedDevices(store, profile);
     }
 
     final first = await device('A');
-    final second = await device('B');
+    final second = await device(
+      'B',
+      recovery: await first.store.recoveryKey(first.owner),
+    );
     if ((await lanAddresses()).isNotEmpty) {
       driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
       addTearDown(() {
@@ -79,7 +89,28 @@ void main() {
             .writeAsBytes(Uint8List.sublistView(bytes));
         final track = await music.repository.prepareFile(source.path);
         await music.accept([track], newPlaylistName: sound);
-        final sync = StatisticsService(device.store, stats, music: music);
+        RemotePlayer? player;
+        if (start == 0) {
+          final atmosphere = AtmosphereCubit(
+            store: JsonStore(File('${device.store.directory.path}/mix.json')),
+            audio: AtmosphereAudio(),
+            music: music,
+            lifecycle: const Stream.empty(),
+          );
+          addTearDown(atmosphere.close);
+          await atmosphere.initialize();
+          final timer = TimerCubit();
+          final sleep = SleepTimerCubit(music, atmosphere);
+          addTearDown(timer.close);
+          addTearDown(sleep.close);
+          player = RemotePlayer(music, atmosphere, timer, sleep);
+        }
+        final sync = StatisticsService(
+          device.store,
+          stats,
+          music: music,
+          player: player,
+        );
         addTearDown(sync.close);
         await sync.refresh();
         return sync;
@@ -137,7 +168,7 @@ void main() {
       expect(await second.list(), isEmpty);
       await tester.tap(find.text('Коды совпадают'));
       await connected;
-      await waitFor(find.byIcon(Icons.link_off));
+      await waitFor(find.byTooltip('Управление доступом'));
       expect((await first.list()).single.deviceId, second.owner.deviceId);
       expect((await second.list()).single.deviceId, first.owner.deviceId);
       debugPrint('Walone: QR decoded from screen, private IPv4 TLS passed');
@@ -179,19 +210,105 @@ void main() {
         await tester.ensureVisible(button);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(button);
+        await tester.pump();
         await waitFor(find.text(label));
       }
 
       await runSync('Статистика обновлена');
       for (final service in [sender, receiver]) {
+        expect(service.recordsSent, greaterThan(0));
         final day = (await service.statistics.database.days()).single;
         expect(day.listeningMs, 90 * 60000);
         expect(day.keyPresses, 2);
       }
+      final last = sender.links.single.lastSyncMs!;
+      final settings = find.text('Автосинхронизация');
+      await tester.ensureVisible(settings);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(settings);
+      await waitFor(find.text('Сохранить'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(SwitchListTile, 'Статистика'));
+      await tester.pump(const Duration(milliseconds: 300));
+      const wifi = MethodChannel('dev.soyjanks.walone/wifi');
+      final mock =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      mock.setMockMethodCallHandler(wifi, (_) async => 'Home');
+      addTearDown(() => mock.setMockMethodCallHandler(wifi, null));
+      await tester.tap(find.text('Только выбранные сети Wi-Fi'));
+      await tester.pump(const Duration(milliseconds: 400));
+      final addWifi = find.text('Добавить текущую сеть');
+      await tester.ensureVisible(addWifi);
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.tap(addWifi);
+      await waitFor(find.text('Home'));
+      await tester.tap(find.text('Сохранить'));
+      await receiver.setAuto(
+        receiver.links.single,
+        const AutoSync(statistics: true),
+      );
+      for (var i = 0; i < 150 && sender.links.single.lastSyncMs == last; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(sender.links.single.lastSyncMs, greaterThan(last));
+      expect(sender.links.single.auto.networks, ['Home']);
+      expect(sender.state, ExchangeState.unchanged);
+      await sender.setAuto(sender.links.single, const AutoSync());
+      await receiver.setAuto(receiver.links.single, const AutoSync());
+      debugPrint(
+        'Walone: automatic statistics sync after signed discovery passed',
+      );
+      final lost = await device('Lost');
+      await first.remember(lost.owner);
+      await second.remember(lost.owner);
+      await sender.refresh();
+      await waitFor(find.text('Lost'));
+      final menu = find.descendant(
+        of: find.widgetWithText(ListTile, 'Lost'),
+        matching: find.byTooltip('Управление доступом'),
+      );
+      await tester.ensureVisible(menu);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(menu);
+      await waitFor(find.text('Отозвать доступ'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Отозвать доступ'));
+      await waitFor(find.text('Отозвать доступ?'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.widgetWithText(FilledButton, 'Отозвать доступ'));
+      await tester.pump(const Duration(milliseconds: 400));
+      // Подтверждение находится в начале списка, выше карточек устройств.
+      tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(ListView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .jumpTo(0);
+      await waitFor(find.textContaining('Доступ отозван.'));
+      expect(await first.revocations(), isEmpty);
       await runSync('История уже совпадает');
+      expect(find.text('Записи · ↑ 0   ↓ 0'), findsOneWidget);
+      expect((await first.revocations()).keys, [lost.owner.deviceId]);
+      expect((await first.list()).single.deviceId, second.owner.deviceId);
+      debugPrint(
+        'Walone: profile revocation delivered before unchanged statistics',
+      );
       debugPrint(
         'Walone: trusted reconnect and bidirectional statistics passed',
       );
+      final sourcePlayer = receiver.music!;
+      final pausedTrack = sourcePlayer.state.library.tracks.single;
+      await sourcePlayer.play(
+        trackID: pausedTrack.id,
+        playlistID: sourcePlayer.state.library.selectedID,
+      );
+      await sourcePlayer.pause();
+      await sourcePlayer.seek(2.25);
       await receiver.permitMusic(second.owner.deviceId, true);
       final enable = find.text('Обмен музыкой');
       await tester.ensureVisible(enable);
@@ -202,10 +319,40 @@ void main() {
       await tester.tap(find.text('Разрешить'));
       final button = find.text('Синхронизировать музыку');
       await waitFor(button);
+      const storage = MethodChannel('dev.soyjanks.walone/storage');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(storage, (_) async => 0);
+      try {
+        await tester.ensureVisible(button);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(button);
+        await waitFor(find.text('Медиатека обновлена частично'));
+        expect(find.text('Ожидают загрузки'), findsOneWidget);
+        expect(sender.recordsSent, greaterThan(0));
+        expect(sender.recordsReceived, greaterThan(0));
+        expect(sender.received, 0);
+        expect(sender.sent, 0);
+        expect(sender.missing, 1);
+        expect(sender.music!.state.library.tracks, hasLength(2));
+        expect(sender.links.single.remotePosition, isNull);
+        debugPrint(
+          'Walone: simulated full disk, metadata synced without audio',
+        );
+      } finally {
+        messenger.setMockMethodCallHandler(storage, null);
+      }
       await tester.ensureVisible(button);
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(button);
       await waitFor(find.text('Медиатека обновлена'));
+      expect(sender.recordsSent, 0);
+      expect(sender.recordsReceived, 0);
+      debugPrint('Walone: audio resumed without resending catalog records');
+      expect(sender.space!.requiredBytes, greaterThan(0));
+      expect(sender.space!.initialShortage, 0);
+      expect(receiver.space!.initialShortage, 0);
+      debugPrint('Walone: native storage capacity checked for both libraries');
       for (final service in [sender, receiver]) {
         final music = service.music!;
         expect(music.state.library.tracks, hasLength(2));
@@ -222,6 +369,84 @@ void main() {
       }
       debugPrint(
         'Walone: both WAV files and playlists verified on both clients',
+      );
+      final resume = find.textContaining('Продолжить с 0:02');
+      await waitFor(resume);
+      expect(sender.music!.state.playing, isFalse);
+      await tester.ensureVisible(resume);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(resume);
+      for (var i = 0; i < 50 && !sender.music!.state.playing; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(sender.music!.state.playing, isTrue);
+      expect(sender.music!.state.library.trackID, pausedTrack.id);
+      expect(sender.music!.state.library.position, closeTo(2.25, 0.2));
+      await sender.music!.pause();
+      debugPrint('Walone: confirmed cross-device playback position passed');
+      await receiver.permitRemote(receiver.links.single, true);
+      final enableRemote = find.text('Пульт компьютера');
+      await tester.ensureVisible(enableRemote);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(enableRemote);
+      final open = find.text('Открыть пульт');
+      await waitFor(open);
+      await tester.ensureVisible(open);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(open);
+      await waitFor(find.text('Дождь'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Дождь'));
+      for (
+        var i = 0;
+        i < 50 &&
+            receiver.player!.atmosphere.state.mix.layers['rain']?.enabled !=
+                true;
+        i++
+      ) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(
+        receiver.player!.atmosphere.state.mix.layers['rain']!.enabled,
+        isTrue,
+      );
+      expect(find.text('Плейлисты'), findsNothing);
+      await receiver.permitCatalog(receiver.links.single, true);
+      await waitFor(find.text('Плейлисты'));
+      await tester.tap(find.text('Плейлисты'));
+      await waitFor(find.text('birds-1'));
+      await tester.tap(find.text('birds-1'));
+      await waitFor(find.byIcon(Icons.play_circle_outline));
+      await tester.tap(find.byIcon(Icons.play_circle_outline));
+      await waitFor(find.text('Пресеты'));
+      expect(
+        receiver.music!.state.library.playingID,
+        receiver.music!.state.library.playlists
+            .singleWhere((p) => p.name == 'birds-1')
+            .id,
+      );
+      await receiver.music!.pause();
+      await tester.tap(find.text('Пресеты'));
+      await waitFor(find.text('Сохранить текущий фон'));
+      await tester.tap(find.text('Сохранить текущий фон'));
+      await waitFor(find.byType(TextFormField));
+      await tester.enterText(find.byType(TextFormField), 'Rain mix');
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Сохранить'));
+      await waitFor(find.widgetWithText(ListTile, 'Rain mix'));
+      expect(receiver.player!.atmosphere.state.presets.single.name, 'Rain mix');
+      await receiver.permitCatalog(receiver.links.single, false);
+      await waitFor(find.text('Дождь'));
+      expect(find.text('Пресеты'), findsNothing);
+      debugPrint(
+        'Walone: remote playlist, preset and live catalog withdrawal passed',
+      );
+      await receiver.permitRemote(receiver.links.single, false);
+      await waitFor(find.text('Подключиться'));
+      await tester.pageBack();
+      await tester.pump(const Duration(milliseconds: 500));
+      debugPrint(
+        'Walone: remote control over TLS and access withdrawal passed',
       );
       final guest = await device('Friend');
       final friend = MusicCubit(

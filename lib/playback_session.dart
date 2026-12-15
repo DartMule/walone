@@ -11,6 +11,7 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/music/data/music_repository.dart';
 import 'features/music/presentation/music_cubit.dart';
+import 'features/pairing/data/remote_player.dart';
 import 'features/pairing/data/statistics_service.dart';
 import 'features/profile/data/profile_store.dart';
 import 'features/statistics/data/statistics_database.dart';
@@ -48,7 +49,12 @@ class PlaybackSession {
     statistics = desktop
         ? StatisticsCubit(database)
         : StatisticsCubit(database, syncKeys: null);
-    sync = StatisticsService(ProfileStore(directory), statistics, music: music);
+    sync = StatisticsService(
+      ProfileStore(directory),
+      statistics,
+      music: music,
+      player: desktop ? RemotePlayer(music, atmosphere, timer, sleep) : null,
+    );
   }
 
   final TimerSound _sound;

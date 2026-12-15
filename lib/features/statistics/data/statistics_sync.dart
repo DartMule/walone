@@ -13,7 +13,7 @@ class StatisticsSnapshot {
   final StatisticsHistory history;
   final List<ListeningSource> names;
 
-  static Future<Uint8List> encode(StatisticsSnapshot snapshot) =>
+  static Future<List<List<dynamic>>> rows(StatisticsSnapshot snapshot) =>
       Isolate.run(() {
         final data = snapshot.history;
         final used = <(String, String)>{
@@ -29,72 +29,66 @@ class StatisticsSnapshot {
             used.add((source.kind, source.sourceId));
           }
         }
-        int compare(String a, String b, int secondary) =>
-            a == b ? secondary : a.compareTo(b);
-        data.origins.sort((a, b) => a.origin.compareTo(b.origin));
-        data.spans.sort(
-          (a, b) =>
-              compare(a.origin, b.origin, a.sequence.compareTo(b.sequence)),
-        );
-        data.counts.sort(
-          (a, b) => compare(a.origin, b.origin, a.day.compareTo(b.day)),
-        );
-        snapshot.names.sort(
-          (a, b) => compare(a.kind, b.kind, a.sourceId.compareTo(b.sourceId)),
-        );
-        return utf8.encode(
-          jsonEncode({
-            'history': data.toJson(),
-            'names': [
-              for (final n in snapshot.names)
-                if (used.contains((n.kind, n.sourceId))) n.toJson(),
-            ],
-          }),
-        );
+        final history = data.toJson();
+        return <List<dynamic>>[
+          for (final kind in ['origins', 'spans', 'counts'])
+            for (final item in history[kind] as List) [kind, item],
+          for (final n in snapshot.names)
+            if (used.contains((n.kind, n.sourceId))) ['names', n.toJson()],
+        ];
       });
 
-  static Future<StatisticsSnapshot> decode(Uint8List bytes) => Isolate.run(() {
-    final data = jsonMap(jsonDecode(utf8.decode(bytes)));
-    final history = mergeHistories([
-      StatisticsHistory.fromJson(jsonMap(data['history'])),
-    ]);
-    final names = [
-      for (final entry in data['names'] as List<dynamic>)
-        ListeningSource.fromJson(jsonMap(entry)),
-    ];
-    for (final source in names) {
-      if (!['music', 'atmosphere'].contains(source.kind) ||
-          source.sourceId.isEmpty ||
-          source.sourceId.length > 256 ||
-          source.name.length > 512) {
-        throw const FormatException('Invalid source');
-      }
-    }
-    for (final origin in history.origins) {
-      if (origin.origin.isEmpty || origin.origin.length > 128) {
-        throw const FormatException('Invalid origin');
-      }
-    }
-    final totals = HistoryTotals(history);
-    for (final entry in totals.days.entries) {
-      final d = entry.value;
-      if (entry.key.length != 10 ||
-          dayKey(DateTime.parse(entry.key)) != entry.key ||
-          [
-            d.keys,
-            d.listeningMs,
-            d.musicMs,
-            d.atmosphereMs,
-            d.focusMs,
-            d.stopwatchMs,
-            d.pomodoroMs,
-            ...d.sources.values,
-          ].any((n) => n < 0)) {
-        throw const FormatException('Invalid statistics');
-      }
-    }
-    return StatisticsSnapshot(history, names);
-  });
+  static Future<StatisticsSnapshot> fromRows(List<List<dynamic>> rows) =>
+      Isolate.run(() {
+        final data = <String, List<dynamic>>{
+          for (final kind in ['origins', 'spans', 'counts', 'names']) kind: [],
+        };
+        for (final row in rows) {
+          if (row.length != 2 || !data.containsKey(row.first)) {
+            throw const FormatException('Unknown statistics record');
+          }
+          data[row.first]!.add(row.last);
+        }
+        final history = mergeHistories([
+          StatisticsHistory.fromJson({'version': 1, ...data}),
+        ]);
+        final names = [
+          for (final entry in data['names']!)
+            ListeningSource.fromJson(jsonMap(entry)),
+        ];
+        for (final source in names) {
+          if (!['music', 'atmosphere'].contains(source.kind) ||
+              source.sourceId.isEmpty ||
+              source.sourceId.length > 256 ||
+              source.name.length > 512) {
+            throw const FormatException('Invalid source');
+          }
+        }
+        for (final origin in history.origins) {
+          if (origin.origin.isEmpty || origin.origin.length > 128) {
+            throw const FormatException('Invalid origin');
+          }
+        }
+        final totals = HistoryTotals(history);
+        for (final entry in totals.days.entries) {
+          final d = entry.value;
+          if (entry.key.length != 10 ||
+              dayKey(DateTime.parse(entry.key)) != entry.key ||
+              [
+                d.keys,
+                d.listeningMs,
+                d.musicMs,
+                d.atmosphereMs,
+                d.focusMs,
+                d.stopwatchMs,
+                d.pomodoroMs,
+                ...d.sources.values,
+              ].any((n) => n < 0)) {
+            throw const FormatException('Invalid statistics');
+          }
+        }
+        return StatisticsSnapshot(history, names);
+      });
 }
 
 extension SyncStatistics on StatisticsDatabase {

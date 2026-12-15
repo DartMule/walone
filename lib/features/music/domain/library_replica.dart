@@ -96,6 +96,7 @@ class LibraryVersions {
   }
 
   LibraryVersions merge(LibraryVersions other) {
+    if (identical(this, other)) return this;
     final result = Map.of(_cells);
     var changed = false;
     for (final entry in other._cells.entries) {

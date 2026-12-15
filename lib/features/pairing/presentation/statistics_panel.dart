@@ -2,10 +2,14 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
+import '../../../core/widgets.dart' show timeLabel;
+import '../../music/domain/music.dart';
 import '../../profile/data/profile_store.dart';
 import '../data/pair_invite.dart';
 import '../data/paired_devices.dart';
 import '../data/statistics_service.dart';
+import 'auto_sync_dialog.dart';
+import 'remote_page.dart';
 
 class StatisticsPanel extends StatelessWidget {
   const StatisticsPanel({
@@ -13,14 +17,165 @@ class StatisticsPanel extends StatelessWidget {
     required this.sync,
     required this.owner,
     required this.russian,
-    required this.forget,
+    required this.remove,
   });
   final StatisticsService sync;
   final LocalProfile owner;
   final bool russian;
-  final Future<void> Function(LocalProfile peer) forget;
+  final Future<void> Function(LocalProfile peer, bool revoke) remove;
 
   String t(String ru, String en) => russian ? ru : en;
+
+  Widget _remote(BuildContext context, DeviceLink link) {
+    final host = sync.player != null;
+    final title = host
+        ? t('Разрешить управление', 'Allow remote control')
+        : t('Пульт компьютера', 'Computer remote');
+    return SwitchListTile.adaptive(
+      contentPadding: EdgeInsets.zero,
+      title: Text(title),
+      value: link.remote,
+      onChanged: (value) async {
+        if (value && host) {
+          final allow = await showDialog<bool>(
+            context: context,
+            builder: (ctx) => AlertDialog(
+              title: Text(link.peer.name),
+              content: Text(
+                t(
+                  'Это устройство сможет видеть текущий трек, управлять музыкой, громкостью, атмосферой и таймерами на этом компьютере.',
+                  'This device will see the current track and control music, volume, ambience and timers on this computer.',
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.pop(ctx, false),
+                  child: Text(t('Отмена', 'Cancel')),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.pop(ctx, true),
+                  child: Text(t('Разрешить', 'Allow')),
+                ),
+              ],
+            ),
+          );
+          if (allow != true) return;
+        }
+        try {
+          await sync.permitRemote(link, value);
+        } catch (_) {
+          if (context.mounted) {
+            ScaffoldMessenger.of(context).showSnackBar(
+              SnackBar(
+                content: Text(
+                  t('Не удалось изменить доступ', 'Could not update access'),
+                ),
+              ),
+            );
+          }
+        }
+      },
+    );
+  }
+
+  Widget _auto(BuildContext context, DeviceLink link) {
+    final stats = sync.allowed(link);
+    final music = sync.music != null && link.music;
+    final modes = [
+      if (stats && link.auto.statistics) t('Статистика', 'Statistics'),
+      if (music && link.auto.music) t('Медиатека', 'Library'),
+    ];
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      title: Text(t('Автосинхронизация', 'Automatic sync')),
+      subtitle: Text(
+        modes.isEmpty
+            ? t('Вручную', 'Manual')
+            : [
+                ...modes,
+                if (link.auto.networks.isNotEmpty)
+                  t('Выбранные сети Wi-Fi', 'Selected Wi-Fi'),
+              ].join(' · '),
+      ),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: sync.busy
+          ? null
+          : () async {
+              final settings = await showAutoSyncDialog(
+                context,
+                link.auto,
+                statistics: stats,
+                music: music,
+                russian: russian,
+              );
+              if (settings == null || !context.mounted) return;
+              try {
+                await sync.setAuto(link, settings);
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(
+                        t(
+                          'Не удалось сохранить настройки.',
+                          'Could not save settings.',
+                        ),
+                      ),
+                    ),
+                  );
+                }
+              }
+            },
+    );
+  }
+
+  Future<void> _positionAction(
+    BuildContext context,
+    DeviceLink link, {
+    bool? share,
+  }) async {
+    try {
+      if (share != null) {
+        await sync.permitMusic(link.peer.deviceId, true, sharePosition: share);
+      } else {
+        await sync.continuePlayback(link);
+      }
+    } catch (_) {
+      if (context.mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              share == null
+                  ? t(
+                      'Позиция или файл недоступны. Повторите обмен музыкой.',
+                      'Position or audio unavailable. Sync music again.',
+                    )
+                  : t('Не удалось изменить доступ', 'Could not update access'),
+            ),
+          ),
+        );
+      }
+    }
+  }
+
+  Widget _playback(BuildContext context, DeviceLink link) {
+    final point = link.remotePosition;
+    final track = sync.music?.state.library.track(point?.trackId);
+    if (point == null || track == null || !point.fits(track)) {
+      return const SizedBox.shrink();
+    }
+    final time = timeLabel(point.seconds);
+    return ListTile(
+      contentPadding: EdgeInsets.zero,
+      leading: const Icon(Icons.play_circle_outline),
+      title: Text(track.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(
+        "${link.peer.name} · ${t('Продолжить с $time', 'Resume at $time')}",
+      ),
+      enabled: !sync.busy,
+      onTap: () => _positionAction(context, link),
+    );
+  }
 
   Future<void> _configure(
     BuildContext context,
@@ -60,6 +215,13 @@ class StatisticsPanel extends StatelessWidget {
                         'Both devices will receive tracks and playlists. Deletions also sync. Removed audio stays in local trash for 30 days. Only allow your own devices.',
                       ),
                     ),
+                    if (link.sharePosition)
+                      Text(
+                        t(
+                          'Также будет отправлена позиция текущего трека. Это можно отключить отдельно.',
+                          'Your current track position will also be shared. You can turn this off separately.',
+                        ),
+                      ),
                     Text(
                       t(
                         'Перед первым обменом сохраните зашифрованные копии обеих медиатек.',
@@ -137,7 +299,8 @@ class StatisticsPanel extends StatelessWidget {
           ),
         );
         if (yes == true && context.mounted) {
-          if (editing && address.isEmpty) {
+          if (editing &&
+              (address.isEmpty || !link.music && !sync.allowed(link))) {
             sync.overrideAddress(id, address);
             return;
           }
@@ -181,6 +344,94 @@ class StatisticsPanel extends StatelessWidget {
     return date.toString().substring(0, 16);
   }
 
+  String _size(int bytes) {
+    final units = russian
+        ? ['Б', 'КиБ', 'МиБ', 'ГиБ']
+        : ['B', 'KiB', 'MiB', 'GiB'];
+    var amount = bytes.toDouble();
+    var unit = 0;
+    while (amount >= 1024 && unit < units.length - 1) {
+      amount /= 1024;
+      unit++;
+    }
+    return '${(amount * 10).ceil() / 10} ${units[unit]}';
+  }
+
+  Widget _pendingTracks(List<String> ids) {
+    final pending = ids.toSet();
+    final tracks = sync.music!.state.library.tracks
+        .where((track) => pending.contains(track.id))
+        .toList();
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      title: Text(t('Ожидают загрузки', 'Pending downloads')),
+      children: [
+        ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 280),
+          child: ListView.builder(
+            primary: false,
+            shrinkWrap: true,
+            itemCount: tracks.length,
+            itemBuilder: (_, i) {
+              final track = tracks[i];
+              return ListTile(
+                title: Text(track.title),
+                subtitle: track.artist.isEmpty ? null : Text(track.artist),
+              );
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  List<Widget> _storageStatus() {
+    final space = sync.space;
+    if (space == null) return [];
+    final deferred = space.deferred.length;
+    final missing = sync.missing - deferred;
+    final shortage = sync.busy ? space.initialShortage : space.shortage;
+    return [
+      if (space.requiredBytes > 0)
+        Text(
+          t(
+            'К загрузке · ${_size(space.requiredBytes)}',
+            'Planned download · ${_size(space.requiredBytes)}',
+          ),
+        ),
+      if (sync.busy && shortage != null && shortage > 0)
+        Text(
+          t(
+            'Для полной загрузки не хватает ${_size(shortage)}. Сначала загрузим файлы с меньшим остатком.',
+            'Full download needs ${_size(shortage)} more. Smaller downloads go first.',
+          ),
+        ),
+      if (!sync.busy && deferred > 0 && shortage != null) ...[
+        Text(
+          t(
+            'Отложено треков из-за нехватки места — $deferred. Освободите ещё ${_size(shortage)} и повторите обмен музыкой.',
+            '$deferred tracks deferred. Free up ${_size(shortage)} more and sync music again.',
+          ),
+        ),
+        if (sync.state == ExchangeState.done) _pendingTracks(space.deferred),
+      ],
+      if (sync.peerDeferred > 0)
+        Text(
+          t(
+            'Другое устройство отложило загрузку треков — ${sync.peerDeferred}.',
+            'The other device deferred ${sync.peerDeferred} downloads.',
+          ),
+        ),
+      if (missing > 0)
+        Text(
+          t(
+            'Недоступно треков: $missing. Проверьте копии на другом устройстве и повторите обмен.',
+            'Unavailable tracks: $missing. Check the files on your other device and sync again.',
+          ),
+        ),
+    ];
+  }
+
   String _status() => switch (sync.state) {
     ExchangeState.idle => '',
     ExchangeState.connecting => t(
@@ -193,7 +444,9 @@ class StatisticsPanel extends StatelessWidget {
           : t('Обмениваемся статистикой…', 'Exchanging statistics…'),
     ExchangeState.done =>
       sync.libraryMode
-          ? t('Медиатека обновлена', 'Library updated')
+          ? sync.missing > 0 || sync.peerDeferred > 0
+                ? t('Медиатека обновлена частично', 'Library partially synced')
+                : t('Медиатека обновлена', 'Library updated')
           : t('Статистика обновлена', 'Statistics updated'),
     ExchangeState.unchanged => t(
       'История уже совпадает',
@@ -230,6 +483,18 @@ class StatisticsPanel extends StatelessWidget {
         if (sync.state != ExchangeState.idle) ...[
           const SizedBox(height: 12),
           Text(_status()),
+          if (sync.state == ExchangeState.done ||
+              sync.state == ExchangeState.unchanged)
+            Text(
+              "${t('Записи', 'Records')} · ↑ ${sync.recordsSent}   ↓ ${sync.recordsReceived}",
+            ),
+          if (sync.newRevocations > 0)
+            Text(
+              t(
+                'Получено отзывов доступа — ${sync.newRevocations}',
+                'New device revocations · ${sync.newRevocations}',
+              ),
+            ),
           if (sync.busy)
             LinearProgressIndicator(
               value: sync.total == 0
@@ -249,13 +514,7 @@ class StatisticsPanel extends StatelessWidget {
             Text(
               "${t('Осталось байт', 'Bytes left')} · ${sync.total - sync.sent - sync.received}  ·  ${sync.rate.toStringAsFixed(1)} ${t('КиБ/с', 'KiB/s')}",
             ),
-          if (sync.missing > 0)
-            Text(
-              t(
-                'Недоступно треков: ${sync.missing}. Проверьте копии на другом устройстве и повторите обмен.',
-                'Unavailable tracks: ${sync.missing}. Check the files on your other device and sync again.',
-              ),
-            ),
+          ..._storageStatus(),
           if (sync.missingBytes > 0)
             Text(
               t(
@@ -281,11 +540,23 @@ class StatisticsPanel extends StatelessWidget {
             contentPadding: EdgeInsets.zero,
             leading: const Icon(Icons.devices),
             title: Text(link.peer.name),
-            subtitle: Text('${link.peer.deviceId.substring(0, 12)}…'),
-            trailing: IconButton(
-              onPressed: sync.busy ? null : () => forget(link.peer),
-              tooltip: t('Забыть', 'Forget'),
-              icon: const Icon(Icons.link_off),
+            subtitle: Text(
+              "${link.peer.deviceId.substring(0, 12)}… · ${owner.id == link.peer.id ? t('Мой профиль', 'My profile') : t('Другой профиль', 'Different profile')}",
+            ),
+            trailing: PopupMenuButton<bool>(
+              enabled: !sync.busy,
+              tooltip: t('Управление доступом', 'Manage access'),
+              onSelected: (revoke) => remove(link.peer, revoke),
+              itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: false,
+                  child: Text(t('Забыть на этом устройстве', 'Forget locally')),
+                ),
+                PopupMenuItem(
+                  value: true,
+                  child: Text(t('Отозвать доступ', 'Revoke access')),
+                ),
+              ],
             ),
           ),
           SwitchListTile.adaptive(
@@ -303,7 +574,60 @@ class StatisticsPanel extends StatelessWidget {
                   ? null
                   : (_) => _configure(context, link, library: true),
             ),
-          if (sync.allowed(link) || link.music) ...[
+          _remote(context, link),
+          if (link.remote && sync.player != null)
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                t('Каталог и пресеты на пульте', 'Remote catalog and presets'),
+              ),
+              subtitle: Text(
+                t(
+                  'Просмотр очереди и медиатеки, выбор музыки, создание, изменение и удаление пресетов атмосферы.',
+                  'Browse the queue and library, play tracks, create, edit and delete atmosphere presets.',
+                ),
+              ),
+              value: link.catalog,
+              onChanged: (enabled) async {
+                try {
+                  await sync.permitCatalog(link, enabled);
+                } catch (_) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(
+                          t(
+                            'Не удалось изменить доступ',
+                            'Could not update access',
+                          ),
+                        ),
+                      ),
+                    );
+                  }
+                }
+              },
+            ),
+          if (link.remote && sync.player == null)
+            OutlinedButton.icon(
+              icon: const Icon(Icons.settings_remote),
+              label: Text(t('Открыть пульт', 'Open remote')),
+              onPressed: sync.endpoint(link) == null
+                  ? null
+                  : () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => RemotePage(
+                          sync: sync,
+                          link: link,
+                          russian: russian,
+                        ),
+                      ),
+                    ),
+            ),
+          if (sync.allowed(link) ||
+              link.music ||
+              link.remote && sync.player == null) ...[
+            if (sync.allowed(link) || link.music) _auto(context, link),
             ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(
@@ -323,6 +647,17 @@ class StatisticsPanel extends StatelessWidget {
                   _configure(context, link, editing: true, library: link.music),
             ),
             if (link.music) ...[
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  t('Отправлять позицию трека', 'Share playback position'),
+                ),
+                value: link.sharePosition,
+                onChanged: sync.busy
+                    ? null
+                    : (value) => _positionAction(context, link, share: value),
+              ),
+              _playback(context, link),
               if (link.lastMusicMs != null)
                 Text("${t('Музыка', 'Music')} · ${_last(link.lastMusicMs!)}"),
               FilledButton.tonalIcon(
