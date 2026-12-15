@@ -1828,6 +1828,1054 @@ class StatisticsPreferencesCompanion
   }
 }
 
+class $HistoryOriginsTable extends HistoryOrigins
+    with TableInfo<$HistoryOriginsTable, HistoryOrigin> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $HistoryOriginsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _localMeta = const VerificationMeta('local');
+  @override
+  late final GeneratedColumn<bool> local = GeneratedColumn<bool>(
+    'local',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("local" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _legacyMeta = const VerificationMeta('legacy');
+  @override
+  late final GeneratedColumn<String> legacy = GeneratedColumn<String>(
+    'legacy',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [origin, local, legacy];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'history_origins';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<HistoryOrigin> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('local')) {
+      context.handle(
+        _localMeta,
+        local.isAcceptableOrUnknown(data['local']!, _localMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_localMeta);
+    }
+    if (data.containsKey('legacy')) {
+      context.handle(
+        _legacyMeta,
+        legacy.isAcceptableOrUnknown(data['legacy']!, _legacyMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_legacyMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {origin};
+  @override
+  HistoryOrigin map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return HistoryOrigin(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      local: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}local'],
+      )!,
+      legacy: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}legacy'],
+      )!,
+    );
+  }
+
+  @override
+  $HistoryOriginsTable createAlias(String alias) {
+    return $HistoryOriginsTable(attachedDatabase, alias);
+  }
+}
+
+class HistoryOrigin extends DataClass implements Insertable<HistoryOrigin> {
+  final String origin;
+  final bool local;
+  final String legacy;
+  const HistoryOrigin({
+    required this.origin,
+    required this.local,
+    required this.legacy,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['local'] = Variable<bool>(local);
+    map['legacy'] = Variable<String>(legacy);
+    return map;
+  }
+
+  HistoryOriginsCompanion toCompanion(bool nullToAbsent) {
+    return HistoryOriginsCompanion(
+      origin: Value(origin),
+      local: Value(local),
+      legacy: Value(legacy),
+    );
+  }
+
+  factory HistoryOrigin.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return HistoryOrigin(
+      origin: serializer.fromJson<String>(json['origin']),
+      local: serializer.fromJson<bool>(json['local']),
+      legacy: serializer.fromJson<String>(json['legacy']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'local': serializer.toJson<bool>(local),
+      'legacy': serializer.toJson<String>(legacy),
+    };
+  }
+
+  HistoryOrigin copyWith({String? origin, bool? local, String? legacy}) =>
+      HistoryOrigin(
+        origin: origin ?? this.origin,
+        local: local ?? this.local,
+        legacy: legacy ?? this.legacy,
+      );
+  HistoryOrigin copyWithCompanion(HistoryOriginsCompanion data) {
+    return HistoryOrigin(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      local: data.local.present ? data.local.value : this.local,
+      legacy: data.legacy.present ? data.legacy.value : this.legacy,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('HistoryOrigin(')
+          ..write('origin: $origin, ')
+          ..write('local: $local, ')
+          ..write('legacy: $legacy')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(origin, local, legacy);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is HistoryOrigin &&
+          other.origin == this.origin &&
+          other.local == this.local &&
+          other.legacy == this.legacy);
+}
+
+class HistoryOriginsCompanion extends UpdateCompanion<HistoryOrigin> {
+  final Value<String> origin;
+  final Value<bool> local;
+  final Value<String> legacy;
+  final Value<int> rowid;
+  const HistoryOriginsCompanion({
+    this.origin = const Value.absent(),
+    this.local = const Value.absent(),
+    this.legacy = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  HistoryOriginsCompanion.insert({
+    required String origin,
+    required bool local,
+    required String legacy,
+    this.rowid = const Value.absent(),
+  }) : origin = Value(origin),
+       local = Value(local),
+       legacy = Value(legacy);
+  static Insertable<HistoryOrigin> custom({
+    Expression<String>? origin,
+    Expression<bool>? local,
+    Expression<String>? legacy,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (local != null) 'local': local,
+      if (legacy != null) 'legacy': legacy,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  HistoryOriginsCompanion copyWith({
+    Value<String>? origin,
+    Value<bool>? local,
+    Value<String>? legacy,
+    Value<int>? rowid,
+  }) {
+    return HistoryOriginsCompanion(
+      origin: origin ?? this.origin,
+      local: local ?? this.local,
+      legacy: legacy ?? this.legacy,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (local.present) {
+      map['local'] = Variable<bool>(local.value);
+    }
+    if (legacy.present) {
+      map['legacy'] = Variable<String>(legacy.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('HistoryOriginsCompanion(')
+          ..write('origin: $origin, ')
+          ..write('local: $local, ')
+          ..write('legacy: $legacy, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $DailyKeyCountsTable extends DailyKeyCounts
+    with TableInfo<$DailyKeyCountsTable, DailyKeyCount> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $DailyKeyCountsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _dayMeta = const VerificationMeta('day');
+  @override
+  late final GeneratedColumn<String> day = GeneratedColumn<String>(
+    'day',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _pressesMeta = const VerificationMeta(
+    'presses',
+  );
+  @override
+  late final GeneratedColumn<int> presses = GeneratedColumn<int>(
+    'presses',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [origin, day, presses];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'daily_key_counts';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<DailyKeyCount> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('day')) {
+      context.handle(
+        _dayMeta,
+        day.isAcceptableOrUnknown(data['day']!, _dayMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_dayMeta);
+    }
+    if (data.containsKey('presses')) {
+      context.handle(
+        _pressesMeta,
+        presses.isAcceptableOrUnknown(data['presses']!, _pressesMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pressesMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {origin, day};
+  @override
+  DailyKeyCount map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return DailyKeyCount(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      day: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}day'],
+      )!,
+      presses: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}presses'],
+      )!,
+    );
+  }
+
+  @override
+  $DailyKeyCountsTable createAlias(String alias) {
+    return $DailyKeyCountsTable(attachedDatabase, alias);
+  }
+}
+
+class DailyKeyCount extends DataClass implements Insertable<DailyKeyCount> {
+  final String origin;
+  final String day;
+  final int presses;
+  const DailyKeyCount({
+    required this.origin,
+    required this.day,
+    required this.presses,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['day'] = Variable<String>(day);
+    map['presses'] = Variable<int>(presses);
+    return map;
+  }
+
+  DailyKeyCountsCompanion toCompanion(bool nullToAbsent) {
+    return DailyKeyCountsCompanion(
+      origin: Value(origin),
+      day: Value(day),
+      presses: Value(presses),
+    );
+  }
+
+  factory DailyKeyCount.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return DailyKeyCount(
+      origin: serializer.fromJson<String>(json['origin']),
+      day: serializer.fromJson<String>(json['day']),
+      presses: serializer.fromJson<int>(json['presses']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'day': serializer.toJson<String>(day),
+      'presses': serializer.toJson<int>(presses),
+    };
+  }
+
+  DailyKeyCount copyWith({String? origin, String? day, int? presses}) =>
+      DailyKeyCount(
+        origin: origin ?? this.origin,
+        day: day ?? this.day,
+        presses: presses ?? this.presses,
+      );
+  DailyKeyCount copyWithCompanion(DailyKeyCountsCompanion data) {
+    return DailyKeyCount(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      day: data.day.present ? data.day.value : this.day,
+      presses: data.presses.present ? data.presses.value : this.presses,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyKeyCount(')
+          ..write('origin: $origin, ')
+          ..write('day: $day, ')
+          ..write('presses: $presses')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(origin, day, presses);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is DailyKeyCount &&
+          other.origin == this.origin &&
+          other.day == this.day &&
+          other.presses == this.presses);
+}
+
+class DailyKeyCountsCompanion extends UpdateCompanion<DailyKeyCount> {
+  final Value<String> origin;
+  final Value<String> day;
+  final Value<int> presses;
+  final Value<int> rowid;
+  const DailyKeyCountsCompanion({
+    this.origin = const Value.absent(),
+    this.day = const Value.absent(),
+    this.presses = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  DailyKeyCountsCompanion.insert({
+    required String origin,
+    required String day,
+    required int presses,
+    this.rowid = const Value.absent(),
+  }) : origin = Value(origin),
+       day = Value(day),
+       presses = Value(presses);
+  static Insertable<DailyKeyCount> custom({
+    Expression<String>? origin,
+    Expression<String>? day,
+    Expression<int>? presses,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (day != null) 'day': day,
+      if (presses != null) 'presses': presses,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  DailyKeyCountsCompanion copyWith({
+    Value<String>? origin,
+    Value<String>? day,
+    Value<int>? presses,
+    Value<int>? rowid,
+  }) {
+    return DailyKeyCountsCompanion(
+      origin: origin ?? this.origin,
+      day: day ?? this.day,
+      presses: presses ?? this.presses,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (day.present) {
+      map['day'] = Variable<String>(day.value);
+    }
+    if (presses.present) {
+      map['presses'] = Variable<int>(presses.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('DailyKeyCountsCompanion(')
+          ..write('origin: $origin, ')
+          ..write('day: $day, ')
+          ..write('presses: $presses, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
+class $ActivitySpansTable extends ActivitySpans
+    with TableInfo<$ActivitySpansTable, ActivitySpan> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $ActivitySpansTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _originMeta = const VerificationMeta('origin');
+  @override
+  late final GeneratedColumn<String> origin = GeneratedColumn<String>(
+    'origin',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _sequenceMeta = const VerificationMeta(
+    'sequence',
+  );
+  @override
+  late final GeneratedColumn<int> sequence = GeneratedColumn<int>(
+    'sequence',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _startMsMeta = const VerificationMeta(
+    'startMs',
+  );
+  @override
+  late final GeneratedColumn<int> startMs = GeneratedColumn<int>(
+    'start_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _endMsMeta = const VerificationMeta('endMs');
+  @override
+  late final GeneratedColumn<int> endMs = GeneratedColumn<int>(
+    'end_ms',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: true,
+  );
+  static const VerificationMeta _playlistMeta = const VerificationMeta(
+    'playlist',
+  );
+  @override
+  late final GeneratedColumn<String> playlist = GeneratedColumn<String>(
+    'playlist',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _atmosphereMeta = const VerificationMeta(
+    'atmosphere',
+  );
+  @override
+  late final GeneratedColumn<String> atmosphere = GeneratedColumn<String>(
+    'atmosphere',
+    aliasedName,
+    true,
+    type: DriftSqlType.string,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _pomodoroMeta = const VerificationMeta(
+    'pomodoro',
+  );
+  @override
+  late final GeneratedColumn<bool> pomodoro = GeneratedColumn<bool>(
+    'pomodoro',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("pomodoro" IN (0, 1))',
+    ),
+  );
+  static const VerificationMeta _stopwatchMeta = const VerificationMeta(
+    'stopwatch',
+  );
+  @override
+  late final GeneratedColumn<bool> stopwatch = GeneratedColumn<bool>(
+    'stopwatch',
+    aliasedName,
+    false,
+    type: DriftSqlType.bool,
+    requiredDuringInsert: true,
+    defaultConstraints: GeneratedColumn.constraintIsAlways(
+      'CHECK ("stopwatch" IN (0, 1))',
+    ),
+  );
+  @override
+  List<GeneratedColumn> get $columns => [
+    origin,
+    sequence,
+    startMs,
+    endMs,
+    playlist,
+    atmosphere,
+    pomodoro,
+    stopwatch,
+  ];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'activity_spans';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<ActivitySpan> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('origin')) {
+      context.handle(
+        _originMeta,
+        origin.isAcceptableOrUnknown(data['origin']!, _originMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_originMeta);
+    }
+    if (data.containsKey('sequence')) {
+      context.handle(
+        _sequenceMeta,
+        sequence.isAcceptableOrUnknown(data['sequence']!, _sequenceMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_sequenceMeta);
+    }
+    if (data.containsKey('start_ms')) {
+      context.handle(
+        _startMsMeta,
+        startMs.isAcceptableOrUnknown(data['start_ms']!, _startMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_startMsMeta);
+    }
+    if (data.containsKey('end_ms')) {
+      context.handle(
+        _endMsMeta,
+        endMs.isAcceptableOrUnknown(data['end_ms']!, _endMsMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_endMsMeta);
+    }
+    if (data.containsKey('playlist')) {
+      context.handle(
+        _playlistMeta,
+        playlist.isAcceptableOrUnknown(data['playlist']!, _playlistMeta),
+      );
+    }
+    if (data.containsKey('atmosphere')) {
+      context.handle(
+        _atmosphereMeta,
+        atmosphere.isAcceptableOrUnknown(data['atmosphere']!, _atmosphereMeta),
+      );
+    }
+    if (data.containsKey('pomodoro')) {
+      context.handle(
+        _pomodoroMeta,
+        pomodoro.isAcceptableOrUnknown(data['pomodoro']!, _pomodoroMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_pomodoroMeta);
+    }
+    if (data.containsKey('stopwatch')) {
+      context.handle(
+        _stopwatchMeta,
+        stopwatch.isAcceptableOrUnknown(data['stopwatch']!, _stopwatchMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_stopwatchMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {origin, sequence};
+  @override
+  ActivitySpan map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return ActivitySpan(
+      origin: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}origin'],
+      )!,
+      sequence: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}sequence'],
+      )!,
+      startMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}start_ms'],
+      )!,
+      endMs: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}end_ms'],
+      )!,
+      playlist: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}playlist'],
+      ),
+      atmosphere: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}atmosphere'],
+      ),
+      pomodoro: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}pomodoro'],
+      )!,
+      stopwatch: attachedDatabase.typeMapping.read(
+        DriftSqlType.bool,
+        data['${effectivePrefix}stopwatch'],
+      )!,
+    );
+  }
+
+  @override
+  $ActivitySpansTable createAlias(String alias) {
+    return $ActivitySpansTable(attachedDatabase, alias);
+  }
+}
+
+class ActivitySpan extends DataClass implements Insertable<ActivitySpan> {
+  final String origin;
+  final int sequence;
+  final int startMs;
+  final int endMs;
+  final String? playlist;
+  final String? atmosphere;
+  final bool pomodoro;
+  final bool stopwatch;
+  const ActivitySpan({
+    required this.origin,
+    required this.sequence,
+    required this.startMs,
+    required this.endMs,
+    this.playlist,
+    this.atmosphere,
+    required this.pomodoro,
+    required this.stopwatch,
+  });
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['origin'] = Variable<String>(origin);
+    map['sequence'] = Variable<int>(sequence);
+    map['start_ms'] = Variable<int>(startMs);
+    map['end_ms'] = Variable<int>(endMs);
+    if (!nullToAbsent || playlist != null) {
+      map['playlist'] = Variable<String>(playlist);
+    }
+    if (!nullToAbsent || atmosphere != null) {
+      map['atmosphere'] = Variable<String>(atmosphere);
+    }
+    map['pomodoro'] = Variable<bool>(pomodoro);
+    map['stopwatch'] = Variable<bool>(stopwatch);
+    return map;
+  }
+
+  ActivitySpansCompanion toCompanion(bool nullToAbsent) {
+    return ActivitySpansCompanion(
+      origin: Value(origin),
+      sequence: Value(sequence),
+      startMs: Value(startMs),
+      endMs: Value(endMs),
+      playlist: playlist == null && nullToAbsent
+          ? const Value.absent()
+          : Value(playlist),
+      atmosphere: atmosphere == null && nullToAbsent
+          ? const Value.absent()
+          : Value(atmosphere),
+      pomodoro: Value(pomodoro),
+      stopwatch: Value(stopwatch),
+    );
+  }
+
+  factory ActivitySpan.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return ActivitySpan(
+      origin: serializer.fromJson<String>(json['origin']),
+      sequence: serializer.fromJson<int>(json['sequence']),
+      startMs: serializer.fromJson<int>(json['startMs']),
+      endMs: serializer.fromJson<int>(json['endMs']),
+      playlist: serializer.fromJson<String?>(json['playlist']),
+      atmosphere: serializer.fromJson<String?>(json['atmosphere']),
+      pomodoro: serializer.fromJson<bool>(json['pomodoro']),
+      stopwatch: serializer.fromJson<bool>(json['stopwatch']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'origin': serializer.toJson<String>(origin),
+      'sequence': serializer.toJson<int>(sequence),
+      'startMs': serializer.toJson<int>(startMs),
+      'endMs': serializer.toJson<int>(endMs),
+      'playlist': serializer.toJson<String?>(playlist),
+      'atmosphere': serializer.toJson<String?>(atmosphere),
+      'pomodoro': serializer.toJson<bool>(pomodoro),
+      'stopwatch': serializer.toJson<bool>(stopwatch),
+    };
+  }
+
+  ActivitySpan copyWith({
+    String? origin,
+    int? sequence,
+    int? startMs,
+    int? endMs,
+    Value<String?> playlist = const Value.absent(),
+    Value<String?> atmosphere = const Value.absent(),
+    bool? pomodoro,
+    bool? stopwatch,
+  }) => ActivitySpan(
+    origin: origin ?? this.origin,
+    sequence: sequence ?? this.sequence,
+    startMs: startMs ?? this.startMs,
+    endMs: endMs ?? this.endMs,
+    playlist: playlist.present ? playlist.value : this.playlist,
+    atmosphere: atmosphere.present ? atmosphere.value : this.atmosphere,
+    pomodoro: pomodoro ?? this.pomodoro,
+    stopwatch: stopwatch ?? this.stopwatch,
+  );
+  ActivitySpan copyWithCompanion(ActivitySpansCompanion data) {
+    return ActivitySpan(
+      origin: data.origin.present ? data.origin.value : this.origin,
+      sequence: data.sequence.present ? data.sequence.value : this.sequence,
+      startMs: data.startMs.present ? data.startMs.value : this.startMs,
+      endMs: data.endMs.present ? data.endMs.value : this.endMs,
+      playlist: data.playlist.present ? data.playlist.value : this.playlist,
+      atmosphere: data.atmosphere.present
+          ? data.atmosphere.value
+          : this.atmosphere,
+      pomodoro: data.pomodoro.present ? data.pomodoro.value : this.pomodoro,
+      stopwatch: data.stopwatch.present ? data.stopwatch.value : this.stopwatch,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ActivitySpan(')
+          ..write('origin: $origin, ')
+          ..write('sequence: $sequence, ')
+          ..write('startMs: $startMs, ')
+          ..write('endMs: $endMs, ')
+          ..write('playlist: $playlist, ')
+          ..write('atmosphere: $atmosphere, ')
+          ..write('pomodoro: $pomodoro, ')
+          ..write('stopwatch: $stopwatch')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+    origin,
+    sequence,
+    startMs,
+    endMs,
+    playlist,
+    atmosphere,
+    pomodoro,
+    stopwatch,
+  );
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is ActivitySpan &&
+          other.origin == this.origin &&
+          other.sequence == this.sequence &&
+          other.startMs == this.startMs &&
+          other.endMs == this.endMs &&
+          other.playlist == this.playlist &&
+          other.atmosphere == this.atmosphere &&
+          other.pomodoro == this.pomodoro &&
+          other.stopwatch == this.stopwatch);
+}
+
+class ActivitySpansCompanion extends UpdateCompanion<ActivitySpan> {
+  final Value<String> origin;
+  final Value<int> sequence;
+  final Value<int> startMs;
+  final Value<int> endMs;
+  final Value<String?> playlist;
+  final Value<String?> atmosphere;
+  final Value<bool> pomodoro;
+  final Value<bool> stopwatch;
+  final Value<int> rowid;
+  const ActivitySpansCompanion({
+    this.origin = const Value.absent(),
+    this.sequence = const Value.absent(),
+    this.startMs = const Value.absent(),
+    this.endMs = const Value.absent(),
+    this.playlist = const Value.absent(),
+    this.atmosphere = const Value.absent(),
+    this.pomodoro = const Value.absent(),
+    this.stopwatch = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  ActivitySpansCompanion.insert({
+    required String origin,
+    required int sequence,
+    required int startMs,
+    required int endMs,
+    this.playlist = const Value.absent(),
+    this.atmosphere = const Value.absent(),
+    required bool pomodoro,
+    required bool stopwatch,
+    this.rowid = const Value.absent(),
+  }) : origin = Value(origin),
+       sequence = Value(sequence),
+       startMs = Value(startMs),
+       endMs = Value(endMs),
+       pomodoro = Value(pomodoro),
+       stopwatch = Value(stopwatch);
+  static Insertable<ActivitySpan> custom({
+    Expression<String>? origin,
+    Expression<int>? sequence,
+    Expression<int>? startMs,
+    Expression<int>? endMs,
+    Expression<String>? playlist,
+    Expression<String>? atmosphere,
+    Expression<bool>? pomodoro,
+    Expression<bool>? stopwatch,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (origin != null) 'origin': origin,
+      if (sequence != null) 'sequence': sequence,
+      if (startMs != null) 'start_ms': startMs,
+      if (endMs != null) 'end_ms': endMs,
+      if (playlist != null) 'playlist': playlist,
+      if (atmosphere != null) 'atmosphere': atmosphere,
+      if (pomodoro != null) 'pomodoro': pomodoro,
+      if (stopwatch != null) 'stopwatch': stopwatch,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  ActivitySpansCompanion copyWith({
+    Value<String>? origin,
+    Value<int>? sequence,
+    Value<int>? startMs,
+    Value<int>? endMs,
+    Value<String?>? playlist,
+    Value<String?>? atmosphere,
+    Value<bool>? pomodoro,
+    Value<bool>? stopwatch,
+    Value<int>? rowid,
+  }) {
+    return ActivitySpansCompanion(
+      origin: origin ?? this.origin,
+      sequence: sequence ?? this.sequence,
+      startMs: startMs ?? this.startMs,
+      endMs: endMs ?? this.endMs,
+      playlist: playlist ?? this.playlist,
+      atmosphere: atmosphere ?? this.atmosphere,
+      pomodoro: pomodoro ?? this.pomodoro,
+      stopwatch: stopwatch ?? this.stopwatch,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (origin.present) {
+      map['origin'] = Variable<String>(origin.value);
+    }
+    if (sequence.present) {
+      map['sequence'] = Variable<int>(sequence.value);
+    }
+    if (startMs.present) {
+      map['start_ms'] = Variable<int>(startMs.value);
+    }
+    if (endMs.present) {
+      map['end_ms'] = Variable<int>(endMs.value);
+    }
+    if (playlist.present) {
+      map['playlist'] = Variable<String>(playlist.value);
+    }
+    if (atmosphere.present) {
+      map['atmosphere'] = Variable<String>(atmosphere.value);
+    }
+    if (pomodoro.present) {
+      map['pomodoro'] = Variable<bool>(pomodoro.value);
+    }
+    if (stopwatch.present) {
+      map['stopwatch'] = Variable<bool>(stopwatch.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('ActivitySpansCompanion(')
+          ..write('origin: $origin, ')
+          ..write('sequence: $sequence, ')
+          ..write('startMs: $startMs, ')
+          ..write('endMs: $endMs, ')
+          ..write('playlist: $playlist, ')
+          ..write('atmosphere: $atmosphere, ')
+          ..write('pomodoro: $pomodoro, ')
+          ..write('stopwatch: $stopwatch, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$StatisticsDatabase extends GeneratedDatabase {
   _$StatisticsDatabase(QueryExecutor e) : super(e);
   $StatisticsDatabaseManager get managers => $StatisticsDatabaseManager(this);
@@ -1838,6 +2886,9 @@ abstract class _$StatisticsDatabase extends GeneratedDatabase {
   late final $SourceDaysTable sourceDays = $SourceDaysTable(this);
   late final $StatisticsPreferencesTable statisticsPreferences =
       $StatisticsPreferencesTable(this);
+  late final $HistoryOriginsTable historyOrigins = $HistoryOriginsTable(this);
+  late final $DailyKeyCountsTable dailyKeyCounts = $DailyKeyCountsTable(this);
+  late final $ActivitySpansTable activitySpans = $ActivitySpansTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
@@ -1847,6 +2898,9 @@ abstract class _$StatisticsDatabase extends GeneratedDatabase {
     listeningSources,
     sourceDays,
     statisticsPreferences,
+    historyOrigins,
+    dailyKeyCounts,
+    activitySpans,
   ];
 }
 
@@ -2875,6 +3929,642 @@ typedef $$StatisticsPreferencesTableProcessedTableManager =
       StatisticsPreference,
       PrefetchHooks Function()
     >;
+typedef $$HistoryOriginsTableCreateCompanionBuilder =
+    HistoryOriginsCompanion Function({
+      required String origin,
+      required bool local,
+      required String legacy,
+      Value<int> rowid,
+    });
+typedef $$HistoryOriginsTableUpdateCompanionBuilder =
+    HistoryOriginsCompanion Function({
+      Value<String> origin,
+      Value<bool> local,
+      Value<String> legacy,
+      Value<int> rowid,
+    });
+
+class $$HistoryOriginsTableFilterComposer
+    extends Composer<_$StatisticsDatabase, $HistoryOriginsTable> {
+  $$HistoryOriginsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get local => $composableBuilder(
+    column: $table.local,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get legacy => $composableBuilder(
+    column: $table.legacy,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$HistoryOriginsTableOrderingComposer
+    extends Composer<_$StatisticsDatabase, $HistoryOriginsTable> {
+  $$HistoryOriginsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get local => $composableBuilder(
+    column: $table.local,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get legacy => $composableBuilder(
+    column: $table.legacy,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$HistoryOriginsTableAnnotationComposer
+    extends Composer<_$StatisticsDatabase, $HistoryOriginsTable> {
+  $$HistoryOriginsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<bool> get local =>
+      $composableBuilder(column: $table.local, builder: (column) => column);
+
+  GeneratedColumn<String> get legacy =>
+      $composableBuilder(column: $table.legacy, builder: (column) => column);
+}
+
+class $$HistoryOriginsTableTableManager
+    extends
+        RootTableManager<
+          _$StatisticsDatabase,
+          $HistoryOriginsTable,
+          HistoryOrigin,
+          $$HistoryOriginsTableFilterComposer,
+          $$HistoryOriginsTableOrderingComposer,
+          $$HistoryOriginsTableAnnotationComposer,
+          $$HistoryOriginsTableCreateCompanionBuilder,
+          $$HistoryOriginsTableUpdateCompanionBuilder,
+          (
+            HistoryOrigin,
+            BaseReferences<
+              _$StatisticsDatabase,
+              $HistoryOriginsTable,
+              HistoryOrigin
+            >,
+          ),
+          HistoryOrigin,
+          PrefetchHooks Function()
+        > {
+  $$HistoryOriginsTableTableManager(
+    _$StatisticsDatabase db,
+    $HistoryOriginsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$HistoryOriginsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$HistoryOriginsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$HistoryOriginsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> origin = const Value.absent(),
+                Value<bool> local = const Value.absent(),
+                Value<String> legacy = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => HistoryOriginsCompanion(
+                origin: origin,
+                local: local,
+                legacy: legacy,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String origin,
+                required bool local,
+                required String legacy,
+                Value<int> rowid = const Value.absent(),
+              }) => HistoryOriginsCompanion.insert(
+                origin: origin,
+                local: local,
+                legacy: legacy,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$HistoryOriginsTable, HistoryOrigin>(table),
+                  BaseReferences<
+                    _$StatisticsDatabase,
+                    $HistoryOriginsTable,
+                    HistoryOrigin
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$HistoryOriginsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$StatisticsDatabase,
+      $HistoryOriginsTable,
+      HistoryOrigin,
+      $$HistoryOriginsTableFilterComposer,
+      $$HistoryOriginsTableOrderingComposer,
+      $$HistoryOriginsTableAnnotationComposer,
+      $$HistoryOriginsTableCreateCompanionBuilder,
+      $$HistoryOriginsTableUpdateCompanionBuilder,
+      (
+        HistoryOrigin,
+        BaseReferences<
+          _$StatisticsDatabase,
+          $HistoryOriginsTable,
+          HistoryOrigin
+        >,
+      ),
+      HistoryOrigin,
+      PrefetchHooks Function()
+    >;
+typedef $$DailyKeyCountsTableCreateCompanionBuilder =
+    DailyKeyCountsCompanion Function({
+      required String origin,
+      required String day,
+      required int presses,
+      Value<int> rowid,
+    });
+typedef $$DailyKeyCountsTableUpdateCompanionBuilder =
+    DailyKeyCountsCompanion Function({
+      Value<String> origin,
+      Value<String> day,
+      Value<int> presses,
+      Value<int> rowid,
+    });
+
+class $$DailyKeyCountsTableFilterComposer
+    extends Composer<_$StatisticsDatabase, $DailyKeyCountsTable> {
+  $$DailyKeyCountsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get day => $composableBuilder(
+    column: $table.day,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get presses => $composableBuilder(
+    column: $table.presses,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$DailyKeyCountsTableOrderingComposer
+    extends Composer<_$StatisticsDatabase, $DailyKeyCountsTable> {
+  $$DailyKeyCountsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get day => $composableBuilder(
+    column: $table.day,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get presses => $composableBuilder(
+    column: $table.presses,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$DailyKeyCountsTableAnnotationComposer
+    extends Composer<_$StatisticsDatabase, $DailyKeyCountsTable> {
+  $$DailyKeyCountsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<String> get day =>
+      $composableBuilder(column: $table.day, builder: (column) => column);
+
+  GeneratedColumn<int> get presses =>
+      $composableBuilder(column: $table.presses, builder: (column) => column);
+}
+
+class $$DailyKeyCountsTableTableManager
+    extends
+        RootTableManager<
+          _$StatisticsDatabase,
+          $DailyKeyCountsTable,
+          DailyKeyCount,
+          $$DailyKeyCountsTableFilterComposer,
+          $$DailyKeyCountsTableOrderingComposer,
+          $$DailyKeyCountsTableAnnotationComposer,
+          $$DailyKeyCountsTableCreateCompanionBuilder,
+          $$DailyKeyCountsTableUpdateCompanionBuilder,
+          (
+            DailyKeyCount,
+            BaseReferences<
+              _$StatisticsDatabase,
+              $DailyKeyCountsTable,
+              DailyKeyCount
+            >,
+          ),
+          DailyKeyCount,
+          PrefetchHooks Function()
+        > {
+  $$DailyKeyCountsTableTableManager(
+    _$StatisticsDatabase db,
+    $DailyKeyCountsTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$DailyKeyCountsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$DailyKeyCountsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$DailyKeyCountsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> origin = const Value.absent(),
+                Value<String> day = const Value.absent(),
+                Value<int> presses = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => DailyKeyCountsCompanion(
+                origin: origin,
+                day: day,
+                presses: presses,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String origin,
+                required String day,
+                required int presses,
+                Value<int> rowid = const Value.absent(),
+              }) => DailyKeyCountsCompanion.insert(
+                origin: origin,
+                day: day,
+                presses: presses,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$DailyKeyCountsTable, DailyKeyCount>(table),
+                  BaseReferences<
+                    _$StatisticsDatabase,
+                    $DailyKeyCountsTable,
+                    DailyKeyCount
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$DailyKeyCountsTableProcessedTableManager =
+    ProcessedTableManager<
+      _$StatisticsDatabase,
+      $DailyKeyCountsTable,
+      DailyKeyCount,
+      $$DailyKeyCountsTableFilterComposer,
+      $$DailyKeyCountsTableOrderingComposer,
+      $$DailyKeyCountsTableAnnotationComposer,
+      $$DailyKeyCountsTableCreateCompanionBuilder,
+      $$DailyKeyCountsTableUpdateCompanionBuilder,
+      (
+        DailyKeyCount,
+        BaseReferences<
+          _$StatisticsDatabase,
+          $DailyKeyCountsTable,
+          DailyKeyCount
+        >,
+      ),
+      DailyKeyCount,
+      PrefetchHooks Function()
+    >;
+typedef $$ActivitySpansTableCreateCompanionBuilder =
+    ActivitySpansCompanion Function({
+      required String origin,
+      required int sequence,
+      required int startMs,
+      required int endMs,
+      Value<String?> playlist,
+      Value<String?> atmosphere,
+      required bool pomodoro,
+      required bool stopwatch,
+      Value<int> rowid,
+    });
+typedef $$ActivitySpansTableUpdateCompanionBuilder =
+    ActivitySpansCompanion Function({
+      Value<String> origin,
+      Value<int> sequence,
+      Value<int> startMs,
+      Value<int> endMs,
+      Value<String?> playlist,
+      Value<String?> atmosphere,
+      Value<bool> pomodoro,
+      Value<bool> stopwatch,
+      Value<int> rowid,
+    });
+
+class $$ActivitySpansTableFilterComposer
+    extends Composer<_$StatisticsDatabase, $ActivitySpansTable> {
+  $$ActivitySpansTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get sequence => $composableBuilder(
+    column: $table.sequence,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get startMs => $composableBuilder(
+    column: $table.startMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<int> get endMs => $composableBuilder(
+    column: $table.endMs,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get playlist => $composableBuilder(
+    column: $table.playlist,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get atmosphere => $composableBuilder(
+    column: $table.atmosphere,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get pomodoro => $composableBuilder(
+    column: $table.pomodoro,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<bool> get stopwatch => $composableBuilder(
+    column: $table.stopwatch,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$ActivitySpansTableOrderingComposer
+    extends Composer<_$StatisticsDatabase, $ActivitySpansTable> {
+  $$ActivitySpansTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get origin => $composableBuilder(
+    column: $table.origin,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get sequence => $composableBuilder(
+    column: $table.sequence,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get startMs => $composableBuilder(
+    column: $table.startMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<int> get endMs => $composableBuilder(
+    column: $table.endMs,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get playlist => $composableBuilder(
+    column: $table.playlist,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get atmosphere => $composableBuilder(
+    column: $table.atmosphere,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get pomodoro => $composableBuilder(
+    column: $table.pomodoro,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<bool> get stopwatch => $composableBuilder(
+    column: $table.stopwatch,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$ActivitySpansTableAnnotationComposer
+    extends Composer<_$StatisticsDatabase, $ActivitySpansTable> {
+  $$ActivitySpansTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get origin =>
+      $composableBuilder(column: $table.origin, builder: (column) => column);
+
+  GeneratedColumn<int> get sequence =>
+      $composableBuilder(column: $table.sequence, builder: (column) => column);
+
+  GeneratedColumn<int> get startMs =>
+      $composableBuilder(column: $table.startMs, builder: (column) => column);
+
+  GeneratedColumn<int> get endMs =>
+      $composableBuilder(column: $table.endMs, builder: (column) => column);
+
+  GeneratedColumn<String> get playlist =>
+      $composableBuilder(column: $table.playlist, builder: (column) => column);
+
+  GeneratedColumn<String> get atmosphere => $composableBuilder(
+    column: $table.atmosphere,
+    builder: (column) => column,
+  );
+
+  GeneratedColumn<bool> get pomodoro =>
+      $composableBuilder(column: $table.pomodoro, builder: (column) => column);
+
+  GeneratedColumn<bool> get stopwatch =>
+      $composableBuilder(column: $table.stopwatch, builder: (column) => column);
+}
+
+class $$ActivitySpansTableTableManager
+    extends
+        RootTableManager<
+          _$StatisticsDatabase,
+          $ActivitySpansTable,
+          ActivitySpan,
+          $$ActivitySpansTableFilterComposer,
+          $$ActivitySpansTableOrderingComposer,
+          $$ActivitySpansTableAnnotationComposer,
+          $$ActivitySpansTableCreateCompanionBuilder,
+          $$ActivitySpansTableUpdateCompanionBuilder,
+          (
+            ActivitySpan,
+            BaseReferences<
+              _$StatisticsDatabase,
+              $ActivitySpansTable,
+              ActivitySpan
+            >,
+          ),
+          ActivitySpan,
+          PrefetchHooks Function()
+        > {
+  $$ActivitySpansTableTableManager(
+    _$StatisticsDatabase db,
+    $ActivitySpansTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$ActivitySpansTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$ActivitySpansTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$ActivitySpansTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback:
+              ({
+                Value<String> origin = const Value.absent(),
+                Value<int> sequence = const Value.absent(),
+                Value<int> startMs = const Value.absent(),
+                Value<int> endMs = const Value.absent(),
+                Value<String?> playlist = const Value.absent(),
+                Value<String?> atmosphere = const Value.absent(),
+                Value<bool> pomodoro = const Value.absent(),
+                Value<bool> stopwatch = const Value.absent(),
+                Value<int> rowid = const Value.absent(),
+              }) => ActivitySpansCompanion(
+                origin: origin,
+                sequence: sequence,
+                startMs: startMs,
+                endMs: endMs,
+                playlist: playlist,
+                atmosphere: atmosphere,
+                pomodoro: pomodoro,
+                stopwatch: stopwatch,
+                rowid: rowid,
+              ),
+          createCompanionCallback:
+              ({
+                required String origin,
+                required int sequence,
+                required int startMs,
+                required int endMs,
+                Value<String?> playlist = const Value.absent(),
+                Value<String?> atmosphere = const Value.absent(),
+                required bool pomodoro,
+                required bool stopwatch,
+                Value<int> rowid = const Value.absent(),
+              }) => ActivitySpansCompanion.insert(
+                origin: origin,
+                sequence: sequence,
+                startMs: startMs,
+                endMs: endMs,
+                playlist: playlist,
+                atmosphere: atmosphere,
+                pomodoro: pomodoro,
+                stopwatch: stopwatch,
+                rowid: rowid,
+              ),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$ActivitySpansTable, ActivitySpan>(table),
+                  BaseReferences<
+                    _$StatisticsDatabase,
+                    $ActivitySpansTable,
+                    ActivitySpan
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$ActivitySpansTableProcessedTableManager =
+    ProcessedTableManager<
+      _$StatisticsDatabase,
+      $ActivitySpansTable,
+      ActivitySpan,
+      $$ActivitySpansTableFilterComposer,
+      $$ActivitySpansTableOrderingComposer,
+      $$ActivitySpansTableAnnotationComposer,
+      $$ActivitySpansTableCreateCompanionBuilder,
+      $$ActivitySpansTableUpdateCompanionBuilder,
+      (
+        ActivitySpan,
+        BaseReferences<_$StatisticsDatabase, $ActivitySpansTable, ActivitySpan>,
+      ),
+      ActivitySpan,
+      PrefetchHooks Function()
+    >;
 
 class $StatisticsDatabaseManager {
   final _$StatisticsDatabase _db;
@@ -2887,4 +4577,10 @@ class $StatisticsDatabaseManager {
       $$SourceDaysTableTableManager(_db, _db.sourceDays);
   $$StatisticsPreferencesTableTableManager get statisticsPreferences =>
       $$StatisticsPreferencesTableTableManager(_db, _db.statisticsPreferences);
+  $$HistoryOriginsTableTableManager get historyOrigins =>
+      $$HistoryOriginsTableTableManager(_db, _db.historyOrigins);
+  $$DailyKeyCountsTableTableManager get dailyKeyCounts =>
+      $$DailyKeyCountsTableTableManager(_db, _db.dailyKeyCounts);
+  $$ActivitySpansTableTableManager get activitySpans =>
+      $$ActivitySpansTableTableManager(_db, _db.activitySpans);
 }

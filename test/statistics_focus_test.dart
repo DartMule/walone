@@ -20,7 +20,7 @@ import 'statistics_migrations/schema.dart';
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
-  test('Миграция v1 → v3 сохраняет историю и настройки, новые показатели равны нулю', () async {
+  test('Миграция v1 → v4 сохраняет историю и настройки, новые показатели равны нулю', () async {
     final verifier = SchemaVerifier(GeneratedHelper());
     final schema = await verifier.schemaAt(1);
     schema.rawDatabase.execute(
@@ -39,7 +39,7 @@ void main() {
     );
     final database = StatisticsDatabase(schema.newConnection());
     try {
-      await verifier.migrateAndValidate(database, 3);
+      await verifier.migrateAndValidate(database, 4);
       final day = (await database.days()).single;
       expect(day.listeningMs, 1800000);
       expect(day.keyPresses, 250);
@@ -64,7 +64,7 @@ void main() {
   });
 
   test(
-    'Миграция v2 → v3 сохраняет концентрацию, серию и выбор календаря',
+    'Миграция v2 → v4 сохраняет концентрацию, серию и выбор календаря',
     () async {
       final verifier = SchemaVerifier(GeneratedHelper());
       final schema = await verifier.schemaAt(2);
@@ -77,7 +77,7 @@ void main() {
       );
       final database = StatisticsDatabase(schema.newConnection());
       try {
-        await verifier.migrateAndValidate(database, 3);
+        await verifier.migrateAndValidate(database, 4);
         final day = (await database.days()).single;
         final preferences = await database.preferences();
         expect(day.focusMs, 3600000);

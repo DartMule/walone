@@ -58,7 +58,22 @@ class PlaybackActivity {
   int get hashCode => Object.hash(playlistId, atmosphereId);
 }
 
+class ActivitySlice {
+  ActivitySlice(
+    DateTime start,
+    DateTime end, {
+    this.activity = const PlaybackActivity(),
+    this.pomodoro = false,
+    this.stopwatch = false,
+  }) : startMs = start.millisecondsSinceEpoch,
+       endMs = end.millisecondsSinceEpoch;
+  final int startMs, endMs;
+  final PlaybackActivity activity;
+  final bool pomodoro, stopwatch;
+}
+
 class ActivityIncrement {
+  final slices = <ActivitySlice>[];
   int listeningMs = 0;
   int musicMs = 0;
   int atmosphereMs = 0;
@@ -90,7 +105,7 @@ class ActivityIncrement {
   }
 }
 
-// Суточные суммы: никаких символов, отдельных нажатий или журнала действий.
+// Для клавиатуры сохраняется только суточное количество нажатий.
 class ActivityAccumulator {
   final Map<String, ActivityIncrement> days = {};
 
@@ -105,8 +120,12 @@ class ActivityAccumulator {
     while (cursor.isBefore(end)) {
       final midnight = DateTime(cursor.year, cursor.month, cursor.day + 1);
       final stop = midnight.isBefore(end) ? midnight : end;
-      final milliseconds = stop.difference(cursor).inMilliseconds;
+      final milliseconds =
+          stop.millisecondsSinceEpoch - cursor.millisecondsSinceEpoch;
       final increment = days.putIfAbsent(dayKey(cursor), ActivityIncrement.new);
+      increment.slices.add(
+        ActivitySlice(cursor, stop, pomodoro: pomodoro, stopwatch: stopwatch),
+      );
       increment.focusMs += milliseconds;
       if (pomodoro) increment.pomodoroMs += milliseconds;
       if (stopwatch) increment.stopwatchMs += milliseconds;
@@ -126,9 +145,15 @@ class ActivityAccumulator {
       final midnight = DateTime(cursor.year, cursor.month, cursor.day + 1);
       final stop = midnight.isBefore(end) ? midnight : end;
       if (activity.audible) {
-        days
-            .putIfAbsent(dayKey(cursor), ActivityIncrement.new)
-            .add(stop.difference(cursor).inMilliseconds, activity);
+        final increment = days.putIfAbsent(
+          dayKey(cursor),
+          ActivityIncrement.new,
+        );
+        increment.slices.add(ActivitySlice(cursor, stop, activity: activity));
+        increment.add(
+          stop.millisecondsSinceEpoch - cursor.millisecondsSinceEpoch,
+          activity,
+        );
       }
       cursor = stop;
     }

@@ -1,11 +1,47 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
+import 'package:sqlite3/sqlite3.dart' as sqlite;
+import 'package:uuid/uuid.dart';
 
 import '../domain/activity.dart';
 
 part 'statistics_database.g.dart';
+part 'statistics_history.dart';
+
+class HistoryOrigins extends Table {
+  TextColumn get origin => text()();
+  BoolColumn get local => boolean()();
+  TextColumn get legacy => text()();
+
+  @override
+  Set<Column> get primaryKey => {origin};
+}
+
+class DailyKeyCounts extends Table {
+  TextColumn get origin => text()();
+  TextColumn get day => text()();
+  IntColumn get presses => integer()();
+
+  @override
+  Set<Column> get primaryKey => {origin, day};
+}
+
+class ActivitySpans extends Table {
+  TextColumn get origin => text()();
+  IntColumn get sequence => integer()();
+  IntColumn get startMs => integer()();
+  IntColumn get endMs => integer()();
+  TextColumn get playlist => text().nullable()();
+  TextColumn get atmosphere => text().nullable()();
+  BoolColumn get pomodoro => boolean()();
+  BoolColumn get stopwatch => boolean()();
+
+  @override
+  Set<Column> get primaryKey => {origin, sequence};
+}
 
 class ActivityDays extends Table {
   TextColumn get day => text()();
@@ -98,16 +134,57 @@ extension ActivityDailyGoal on ActivityDay {
 }
 
 @DriftDatabase(
-  tables: [ActivityDays, ListeningSources, SourceDays, StatisticsPreferences],
+  tables: [
+    ActivityDays,
+    ListeningSources,
+    SourceDays,
+    StatisticsPreferences,
+    HistoryOrigins,
+    DailyKeyCounts,
+    ActivitySpans,
+  ],
 )
 class StatisticsDatabase extends _$StatisticsDatabase {
-  StatisticsDatabase(super.executor);
+  StatisticsDatabase(super.executor) : _migrationCopy = null;
+  StatisticsDatabase._file(super.executor, this._migrationCopy);
 
-  factory StatisticsDatabase.open(File file) =>
-      StatisticsDatabase(NativeDatabase.createInBackground(file));
+  final File? _migrationCopy;
+
+  factory StatisticsDatabase.open(File file) {
+    final copy = File('${file.path}.before-v4');
+    return StatisticsDatabase._file(
+      NativeDatabase.createInBackground(
+        file,
+        setup: (db) {
+          if (db.userVersion < 1 || db.userVersion >= 4) return;
+          final staging = File('${copy.path}.${const Uuid().v4()}.tmp');
+          try {
+            db.execute('VACUUM INTO ?', [staging.path]);
+            final snapshot = sqlite.sqlite3.open(
+              staging.path,
+              mode: sqlite.OpenMode.readOnly,
+            );
+            try {
+              if (snapshot.userVersion != db.userVersion ||
+                  snapshot.select('PRAGMA quick_check').single.values.single !=
+                      'ok') {
+                throw StateError('Invalid statistics snapshot');
+              }
+            } finally {
+              snapshot.close();
+            }
+            staging.renameSync(copy.path);
+          } finally {
+            if (staging.existsSync()) staging.deleteSync();
+          }
+        },
+      ),
+      copy,
+    );
+  }
 
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   @override
   MigrationStrategy get migration => MigrationStrategy(
@@ -133,6 +210,11 @@ class StatisticsDatabase extends _$StatisticsDatabase {
           statisticsPreferences.goalFocus,
         );
       }
+      if (from < 4) {
+        await migrator.createTable(historyOrigins);
+        await migrator.createTable(dailyKeyCounts);
+        await migrator.createTable(activitySpans);
+      }
     },
   );
 
@@ -154,6 +236,9 @@ class StatisticsDatabase extends _$StatisticsDatabase {
     StatisticsPreference preferences,
     Map<(String, String), String> names,
   ) => transaction(() async {
+    if (increments.isNotEmpty) {
+      await _appendHistory(increments);
+    }
     for (final entry in names.entries) {
       await into(listeningSources).insertOnConflictUpdate(
         ListeningSourcesCompanion.insert(
@@ -252,6 +337,11 @@ class StatisticsDatabase extends _$StatisticsDatabase {
   }
 
   Future<void> clearHistory() => transaction(() async {
+    final copy = _migrationCopy;
+    if (copy != null && await copy.exists()) await copy.delete();
+    await delete(activitySpans).go();
+    await delete(dailyKeyCounts).go();
+    await delete(historyOrigins).go();
     await delete(sourceDays).go();
     await delete(listeningSources).go();
     await delete(activityDays).go();

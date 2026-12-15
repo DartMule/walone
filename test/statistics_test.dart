@@ -253,7 +253,7 @@ void main() {
       expect((await reopened.preferences()).goalMetric, DailyGoalMetric.focus);
       expect((await reopened.preferences()).focusGoalMinutes, 15);
       expect((await reopened.days()).single.goalMetric, DailyGoalMetric.focus);
-      expect(reopened.schemaVersion, 3);
+      expect(reopened.schemaVersion, 4);
       await reopened.close();
       await directory.delete(recursive: true);
     },
