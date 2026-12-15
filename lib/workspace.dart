@@ -9,13 +9,16 @@ import 'package:path/path.dart' as p;
 
 import 'core/sidebar_icon.dart';
 import 'core/storage.dart';
+import 'mobile_workspace.dart';
+import 'mobile_audio_handler.dart';
+import 'playback_session.dart';
+import 'features/profile/data/profile_backups.dart';
+import 'features/profile/presentation/profile_page.dart';
 import 'core/widgets.dart';
-import 'features/atmosphere/data/atmosphere_audio.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
-import 'features/music/data/music_repository.dart';
 import 'features/music/data/vk_session.dart';
 import 'features/music/presentation/import_cubit.dart';
 import 'features/music/presentation/music_dialogs.dart';
@@ -27,29 +30,25 @@ import 'features/settings/presentation/settings_page.dart';
 import 'features/settings/data/windows_updates.dart';
 import 'features/settings/presentation/windows_update_panel.dart';
 import 'features/timer/presentation/timer_cubit.dart';
-import 'features/timer/data/timer_sound.dart';
 import 'features/timer/presentation/timer_colors.dart';
 import 'features/timer/presentation/timer_readout.dart';
 import 'features/timer/presentation/timer_page.dart';
-import 'features/statistics/data/statistics_database.dart';
-import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/statistics/presentation/statistics_page.dart';
 
 class WorkspaceHost extends StatefulWidget {
-  const WorkspaceHost({super.key});
+  const WorkspaceHost({super.key, this.mobile = false});
+  final bool mobile;
   @override
   State<WorkspaceHost> createState() => _WorkspaceHostState();
 }
 
 class _WorkspaceHostState extends State<WorkspaceHost> {
-  MusicCubit? _music;
-  AtmosphereCubit? _atmosphere;
+  PlaybackSession? _session;
+  late ProfileBackups _backups;
+  MobileAudioHandler? _controls;
   ImportCubit? _import;
   SettingsCubit? _settings;
   WindowsUpdates? _updates;
-  TimerCubit? _timer;
-  final _timerSound = TimerSound();
-  StatisticsCubit? _statistics;
   String? _error;
   bool _ready = false;
   Future<void>? _closing;
@@ -58,67 +57,57 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
   @override
   void initState() {
     super.initState();
-    _lifecycle.setMethodCallHandler((call) async {
-      if (call.method == 'shutdown') {
-        await _close();
-        return true;
-      }
-      throw MissingPluginException();
-    });
+    if (!widget.mobile) {
+      _lifecycle.setMethodCallHandler((call) async {
+        if (call.method == 'shutdown') {
+          await _close();
+          return true;
+        }
+        throw MissingPluginException();
+      });
+    }
     _initialize();
   }
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    if (widget.mobile) return;
     _windowVisible = WaloneGlassHost.maybeOf(context)?.windowVisible ?? true;
-    _music?.setVisualizationVisible(_windowVisible);
+    _session?.music.setVisualizationVisible(_windowVisible);
   }
 
   Future<void> _initialize() async {
     try {
-      final keyboard = context.read<KeyboardCubit>();
-      if (keyboard.state.loading) {
+      final keyboard = widget.mobile ? null : context.read<KeyboardCubit>();
+      if (keyboard != null && keyboard.state.loading) {
         await keyboard.stream.firstWhere((s) => !s.loading);
       }
       if (!mounted || _closing != null) return;
       final directory = await JsonStore.applicationDirectory();
       if (!mounted || _closing != null) return;
-      final music = MusicCubit(
-        MusicRepository(Directory(p.join(directory.path, 'Music'))),
-      );
-      _music = music;
-      music.setVisualizationVisible(_windowVisible);
-      await music.initialize();
+      final active = await ProfileBackups.active(directory);
       if (!mounted || _closing != null) return;
-      final atmosphere = AtmosphereCubit(
-        store: JsonStore(File(p.join(directory.path, 'atmosphere.json'))),
-        audio: AtmosphereAudio(),
-        music: music,
-        keyboard: keyboard,
-      );
-      _atmosphere = atmosphere;
-      await atmosphere.initialize();
+      final session = _session = PlaybackSession(active, keyboard: keyboard);
+      _backups = ProfileBackups(directory, session);
+      if (!widget.mobile) session.music.setVisualizationVisible(_windowVisible);
+      await session.initialize();
       if (!mounted || _closing != null) return;
-      _import = ImportCubit(music, VkSession(directory));
-      final timer = TimerCubit(
-        onPhaseComplete: (phase) => unawaited(_playTimerSound(phase)),
-      );
-      _timer = timer;
-      final settings = SettingsCubit(atmosphere, timer: timer);
-      _settings = settings;
-      await settings.initialize();
-      if (!mounted || _closing != null) return;
-      final statistics = StatisticsCubit(
-        StatisticsDatabase.open(
-          File(p.join(directory.path, 'statistics.sqlite')),
-        ),
-      );
-      _statistics = statistics;
-      await statistics.initialize();
-      if (!mounted || _closing != null) return;
-      statistics.attach(music, atmosphere, timer: timer);
-      if (Platform.isWindows) {
+      if (widget.mobile) {
+        final controls = await MobileAudioHandler.instance;
+        if (!mounted || _closing != null) return;
+        controls.attach(session);
+        _controls = controls;
+      } else {
+        _import = ImportCubit(session.music, VkSession(directory));
+        final settings = _settings = SettingsCubit(
+          session.atmosphere,
+          timer: session.timer,
+        );
+        await settings.initialize();
+        if (!mounted || _closing != null) return;
+      }
+      if (!widget.mobile && Platform.isWindows && _updates == null) {
         _updates = WindowsUpdates(Directory(p.join(directory.path, 'Updates')));
         unawaited(_updates!.check());
       }
@@ -128,30 +117,42 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
     }
   }
 
-  Future<void> _playTimerSound(PomodoroPhase phase) async {
-    if (_closing != null) return;
+  Future<void>? _releasing;
+
+  Future<void> _reload() async {
+    if (!mounted || _closing != null) return;
+    setState(() => _ready = false);
+    await WidgetsBinding.instance.endOfFrame;
     try {
-      await _timerSound.play(phase);
+      await _release();
     } catch (error) {
-      debugPrint('Не удалось воспроизвести сигнал таймера: $error');
+      if (mounted) setState(() => _error = '$error');
+      return;
     }
+    if (!mounted || _closing != null) return;
+    _session = null;
+    _controls = null;
+    _settings = null;
+    _import = null;
+    _releasing = null;
+    await _initialize();
   }
 
-  Future<void> _close() => _closing ??= () async {
+  Future<void> _release() => _releasing ??= () async {
     await _settings?.close();
-    await _timer?.close();
-    await _timerSound.dispose();
-    await _statistics?.close();
-    await _atmosphere?.pause();
     await _import?.close();
-    await _atmosphere?.close();
-    await _music?.close();
+    await _controls?.detach();
+    await _session?.close();
+  }();
+
+  Future<void> _close() => _closing ??= () async {
+    await _release();
     await _updates?.installOnExit();
     _updates?.dispose();
   }();
   @override
   void dispose() {
-    _lifecycle.setMethodCallHandler(null);
+    if (!widget.mobile) _lifecycle.setMethodCallHandler(null);
     unawaited(_close());
     super.dispose();
   }
@@ -171,16 +172,26 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
     if (!_ready) {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
+    final session = _session!;
     return MultiBlocProvider(
       providers: [
-        BlocProvider.value(value: _music!),
-        BlocProvider.value(value: _atmosphere!),
-        BlocProvider.value(value: _import!),
-        BlocProvider.value(value: _settings!),
-        BlocProvider.value(value: _timer!),
-        BlocProvider.value(value: _statistics!),
+        RepositoryProvider<ProfileAccess>.value(
+          value: (backups: _backups, reload: _reload),
+        ),
+        BlocProvider.value(value: session.music),
+        BlocProvider.value(value: session.atmosphere),
+        if (_import case final value?) BlocProvider.value(value: value),
+        if (_settings case final value?) BlocProvider.value(value: value),
+        BlocProvider.value(value: session.timer),
+        BlocProvider.value(value: session.sleep),
+        BlocProvider.value(value: session.statistics),
       ],
-      child: _updates == null
+      child: widget.mobile
+          ? RepositoryProvider.value(
+              value: session,
+              child: const MobileWorkspace(),
+            )
+          : _updates == null
           ? const WorkspacePage()
           : WindowsUpdateScope(
               updates: _updates!,

@@ -1,0 +1,175 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:walone/core/design_system.dart';
+import 'package:walone/features/atmosphere/domain/atmosphere.dart';
+import 'package:walone/features/music/domain/music.dart';
+import 'package:walone/mobile_workspace.dart';
+import 'package:walone/playback_session.dart';
+
+import 'media_fakes.dart';
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('walone-mobile-');
+  });
+  tearDown(() => root.delete(recursive: true));
+
+  test(
+    'Музыка и дождь без desktop-каналов, статистика после перезапуска',
+    () async {
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      final calls = <String>[];
+      for (final name in ['keyboard', 'lifecycle', 'desktop', 'workspace']) {
+        final channel = MethodChannel('dev.soyjanks.walone/$name');
+        messenger.setMockMethodCallHandler(channel, (call) async {
+          calls.add('$name/${call.method}');
+          return null;
+        });
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      }
+      final players = <FakeAudio>[];
+      final session = PlaybackSession(
+        root,
+        audio: () {
+          final player = FakeAudio();
+          players.add(player);
+          return player;
+        },
+      );
+      addTearDown(session.close);
+      final mix = AtmosphereMix(
+        keyboardID: 'desktop-only',
+        keyboard: const SoundLayer(enabled: true, volume: 0.65),
+        layers: const {'rain': SoundLayer(enabled: true)},
+      );
+      await session.atmosphere.store.write({
+        'version': 1,
+        'masterVolume': 0.7,
+        'mix': mix.toJson(),
+        'presets': [
+          AtmospherePreset(id: 'one', name: 'Дождь', mix: mix).toJson(),
+        ],
+      });
+      await session.initialize();
+      expect(session.atmosphere.state.error, isNull);
+      final source = await File('${root.path}/music.wav').writeAsString('60');
+      final music = session.music;
+      final track = await music.repository.prepareFile(source.path);
+      await music.accept([track], playlistID: allMusicID);
+      await music.play(trackID: track.id, playlistID: allMusicID);
+      await session.atmosphere.selectPreset('one');
+      expect(players.where((p) => p.playing && !p.disposed), hasLength(2));
+      await session.atmosphere.setBackgroundVolume(0.5);
+      await session.statistics.tick();
+      expect(session.statistics.state.keyboardError, isNull);
+      await session.close();
+      expect(players.every((p) => p.disposed), isTrue);
+      final next = PlaybackSession(root, audio: FakeAudio.new);
+      addTearDown(next.close);
+      await next.initialize();
+      expect(next.music.state.library.tracks.single.id, track.id);
+      expect(next.music.state.playing, isFalse);
+      expect(next.atmosphere.state.running, isFalse);
+      expect(next.atmosphere.state.mix.toJson(), mix.toJson());
+      expect(next.atmosphere.state.backgroundVolume, 0.5);
+      expect(next.statistics.state.days.last.listeningMs, greaterThan(0));
+      expect(next.statistics.state.days.last.atmosphereMs, greaterThan(0));
+      expect(next.statistics.state.days.last.musicMs, greaterThan(0));
+      await next.close();
+      expect(calls, isEmpty);
+    },
+  );
+
+  testWidgets('Навигация телефона и планшета без клавиатуры', (tester) async {
+    final session = (await tester.runAsync(
+      () async => PlaybackSession(root, audio: FakeAudio.new),
+    ))!;
+    addTearDown(session.close);
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(360, 720);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: session.music),
+          BlocProvider.value(value: session.atmosphere),
+          BlocProvider.value(value: session.timer),
+          BlocProvider.value(value: session.sleep),
+          BlocProvider.value(value: session.statistics),
+        ],
+        child: MaterialApp(
+          theme: WaloneDesign.theme(Brightness.light),
+          locale: const Locale('ru'),
+          localizationsDelegates: GlobalMaterialLocalizations.delegates,
+          supportedLocales: const [Locale('ru'), Locale('en')],
+          home: const MobileWorkspace(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.runAsync(() async {
+      await session.music.initialize();
+      final file = await File('${root.path}/Sunrise.wav').writeAsString('120');
+      final track = await session.music.repository.prepareFile(file.path);
+      await session.music.accept([track], playlistID: allMusicID);
+      await session.music.play(trackID: track.id, playlistID: allMusicID);
+    });
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Sunrise'));
+    await tester.pumpAndSettle();
+    expect(find.text('Плеер'), findsOneWidget);
+    expect(find.text('02:00'), findsOneWidget);
+    await tester.tap(find.byTooltip('Таймер сна'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Своё время'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), '7');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Запустить'));
+    await tester.pumpAndSettle();
+    expect(session.sleep.state?.seconds, 420);
+    await tester.tap(find.byTooltip('Свернуть'));
+    await tester.pumpAndSettle();
+    expect(find.text('00:07:00'), findsOneWidget);
+    await tester.tap(find.text('00:07:00'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Отключить'));
+    await tester.pumpAndSettle();
+    expect(session.sleep.state, isNull);
+    for (final (tab, label) in [
+      ('Музыка', 'Добавить файлы'),
+      ('Звуки', 'Дождь'),
+      ('Таймер', 'Старт'),
+    ]) {
+      await tester.tap(find.text(tab));
+      await tester.pumpAndSettle();
+      expect(find.text(label), findsOneWidget);
+    }
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationRail), findsOneWidget);
+    await tester.tap(find.text('Sunrise'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Очередь'));
+    await tester.pumpAndSettle();
+    expect(find.byType(BottomSheet), findsOneWidget);
+    await tester.tapAt(const Offset(20, 20));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Свернуть'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Музыка'));
+    await tester.pumpAndSettle();
+    expect(find.text('Добавить файлы'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(session.close);
+  });
+}

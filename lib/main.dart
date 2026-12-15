@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_localizations/flutter_localizations.dart';
 
 import 'core/widgets.dart';
 import 'core/storage.dart';
@@ -17,6 +18,10 @@ import 'workspace.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
+  if (Platform.isIOS || Platform.isAndroid) {
+    runApp(const WaloneApp(mobile: true));
+    return;
+  }
   if (runWebViewTitleBarWidget(arguments)) return;
   final directory = await JsonStore.applicationDirectory();
   runApp(
@@ -31,6 +36,7 @@ class WaloneApp extends StatefulWidget {
     super.key,
     this.repository = const NativeKeyboardRepository(),
     this.keyboardOnly = false,
+    this.mobile = false,
     this.historyRepository,
     this.preview,
     this.appearanceStore,
@@ -38,6 +44,7 @@ class WaloneApp extends StatefulWidget {
 
   final KeyboardRepository repository;
   final bool keyboardOnly;
+  final bool mobile;
   final KeyboardHistoryRepository? historyRepository;
   final KeyboardPreview? preview;
   final JsonStore? appearanceStore;
@@ -59,27 +66,45 @@ class _WaloneAppState extends State<WaloneApp> {
   }
 
   @override
-  Widget build(BuildContext context) => BlocProvider(
-    create: (_) => KeyboardCubit(
-      widget.repository,
-      historyRepository:
-          widget.historyRepository ??
-          (widget.keyboardOnly ? null : KeyboardHistoryRepository()),
-      preview: widget.preview,
-    )..initialize(),
-    child: MaterialApp(
-      title: 'Walone',
-      builder: (context, child) => WaloneGlassHost(
-        store: widget.appearanceStore,
-        onThemeModeChanged: _setThemeMode,
-        onAccentColorChanged: _setAccentColor,
-        child: child!,
+  Widget build(BuildContext context) {
+    if (widget.mobile) {
+      return MaterialApp(
+        title: 'Walone',
+        debugShowCheckedModeBanner: false,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [Locale('en'), Locale('ru')],
+        theme: WaloneDesign.theme(Brightness.light),
+        darkTheme: WaloneDesign.theme(Brightness.dark),
+        home: const WorkspaceHost(mobile: true),
+      );
+    }
+    return BlocProvider(
+      create: (_) => KeyboardCubit(
+        widget.repository,
+        historyRepository:
+            widget.historyRepository ??
+            (widget.keyboardOnly ? null : KeyboardHistoryRepository()),
+        preview: widget.preview,
+      )..initialize(),
+      child: MaterialApp(
+        title: 'Walone',
+        builder: (context, child) => WaloneGlassHost(
+          store: widget.appearanceStore,
+          onThemeModeChanged: _setThemeMode,
+          onAccentColorChanged: _setAccentColor,
+          child: child!,
+        ),
+        debugShowCheckedModeBanner: false,
+        theme: WaloneDesign.theme(Brightness.light, accentColor: _accentColor),
+        darkTheme: WaloneDesign.theme(
+          Brightness.dark,
+          accentColor: _accentColor,
+        ),
+        themeMode: _themeMode,
+        home: widget.keyboardOnly
+            ? const KeyboardPage()
+            : const WorkspaceHost(),
       ),
-      debugShowCheckedModeBanner: false,
-      theme: WaloneDesign.theme(Brightness.light, accentColor: _accentColor),
-      darkTheme: WaloneDesign.theme(Brightness.dark, accentColor: _accentColor),
-      themeMode: _themeMode,
-      home: widget.keyboardOnly ? const KeyboardPage() : const WorkspaceHost(),
-    ),
-  );
+    );
+  }
 }

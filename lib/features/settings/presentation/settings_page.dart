@@ -7,6 +7,7 @@ import '../../../core/widgets.dart';
 import '../../sensor/presentation/sensor_panel.dart';
 import '../../keyboard/presentation/keyboard_cubit.dart';
 import '../../keyboard/presentation/keyboard_page.dart';
+import '../../profile/presentation/profile_page.dart';
 import 'settings_cubit.dart';
 import 'theme_colors.dart';
 import 'windows_update_panel.dart';
@@ -17,7 +18,10 @@ class SettingsPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.transparent,
-    appBar: AppBar(title: const Text('Настройки')),
+    appBar: AppBar(
+      title: const Text('Настройки'),
+      actions: const [ProfileButton(russian: true)],
+    ),
     body: BlocBuilder<SettingsCubit, SettingsState>(
       builder: (context, state) {
         final settings = context.read<SettingsCubit>();

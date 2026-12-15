@@ -30,7 +30,11 @@ abstract final class WaloneDesign {
     Color accentColor = defaultAccent,
   }) {
     final dark = brightness == Brightness.dark;
-    final font = Platform.isMacOS ? '.AppleSystemUIFont' : 'Segoe UI';
+    final font = Platform.isMacOS
+        ? '.AppleSystemUIFont'
+        : Platform.isWindows
+        ? 'Segoe UI'
+        : null;
     var accents = ColorScheme.fromSeed(
       seedColor: accentColor,
       brightness: brightness,
