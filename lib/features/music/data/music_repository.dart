@@ -33,6 +33,7 @@ class MusicRepository {
     await moveToTrash([for (final id in versions.deleted) versions.track(id)]);
     await cleanTrash();
     await PartialAudio(directory).prune();
+    await PartialAudio.playlists(directory).prune();
   });
 
   Future<void> _initialize() async {

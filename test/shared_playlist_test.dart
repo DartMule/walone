@@ -10,6 +10,8 @@ import 'package:walone/features/music/data/playlist_offer.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/pairing/data/pair_invite.dart';
+import 'package:walone/features/pairing/data/playlist_audio.dart';
+import 'package:walone/features/pairing/data/playlist_channel.dart';
 import 'package:walone/features/profile/data/profile_store.dart';
 import 'package:walone/features/shared_playlists/shared_playlist.dart';
 import 'package:walone/features/shared_playlists/shared_session.dart';
@@ -42,7 +44,7 @@ void main() {
 
   Future<MusicTrack> track(User u, String name) async {
     final file = await File('${root.path}/$name.mp3')
-        .writeAsString(name * 10000);
+        .writeAsString(name * (name == 'one' ? 30000 : 10000));
     final t = await u.music.repository.prepareFile(
       file.path,
       title: name,
@@ -315,6 +317,9 @@ void main() {
     User guest, {
     MemberRole? invite,
     bool audio = false,
+    bool interrupt = false,
+    bool accept = true,
+    void Function(AudioProgress)? progress,
     List<MusicTrack>? selection,
   }) async {
     final current = (await host.store.find(id))!;
@@ -333,7 +338,15 @@ void main() {
         : null;
     final code = Completer<String>();
     final sender = SharedSession(host.store, host.music);
-    final receiver = SharedSession(guest.store, guest.music);
+    late final SharedSession receiver;
+    receiver = SharedSession(
+      guest.store,
+      guest.music,
+      progress: (value) {
+        progress?.call(value);
+        if (interrupt && value.transferred >= 65536) receiver.close();
+      },
+    );
     final sent = sender.host(
       ip,
       current,
@@ -342,15 +355,78 @@ void main() {
       confirm: (_, _, _) async => true,
       audio: files,
     );
+    final joined = receiver.join(
+      await code.future,
+      confirm: (_, _, _) async => true,
+      acceptAudio: (_) async => accept,
+    );
     await Future.wait([
-      sent,
-      receiver.join(
-        await code.future,
-        confirm: (_, _, _) async => true,
-        acceptAudio: (_) async => true,
-      ),
+      if (interrupt) ...[
+        expectLater(sent, throwsA(anything)),
+        expectLater(joined, throwsA(isA<PlaylistCancelled>())),
+      ] else ...[
+        sent,
+        joined,
+      ],
     ]).timeout(const Duration(seconds: 15));
   }
+
+  test(
+    'Докачка после приглашения требует подтверждения аудио и действующих прав',
+    () async {
+      final ip = (await lanAddresses()).firstOrNull;
+      if (ip == null) return markTestSkipped('No LAN');
+      final file = File(b.music.repository.pathFor(first));
+      await exchange(
+        ip,
+        a,
+        b,
+        invite: MemberRole.listener,
+        selection: [first],
+        interrupt: true,
+      );
+      expect(await file.exists(), isFalse);
+      await exchange(
+        ip,
+        a,
+        b,
+        selection: [first],
+        accept: false,
+        progress: (_) => fail('Declined'),
+      );
+      expect(await file.exists(), isFalse);
+      AudioProgress? result;
+      await exchange(
+        ip,
+        a,
+        b,
+        selection: [first],
+        progress: (value) => result = value,
+      );
+      expect(result, (total: 90000, resumed: 65536, transferred: 24464));
+      expect(await b.music.repository.matches(file, first.id), isTrue);
+
+      await exchange(
+        ip,
+        a,
+        c,
+        invite: MemberRole.listener,
+        selection: [first],
+        interrupt: true,
+      );
+      final latest = (await a.store.find(id))!;
+      await a.store.save(await latest.setRole(a.key, c.key.id, 'C', null));
+      await exchange(
+        ip,
+        a,
+        c,
+        selection: [first],
+        progress: (_) => fail('Revoked'),
+      );
+      expect(await File(c.music.repository.pathFor(first)).exists(), isFalse);
+      expect((await c.store.find(id))!.members[c.key.id], isNull);
+    },
+  );
 
   test('Роль нельзя перенести в другую группу или выдать себе', () async {
     final g = await roles();

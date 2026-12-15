@@ -163,12 +163,14 @@ class PlaylistOffer {
     ], (data['sizes'] as List).cast<int>());
   }
 
-  // У получателя нет команд выбора пути, трека или диапазона.
+  // Путь и порядок файлов задаёт только отправитель.
   Future<void> writeAudio(
     MusicRepository repo,
     IOSink sink,
-    void Function() check,
-  ) async {
+    void Function() check, {
+    Future<int> Function(File, int)? start,
+    void Function(int)? advanced,
+  }) async {
     final local = {for (final t in repo.library.tracks) t.id: t};
     for (var i = 0; i < sizes.length; i++) {
       check();
@@ -179,12 +181,15 @@ class PlaylistOffer {
           await file.length() != sizes[i]) {
         throw const FormatException('Audio changed');
       }
-      var left = sizes[i];
-      await for (final chunk in file.openRead(0, left)) {
+      final offset = await start?.call(file, sizes[i]) ?? 0;
+      var left = sizes[i] - offset;
+      if (left == 0) continue;
+      await for (final chunk in file.openRead(offset, sizes[i])) {
         check();
         sink.add(chunk);
         await sink.flush().timeout(_timeout);
         left -= chunk.length;
+        advanced?.call(chunk.length);
       }
       if (left != 0) throw const FormatException('Incomplete audio');
     }
@@ -192,16 +197,28 @@ class PlaylistOffer {
 
   Future<void> receiveAudio(
     ByteReader input,
-    Directory staging,
-    void Function() check,
-  ) async {
+    Map<String, File> audio,
+    void Function() check, {
+    Future<int> Function(File, int)? start,
+    void Function(int)? advanced,
+  }) async {
     for (var i = 0; i < sizes.length; i++) {
       final track = tracks[i];
-      final file = File(p.join(staging.path, track.id));
-      final output = await file.open(mode: FileMode.write);
+      final file = audio[track.id]!;
+      final offset = await start?.call(file, sizes[i]) ?? 0;
+      check();
+      final output = await file.open(
+        mode: offset == 0 ? FileMode.write : FileMode.append,
+      );
       try {
         Stream<List<int>> chunks() async* {
-          var left = sizes[i];
+          if (offset > 0) {
+            await for (final chunk in file.openRead(0, offset)) {
+              check();
+              yield chunk;
+            }
+          }
+          var left = sizes[i] - offset;
           while (left > 0) {
             check();
             final chunk = await input
@@ -209,11 +226,13 @@ class PlaylistOffer {
                 .timeout(_timeout);
             await output.writeFrom(chunk);
             left -= chunk.length;
+            advanced?.call(chunk.length);
             yield chunk;
           }
         }
 
         if ((await sha256.bind(chunks()).first).toString() != track.id) {
+          await output.truncate(0);
           throw const FormatException('Invalid audio digest');
         }
       } finally {

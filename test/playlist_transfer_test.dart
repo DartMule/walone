@@ -5,10 +5,14 @@ import 'dart:io';
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/data/partial_audio.dart';
 import 'package:walone/features/music/data/playlist_offer.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/pairing/data/pair_invite.dart';
+import 'package:walone/features/pairing/data/playlist_audio.dart';
+import 'package:walone/features/pairing/data/playlist_channel.dart'
+    show PlaylistChannel;
 import 'package:walone/features/pairing/data/playlist_transfer.dart';
 
 import 'media_fakes.dart';
@@ -28,7 +32,9 @@ void main() {
         audioFactory: FakeAudio.new,
       ),
     );
-    addTearDown(music.close);
+    addTearDown(() async {
+      if (!music.isClosed) await music.close();
+    });
     await music.initialize();
     return music;
   }
@@ -162,6 +168,119 @@ void main() {
     expect(friend.state.library.tracks, isEmpty);
     expect(await File(friend.repository.pathFor(second)).exists(), isFalse);
   });
+
+  test(
+    'Отправитель отвергает смещение за пределами предложенного трека',
+    () async {
+      final ip = (await lanAddresses()).firstOrNull;
+      if (ip == null) return markTestSkipped('No LAN');
+      final code = Completer<String>();
+      final sent = PlaylistTransfer(
+        sender,
+        progress: (_) => fail('Unexpected audio'),
+      ).host(ip, await offer(), code.complete);
+      final client = PlaylistChannel('walone:playlist:2:');
+      await Future.wait([
+        expectLater(sent, throwsFormatException),
+        client.join(await code.future, (socket, input, _) async {
+          final manifest = await PlaylistOffer.read(input);
+          expect(manifest.sizes.first, 3);
+          socket.add([1, 0, 0, 0, 4]);
+          await socket.flush();
+          await expectLater(input.take(1), throwsA(isA<SocketException>()));
+        }),
+      ]);
+    },
+  );
+
+  Future<AudioProgress> transfer(
+    InternetAddress ip, {
+    bool interrupt = false,
+    bool decline = false,
+  }) async {
+    final code = Completer<String>();
+    AudioProgress? sent, received;
+    final server = PlaylistTransfer(sender, progress: (value) => sent = value);
+    late final PlaylistTransfer client;
+    client = PlaylistTransfer(
+      friend,
+      progress: (value) {
+        received = value;
+        if (interrupt && value.transferred >= 65536) client.close();
+      },
+    );
+    final host = server.host(ip, await offer(), code.complete);
+    final qr = await code.future;
+    expect(qr, startsWith('walone:playlist:2:'));
+    expect(
+      () => PlaylistTransfer.parse(qr.replaceFirst(':2:', ':1:')),
+      throwsFormatException,
+    );
+    final join = client.join(qr, (_) async => decline ? null : copy);
+    if (interrupt || decline) {
+      await Future.wait([
+        expectLater(host, throwsA(anything)),
+        expectLater(join, throwsA(isA<PlaylistCancelled>())),
+      ]);
+      expect(friend.state.library.tracks, isEmpty);
+      expect(await File(friend.repository.pathFor(second)).exists(), isFalse);
+      if (decline) expect(received, isNull);
+    } else {
+      await Future.wait([host, join]);
+      expect(sent, received);
+      expect(received!.transferred + received!.resumed, received!.total);
+      expect(
+        await friend.repository.matches(
+          File(friend.repository.pathFor(first)),
+          first.id,
+        ),
+        isTrue,
+      );
+    }
+    return received ?? (total: 0, transferred: 0, resumed: 0);
+  }
+
+  test('Новый QR после обрыва требует согласия и пропускает готовый трек и проверенный префикс', () async {
+    final ip = (await lanAddresses()).firstOrNull;
+    if (ip == null) return markTestSkipped('No LAN');
+    final personal = await PartialAudio(friend.repository.directory)
+        .file(first.id);
+    await File(sender.repository.pathFor(first)).copy(personal.path);
+    final partial = await transfer(ip, interrupt: true);
+    expect(partial.resumed, 0);
+    expect(partial.transferred, 65536 + 3);
+    await friend.close();
+    friend = await client('friend');
+    await transfer(ip, decline: true);
+    final done = await transfer(ip);
+    expect(done.resumed, partial.transferred);
+    expect(done.transferred, 90000 - 65536);
+    expect(await personal.length(), 90000);
+    final cache = PartialAudio.playlists(friend.repository.directory);
+    expect(await cache.directory.list().toList(), isEmpty);
+    expect((await transfer(ip)).resumed, 0);
+  });
+
+  test(
+    'Повреждённый префикс перезаписывается, просроченный файл удаляется',
+    () async {
+      final ip = (await lanAddresses()).firstOrNull;
+      if (ip == null) return markTestSkipped('No LAN');
+      await transfer(ip, interrupt: true);
+      final cache = PartialAudio.playlists(friend.repository.directory);
+      await for (final entity in cache.directory.list()) {
+        final draft = entity as File;
+        if (await draft.length() == 3) {
+          await draft.setLastModified(
+            DateTime.now().subtract(const Duration(days: 8)),
+          );
+        } else {
+          await draft.writeAsBytes(List.filled(65536, 0));
+        }
+      }
+      expect((await transfer(ip)).resumed, 0);
+    },
+  );
 
   test(
     'Одноразовый QR изолирован от сопряжения и передаёт один список',

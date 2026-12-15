@@ -472,11 +472,10 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> receivePlaylist(
     PlaylistOffer offer,
-    Directory staging,
+    Map<String, File> audio,
     PlaylistChoice choice,
     void Function() check, {
     String? sharedId,
-    Set<String>? audioIds,
   }) => _transaction(() async {
     check();
     if (_importing || _storageError != null) throw StateError('Library busy');
@@ -491,20 +490,16 @@ class MusicCubit extends Cubit<MusicState> {
       throw StateError('Playlist changed during preview');
     }
     final known = {for (final track in old.tracks) track.id: track};
-    final added = <File>[];
+    final added = <File, File>{};
     final replaced = <File, File>{};
     try {
       for (final track in offer.tracks) {
         check();
         final local = known.putIfAbsent(track.id, () => track);
-        if (audioIds == null
-            ? offer.sizes.isEmpty
-            : !audioIds.contains(track.id)) {
-          continue;
-        }
+        final draft = audio[track.id];
+        if (draft == null) continue;
         final file = File(repository.pathFor(local));
         if (await repository.matches(file, track.id)) continue;
-        final draft = File('${staging.path}/${track.id}');
         final type = await FileSystemEntity.type(file.path, followLinks: false);
         if (type == FileSystemEntityType.file) {
           replaced[file] = await file.rename('${draft.path}.previous');
@@ -512,7 +507,7 @@ class MusicCubit extends Cubit<MusicState> {
           throw const FileSystemException('Invalid track path');
         }
         await draft.rename(file.path);
-        added.add(file);
+        added[file] = draft;
       }
       final playlist = MusicPlaylist(
         id: sharedId ?? target?.id ?? const Uuid().v4(),
@@ -540,12 +535,16 @@ class MusicCubit extends Cubit<MusicState> {
         ),
       );
       added.clear();
+      final backups = replaced.values.toList();
       replaced.clear();
+      for (final backup in backups) {
+        await backup.delete();
+      }
       _remaining = [];
       _history = [];
     } finally {
-      for (final file in added) {
-        if (await file.exists()) await file.delete();
+      for (final entry in added.entries) {
+        if (await entry.key.exists()) await entry.key.rename(entry.value.path);
       }
       for (final entry in replaced.entries) {
         await entry.value.rename(entry.key.path);

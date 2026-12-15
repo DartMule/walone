@@ -68,18 +68,16 @@ class SharedStore {
   Future<void> materialize(
     MusicCubit music,
     SharedPlaylist group, {
-    Directory? staging,
-    Set<String> audio = const {},
+    Map<String, File> audio = const {},
     void Function()? check,
   }) async {
     if (!group.members.containsKey((await key(group.id)).id)) return;
     await music.receivePlaylist(
       PlaylistOffer.metadata(group.name, group.tracks),
-      staging ?? music.repository.directory,
+      audio,
       (action: PlaylistAction.copy, target: null),
       check ?? () {},
       sharedId: group.localId,
-      audioIds: audio,
     );
   }
 

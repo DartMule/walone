@@ -9,6 +9,9 @@ class PartialAudio {
   PartialAudio(Directory music)
     : directory = Directory(p.join(music.path, '.partial'));
 
+  PartialAudio.playlists(Directory music)
+    : directory = Directory(p.join(music.path, '.playlist-partial'));
+
   final Directory directory;
   static final _id = RegExp(r'^[0-9a-f]{64}$');
 

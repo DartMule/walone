@@ -6,6 +6,7 @@ import '../../core/byte_reader.dart';
 import '../../core/storage.dart';
 import '../music/data/playlist_offer.dart';
 import '../music/presentation/music_cubit.dart';
+import '../pairing/data/playlist_audio.dart';
 import '../pairing/data/playlist_channel.dart';
 import 'shared_playlist.dart';
 import 'shared_store.dart';
@@ -17,10 +18,11 @@ typedef ConfirmMember = Future<bool> Function(
 );
 
 class SharedSession {
-  SharedSession(this.store, this.music);
+  SharedSession(this.store, this.music, {this.progress});
+  final void Function(AudioProgress)? progress;
   final SharedStore store;
   final MusicCubit music;
-  final _channel = PlaylistChannel('walone:shared:1:');
+  final _channel = PlaylistChannel('walone:shared:2:');
   bool _closed = false;
   SharedPlaylist? result;
 
@@ -201,6 +203,13 @@ class SharedSession {
       throw StateError('Membership changed');
     }
     final activeIds = saved.tracks.map((t) => t.id).toSet();
+    Future<void> checkMembership() async {
+      if ((await store.find(saved.id))?.version != saved.version) {
+        throw StateError('Membership changed');
+      }
+      _check();
+    }
+
     if (wire.host) {
       await store.materialize(music, saved, check: _check);
       final files =
@@ -213,45 +222,49 @@ class SharedSession {
         wire.socket.add(files.header());
         await wire.socket.flush().timeout(_Wire.timeout);
         if ((await wire.read())['accept'] == true) {
-          if ((await store.find(saved.id))?.version != saved.version) {
-            throw StateError('Membership changed');
-          }
-          await files.writeAudio(music.repository, wire.socket, _check);
+          await checkMembership();
+          await PlaylistAudio(
+            wire.socket,
+            wire.input,
+            files,
+            _check,
+            progress,
+          ).send(music.repository);
         }
       }
       if ((await wire.read())['done'] != true) throw const PlaylistCancelled();
     } else {
-      final staging = await music.repository.directory.createTemp('.shared-');
-      try {
-        final ids = <String>{};
-        if ((await wire.read())['audio'] == true) {
-          final offer = await PlaylistOffer.read(wire.input);
-          if (offer.name != saved.name ||
-              !offer.tracks.every((t) => activeIds.contains(t.id))) {
-            throw const FormatException('Audio outside playlist');
-          }
-          final accept = await acceptAudio!(offer);
-          _check();
-          await wire.send({'accept': accept});
-          if (accept) {
-            await offer.receiveAudio(wire.input, staging, _check);
-            if (offer.sizes.isNotEmpty) {
-              ids.addAll(offer.tracks.map((t) => t.id));
-            }
-          }
+      PlaylistOffer? accepted;
+      if ((await wire.read())['audio'] == true) {
+        final offer = await PlaylistOffer.read(wire.input);
+        if (offer.name != saved.name ||
+            !offer.tracks.every((t) => activeIds.contains(t.id))) {
+          throw const FormatException('Audio outside playlist');
         }
-        await store.materialize(
-          music,
-          saved,
-          staging: staging,
-          audio: ids,
-          check: _check,
-        );
-        await wire.send({'done': true});
-        await wire.socket.close().timeout(_Wire.timeout);
-      } finally {
-        await staging.delete(recursive: true);
+        if (await acceptAudio!(offer)) accepted = offer;
+        await checkMembership();
+        await wire.send({'accept': accepted != null});
       }
+      if (accepted == null) {
+        await store.materialize(music, saved, check: _check);
+      } else {
+        await PlaylistAudio(
+          wire.socket,
+          wire.input,
+          accepted,
+          _check,
+          progress,
+        ).receive(
+          music.repository.directory,
+          'shared:${saved.id}:$peer:${key.id}',
+          (audio) async {
+            await checkMembership();
+            await store.materialize(music, saved, audio: audio, check: _check);
+          },
+        );
+      }
+      await wire.send({'done': true});
+      await wire.socket.close().timeout(_Wire.timeout);
     }
   }
 }

@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
@@ -8,6 +9,7 @@ import '../../../core/byte_reader.dart';
 import '../../music/data/playlist_offer.dart';
 import '../../music/presentation/music_cubit.dart';
 import 'pair_invite.dart';
+import 'playlist_audio.dart';
 import 'playlist_channel.dart';
 export 'playlist_channel.dart' show PlaylistCancelled;
 
@@ -15,9 +17,10 @@ typedef PreviewPlaylist = Future<PlaylistChoice?> Function(PlaylistOffer);
 
 /// Одноразовый канал. Не обращается к списку доверенных устройств.
 class PlaylistTransfer {
-  PlaylistTransfer(this.music);
+  PlaylistTransfer(this.music, {this.progress});
+  final void Function(AudioProgress)? progress;
   final MusicCubit music;
-  static const _prefix = 'walone:playlist:1:';
+  static const _prefix = 'walone:playlist:2:';
   static const _timeout = Duration(seconds: 30);
   static const _preview = Duration(minutes: 5);
   final _channel = PlaylistChannel(_prefix);
@@ -88,24 +91,34 @@ class PlaylistTransfer {
     final choice = await preview(offer);
     if (choice == null) throw const PlaylistCancelled();
     _check();
+    if (socket != null) {
+      socket.add([1]);
+      await socket.flush().timeout(_timeout);
+      final transfer = PlaylistAudio(socket, reader, offer, _check, progress);
+      await transfer.receive(
+        music.repository.directory,
+        'copy:${sha256.convert(offer.header())}',
+        (audio) async {
+          if ((await reader.take(1).timeout(_timeout)).single != 3) {
+            throw const FormatException('Incomplete playlist');
+          }
+          await music.receivePlaylist(offer, audio, choice, _check);
+        },
+      );
+      socket.add([2]);
+      await socket.flush().timeout(_timeout);
+      await socket.close().timeout(_timeout);
+      return;
+    }
     final staging = await music.repository.directory.createTemp('.playlist-');
     try {
-      if (socket != null) {
-        socket.add([1]);
-        await socket.flush().timeout(_timeout);
-      }
-      await offer.receiveAudio(reader, staging, _check);
-      if (socket != null &&
-          (await reader.take(1).timeout(_timeout)).single != 3) {
-        throw const FormatException('Incomplete playlist');
-      }
-      _check();
-      await music.receivePlaylist(offer, staging, choice, _check);
-      if (socket != null) {
-        socket.add([2]);
-        await socket.flush().timeout(_timeout);
-        await socket.close().timeout(_timeout);
-      }
+      final audio = {
+        if (offer.sizes.isNotEmpty)
+          for (final track in offer.tracks)
+            track.id: File(p.join(staging.path, track.id)),
+      };
+      await offer.receiveAudio(reader, audio, _check);
+      await music.receivePlaylist(offer, audio, choice, _check);
     } finally {
       await staging.delete(recursive: true);
     }
@@ -122,7 +135,13 @@ class PlaylistTransfer {
       if ((await input.take(1).timeout(_preview)).single != 1) {
         throw const PlaylistCancelled();
       }
-      await offer.writeAudio(music.repository, socket, _check);
+      await PlaylistAudio(
+        socket,
+        input,
+        offer,
+        _check,
+        progress,
+      ).send(music.repository);
       socket.add([3]);
       await socket.flush().timeout(_timeout);
       if ((await input.take(1).timeout(_preview)).single != 2) {
