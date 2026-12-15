@@ -99,6 +99,10 @@ class ProfileStore {
   Future<LocalProfile?> read() async {
     final data = await _file.read();
     if (data == null) return null;
+    return verifiedProfile(data);
+  }
+
+  static Future<LocalProfile> verifiedProfile(Map<String, dynamic> data) async {
     if (data['version'] != 1) throw const FormatException('Invalid profile');
     final profile = LocalProfile(
       checkedName(data['name'] as String),
@@ -107,6 +111,7 @@ class ProfileStore {
       data['certificate'] as String,
       avatar: data['avatar'] as String?,
     );
+    decodeKey(profile.deviceId);
     if (!await profile.verify()) throw const FormatException('Invalid device');
     return profile;
   }
@@ -167,7 +172,42 @@ class ProfileStore {
     return next;
   }
 
-  Future<List<int>> recoveryKey(LocalProfile profile) async {
+  Future<String> signPairing(
+    LocalProfile profile,
+    List<Object> transcript,
+  ) async {
+    final keys = await _keys(profile);
+    final signature = await Ed25519().sign(
+      pairingMessage(transcript),
+      keyPair: keys.device,
+    );
+    return base64Url.encode(signature.bytes);
+  }
+
+  static Future<bool> verifyPairing(
+    LocalProfile signer,
+    List<Object> transcript,
+    String proof,
+  ) {
+    final signature = Signature(
+      base64Url.decode(proof),
+      publicKey: SimplePublicKey(
+        decodeKey(signer.deviceId),
+        type: KeyPairType.ed25519,
+      ),
+    );
+    return Ed25519().verify(pairingMessage(transcript), signature: signature);
+  }
+
+  static List<int> pairingMessage(List<Object> transcript) =>
+      utf8.encode(jsonEncode(['walone/pair/v1', ...transcript]));
+
+  Future<List<int>> recoveryKey(LocalProfile profile) async =>
+      (await _keys(profile)).root;
+
+  Future<({List<int> root, SimpleKeyPair device})> _keys(
+    LocalProfile profile,
+  ) async {
     final stored = await vault.read(key: _slot(profile.deviceId));
     if (stored == null) throw StateError('Key unavailable');
     final parts = jsonDecode(stored) as List<dynamic>;
@@ -180,6 +220,6 @@ class ProfileStore {
             profile.deviceId) {
       throw StateError('Key mismatch');
     }
-    return key;
+    return (root: key, device: device);
   }
 }

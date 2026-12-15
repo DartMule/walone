@@ -2,6 +2,14 @@
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_walone._tcp</string>
+	</array>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Walone discovers and connects to your devices on the local network for pairing and sync.</string>
+	<key>NSCameraUsageDescription</key>
+	<string>Walone uses the camera to scan a pairing QR code from your other device.</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleExecutable</key>

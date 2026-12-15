@@ -31,6 +31,10 @@ dependencies:
   cryptography: ^2.9.0
   flutter_secure_storage: ^11.2.0
   flutter_file_dialog: ^3.3.6
+  qr_flutter: ^4.1.0
+  mobile_scanner: ^7.5.1
+  basic_utils: ^5.8.2
+  nsd: ^5.0.1
 
 dev_dependencies:
   integration_test:
@@ -40,6 +44,7 @@ dev_dependencies:
   flutter_lints: ^6.0.0
   drift_dev: ^2.35.1
   build_runner: ^2.16.2
+  zxing2: ^0.2.4
 
 flutter:
   uses-material-design: true
