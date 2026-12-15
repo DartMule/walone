@@ -16,6 +16,15 @@ class AtmosphereAudio {
   Timer? _timer;
   bool _ticking = false;
   int _generation = 0;
+  double _sleepGain = 1;
+
+  Future<void> setSleepGain(double gain) async {
+    _sleepGain = gain;
+    for (final entry in _players.entries.toList()) {
+      await entry.value.setVolume((_gains[entry.key] ?? 0) * gain);
+    }
+  }
+
   void Function(String)? onError;
   _AtmospherePlayer _create() => _AtmospherePlayer(() {
     final player = factory();
@@ -75,7 +84,7 @@ class AtmosphereAudio {
         final gain =
             (starts[entry.key] ?? 0) +
             (target - (starts[entry.key] ?? 0)) * step / steps;
-        await entry.value.setVolume(gain);
+        await entry.value.setVolume(gain * _sleepGain);
         if (identical(_players[entry.key], entry.value)) {
           _gains[entry.key] = gain;
         }
@@ -126,7 +135,7 @@ class AtmosphereAudio {
             continue;
           }
           _players[id] = player;
-          await player.setVolume(_targets[id]!);
+          await player.setVolume(_targets[id]! * _sleepGain);
           if (generation != _generation || !identical(_players[id], player)) {
             // stop()/update() уже приняли владение опубликованным плеером.
             continue;
@@ -171,7 +180,9 @@ class AtmosphereAudio {
       if (players.isNotEmpty) {
         for (var step = 1; step <= 20; step++) {
           for (final entry in players.entries) {
-            await entry.key.setVolume(entry.value * (1 - step / 20));
+            await entry.key.setVolume(
+              entry.value * _sleepGain * (1 - step / 20),
+            );
           }
           await Future<void>.delayed(const Duration(milliseconds: 40));
         }

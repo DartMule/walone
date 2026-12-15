@@ -143,9 +143,19 @@ class MusicCubit extends Cubit<MusicState> {
   String? _loaded;
   bool _playing = false;
   bool _intent = false;
+  // Общая пауза сохраняет намерение воспроизвести трек.
+  bool get wantsPlayback => _intent;
   bool _allowed = true;
   bool _importing = false;
   double _master = 0.7;
+  double _sleepGain = 1;
+  bool Function()? onTrackEnd;
+
+  Future<void> setSleepGain(double gain) => _run(() async {
+    _sleepGain = gain;
+    await _output?.setVolume(repository.library.volume * _master * gain);
+  });
+
   double get masterVolume => _master;
   double _position = 0;
   double? _pendingVolume;
@@ -512,7 +522,9 @@ class MusicCubit extends Cubit<MusicState> {
           _remaining = [];
           _history = [];
         }
-        await _output?.setVolume(repository.library.volume * _master);
+        await _output?.setVolume(
+          repository.library.volume * _master * _sleepGain,
+        );
       } finally {
         if (revision != null && revision == _volumeRevision) {
           _pendingVolume = null;
@@ -576,7 +588,7 @@ class MusicCubit extends Cubit<MusicState> {
           ),
         );
       }
-      await _output?.setVolume(library.volume * _master);
+      await _output?.setVolume(library.volume * _master * _sleepGain);
       await _audio.play();
       _playing = true;
     } catch (_) {
@@ -611,7 +623,7 @@ class MusicCubit extends Cubit<MusicState> {
     _master = master.clamp(0, 1);
     _allowed = allowed;
     if (clearIntent) _intent = false;
-    await _output?.setVolume(repository.library.volume * _master);
+    await _output?.setVolume(repository.library.volume * _master * _sleepGain);
     if (!allowed || clearIntent) {
       await _suspend();
     } else if (_intent) {
@@ -659,6 +671,14 @@ class MusicCubit extends Cubit<MusicState> {
     final index = ids.indexOf(library.trackID ?? '');
     if (index < 0) return;
     _playing = false;
+    if (automatic && (onTrackEnd?.call() ?? false)) {
+      _intent = false;
+      _position = 0;
+      await _output?.pause();
+      await _output?.seek(Duration.zero);
+      await _savePosition();
+      return;
+    }
     if (automatic && library.repeatMode == MusicRepeat.track) {
       await _switch(ids[index]);
       return;

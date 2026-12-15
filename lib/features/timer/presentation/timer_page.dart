@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
+import 'sleep_timer_button.dart';
 import 'timer_cubit.dart';
 import 'timer_colors.dart';
 import 'timer_readout.dart';
@@ -14,7 +15,10 @@ class TimerPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) => Scaffold(
     backgroundColor: Colors.transparent,
-    appBar: AppBar(title: const Text('Таймеры')),
+    appBar: AppBar(
+      title: const Text('Таймеры'),
+      actions: const [SleepTimerButton(russian: true)],
+    ),
     body: BlocBuilder<TimerCubit, TimerState>(
       buildWhen: (previous, next) =>
           (

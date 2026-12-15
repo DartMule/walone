@@ -61,9 +61,8 @@ class StatisticsCubit extends Cubit<StatisticsState> {
     this.database, {
     DateTime Function()? clock,
     int Function()? monotonicMilliseconds,
-    Future<int> Function(bool)? syncKeys,
+    this.syncKeys = _nativeKeys,
   }) : _clock = clock ?? DateTime.now,
-       _syncKeys = syncKeys ?? _nativeKeys,
        super(StatisticsState(now: (clock ?? DateTime.now)())) {
     _stopwatch.start();
     _monotonic = monotonicMilliseconds ?? () => _stopwatch.elapsedMilliseconds;
@@ -71,7 +70,7 @@ class StatisticsCubit extends Cubit<StatisticsState> {
 
   final StatisticsDatabase database;
   final DateTime Function() _clock;
-  final Future<int> Function(bool) _syncKeys;
+  final Future<int> Function(bool)? syncKeys;
   final Stopwatch _stopwatch = Stopwatch();
   late final int Function() _monotonic;
   final _pending = ActivityAccumulator();
@@ -225,7 +224,7 @@ class StatisticsCubit extends Cubit<StatisticsState> {
     final monotonic = _monotonic();
     var keys = 0;
     try {
-      final counter = await _syncKeys(collecting && next.audible);
+      final counter = await syncKeys?.call(collecting && next.audible) ?? 0;
       if (_counter != null && counter >= _counter!) keys = counter - _counter!;
       _counter = counter;
       _keyboardError = null;

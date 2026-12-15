@@ -34,7 +34,10 @@ class SettingsCubit extends Cubit<SettingsState> {
     this.atmosphere, {
     this.timer,
     this.channel = const MethodChannel('dev.soyjanks.walone/desktop'),
-  }) : super(const SettingsState(busy: true));
+  }) : _keyboard = atmosphere.keyboard!,
+       super(const SettingsState(busy: true));
+
+  final KeyboardCubit _keyboard;
 
   final AtmosphereCubit atmosphere;
   final TimerCubit? timer;
@@ -79,7 +82,7 @@ class SettingsCubit extends Cubit<SettingsState> {
             case 'atmosphere':
               await atmosphere.setBackgroundVolume(volume);
             case 'keyboard':
-              await atmosphere.keyboard.configure(volume: volume);
+              await _keyboard.configure(volume: volume);
             default:
               return false;
           }
@@ -135,7 +138,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       _updatePlayerTray(value);
       _updateVolumes();
     });
-    _keyboardSubscription = atmosphere.keyboard.stream.listen((_) {
+    _keyboardSubscription = _keyboard.stream.listen((_) {
       _updateVolumes();
     });
     await _updateVolumes();
@@ -154,9 +157,8 @@ class SettingsCubit extends Cubit<SettingsState> {
       atmosphere.state.master,
       atmosphere.music.state.library.volume,
       atmosphere.state.backgroundVolume,
-      atmosphere.keyboard.state.volume,
-      !atmosphere.keyboard.state.busy &&
-          atmosphere.keyboard.state.selected != null,
+      _keyboard.state.volume,
+      !_keyboard.state.busy && _keyboard.state.selected != null,
     );
     if (_lastVolumes == snapshot) return _trayTail;
     _lastVolumes = snapshot;

@@ -1,0 +1,190 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:audio_service/audio_service.dart';
+import 'package:audio_session/audio_session.dart'
+    show AudioSession, AudioSessionConfiguration;
+import 'package:audioplayers/audioplayers.dart';
+import 'package:flutter/foundation.dart';
+
+import 'features/music/presentation/music_cubit.dart';
+import 'playback_session.dart';
+
+/// Системные кнопки управляют тем же миксом, что и приложение.
+class MobileAudioHandler extends BaseAudioHandler {
+  static final Future<MobileAudioHandler> instance = _create();
+
+  static Future<MobileAudioHandler> _create() async {
+    final handler = await AudioService.init(
+      builder: MobileAudioHandler.new,
+      config: const AudioServiceConfig(
+        androidNotificationChannelId: 'dev.soyjanks.walone.playback',
+        androidNotificationChannelName: 'Walone',
+        androidNotificationIcon: 'drawable/ic_playback',
+      ),
+    );
+    // Всем слоям микса нужен один общий аудиофокус.
+    if (Platform.isAndroid) {
+      await AudioPlayer.global.setAudioContext(
+        AudioContext(
+          android: const AudioContextAndroid(
+            audioFocus: AndroidAudioFocus.none,
+          ),
+        ),
+      );
+    }
+    final session = await AudioSession.instance;
+    await session.configure(const AudioSessionConfiguration.music());
+    handler._audio = session;
+    session.becomingNoisyEventStream.listen((_) => handler.pause());
+    session.interruptionEventStream.listen((event) {
+      if (event.begin) unawaited(handler.pause());
+    });
+    return handler;
+  }
+
+  AudioSession? _audio;
+  PlaybackSession? _session;
+  final _subscriptions = <StreamSubscription<dynamic>>[];
+
+  void attach(PlaybackSession session) {
+    if (_session != null) throw StateError('Аудиосессия уже подключена');
+    _session = session;
+    _subscriptions.add(session.music.stream.listen((_) => _update()));
+    _subscriptions.add(session.atmosphere.stream.listen((_) => _update()));
+    _update();
+  }
+
+  Future<void> detach() async {
+    _session = null;
+    for (final subscription in _subscriptions) {
+      await subscription.cancel();
+    }
+    _subscriptions.clear();
+    _idle();
+  }
+
+  void _idle() {
+    if (playbackState.value.playing) unawaited(_focus(false));
+    playbackState.add(PlaybackState());
+    mediaItem.add(null);
+  }
+
+  Future<void> _focus(bool active) async {
+    if (!Platform.isAndroid || _audio == null) return;
+    try {
+      if (!await _audio!.setActive(active) && active) await pause();
+    } catch (error) {
+      debugPrint('Не удалось изменить аудиофокус: $error');
+      if (active) await pause();
+    }
+  }
+
+  void _update() {
+    final session = _session;
+    if (session == null) return;
+    final m = session.music.state;
+    final a = session.atmosphere.state;
+    final track = m.library.track(m.library.trackID);
+    final background = a.running && a.mix.layers.values.any((l) => l.enabled);
+    final playing = !a.paused && (m.playing || background);
+    final previous = playbackState.value;
+    if (!playing && mediaItem.value == null) return;
+    final useMusic =
+        track != null &&
+        (m.playing || session.music.wantsPlayback || !background);
+    if (!useMusic && !background) {
+      _idle();
+      return;
+    }
+    final item = useMusic
+        ? MediaItem(
+            id: track.id,
+            title: track.title,
+            artist: track.artist,
+            duration: Duration(milliseconds: (track.duration * 1000).round()),
+          )
+        : MediaItem(id: '@ambient', title: a.selected?.name ?? 'Walone');
+    final last = mediaItem.value;
+    final changed =
+        last?.id != item.id ||
+        last?.title != item.title ||
+        last?.artist != item.artist ||
+        last?.duration != item.duration;
+    final position = useMusic
+        ? Duration(milliseconds: (m.position * 1000).round())
+        : Duration.zero;
+    if (changed) mediaItem.add(item);
+    if (playing != previous.playing) {
+      unawaited(_focus(playing));
+    } else if (!changed &&
+        (!useMusic ||
+            (position - previous.position).abs() <
+                const Duration(milliseconds: 500))) {
+      return;
+    }
+    playbackState.add(
+      PlaybackState(
+        processingState: AudioProcessingState.ready,
+        playing: playing,
+        controls: [
+          if (useMusic) MediaControl.skipToPrevious,
+          playing ? MediaControl.pause : MediaControl.play,
+          if (useMusic) MediaControl.skipToNext,
+        ],
+        systemActions: {if (useMusic) MediaAction.seek},
+        updatePosition: position,
+        speed: useMusic ? 1 : 0,
+      ),
+    );
+  }
+
+  @override
+  Future<void> play() async {
+    final session = _session;
+    if (session == null || playbackState.value.playing) return;
+    if (session.atmosphere.state.paused) {
+      await session.atmosphere.resume();
+    } else {
+      await session.music.play();
+    }
+    _update();
+  }
+
+  @override
+  Future<void> pause() async {
+    final session = _session;
+    if (session == null || !playbackState.value.playing) return;
+    await session.atmosphere.pause();
+    _update();
+  }
+
+  @override
+  Future<void> stop() async {
+    await pause();
+    _idle();
+  }
+
+  // Команды гарнитуры могут приходить и без кнопок на экране.
+  MusicCubit? get _trackControls =>
+      playbackState.value.systemActions.contains(MediaAction.seek)
+      ? _session?.music
+      : null;
+
+  @override
+  Future<void> seek(Duration position) async {
+    await _trackControls?.seek(position.inMilliseconds / 1000);
+  }
+
+  @override
+  Future<void> skipToNext() async {
+    await _trackControls?.next();
+    _update();
+  }
+
+  @override
+  Future<void> skipToPrevious() async {
+    await _trackControls?.previous();
+    _update();
+  }
+}

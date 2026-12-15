@@ -47,7 +47,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     required this.store,
     required this.audio,
     required this.music,
-    required this.keyboard,
+    this.keyboard,
     Future<void> Function(double, bool)? keyboardEnvironment,
     Stream<dynamic>? lifecycle,
   }) : _keyboardEnvironment = keyboardEnvironment ?? _nativeEnvironment,
@@ -57,7 +57,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
       await audio.stop();
       throw StateError(message);
     }, skipWhenPaused: true);
-    _keyboardSubscription = keyboard.stream.listen((state) {
+    _keyboardSubscription = keyboard?.stream.listen((state) {
       if (_applyingPreset || state.selected == null || state.busy) return;
       if (_mix.keyboardID == state.selected!.id &&
           _mix.keyboard.enabled == state.status.enabled &&
@@ -91,9 +91,9 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
   final JsonStore store;
   final AtmosphereAudio audio;
   final MusicCubit music;
-  final KeyboardCubit keyboard;
+  final KeyboardCubit? keyboard;
   final Future<void> Function(double, bool) _keyboardEnvironment;
-  late final StreamSubscription<KeyboardState> _keyboardSubscription;
+  late final StreamSubscription<KeyboardState>? _keyboardSubscription;
   late final StreamSubscription<dynamic> _lifecycleSubscription;
   Future<void> _tail = Future.value();
   AtmosphereMix _mix = AtmosphereMix();
@@ -169,9 +169,10 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
         if (_presets.map((p) => p.id).toSet().length != _presets.length) {
           throw const FormatException('Повторяющиеся наборы');
         }
-        final known = keyboard.state.packs.map((p) => p.id).toSet();
-        if (!known.contains(_mix.keyboardID) ||
-            _presets.any((p) => !known.contains(p.mix.keyboardID))) {
+        final known = keyboard?.state.packs.map((p) => p.id).toSet();
+        if (known != null &&
+            (!known.contains(_mix.keyboardID) ||
+                _presets.any((p) => !known.contains(p.mix.keyboardID)))) {
           throw const FormatException('Неизвестная клавиатура');
         }
         _selected = saved['selectedPresetID'] as String?;
@@ -187,8 +188,10 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
           'Настройки атмосферы повреждены и сохранены без перезаписи: ${store.file.path}';
     }
     // После запуска ждём явной команды пользователя для любого фона и музыки.
-    _mix = _mix.copyWith(keyboard: _mix.keyboard.copyWith(enabled: false));
-    await _applyKeyboard();
+    if (keyboard != null) {
+      _mix = _mix.copyWith(keyboard: _mix.keyboard.copyWith(enabled: false));
+      await _applyKeyboard();
+    }
     await _environment();
   });
   Future<void> _save() => store.write({
@@ -200,8 +203,10 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     'selectedPresetID': _selected,
   });
   Future<void> _environment({bool clearIntent = false}) async {
-    await keyboard.previewEnvironment(_master, !_paused);
-    await _keyboardEnvironment(_master, !_paused);
+    if (keyboard case final keyboard?) {
+      await keyboard.previewEnvironment(_master, !_paused);
+      await _keyboardEnvironment(_master, !_paused);
+    }
     await music.environment(_master, !_paused, clearIntent: clearIntent);
     final layers = _mix.layers.entries.where((e) => e.value.enabled).toList();
     final headroom = max(1, sqrt(layers.length));
@@ -254,6 +259,14 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     });
   }
 
+  Future<void> setSleepGain(double gain) =>
+      _run(() => audio.setSleepGain(gain));
+
+  Future<void> stopBackground() => _run(() async {
+    _running = false;
+    await audio.stop();
+  });
+
   Future<void> toggleBackground() => _run(() async {
     _running = !_running;
     if (_running) {
@@ -284,6 +297,8 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     _error = 'Сон, блокировка или изменение аудиовыхода — все звуки на паузе';
   });
   Future<void> _applyKeyboard() async {
+    final keyboard = this.keyboard;
+    if (keyboard == null) return;
     final pack = keyboard.state.packs
         .where((p) => p.id == _mix.keyboardID)
         .firstOrNull;
@@ -377,7 +392,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
   Future<void> close() async {
     _timer?.cancel();
     music.onUserPlay = null;
-    await _keyboardSubscription.cancel();
+    await _keyboardSubscription?.cancel();
     await _lifecycleSubscription.cancel();
     await _tail;
     await audio.stop();
