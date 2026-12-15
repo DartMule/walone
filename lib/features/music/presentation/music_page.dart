@@ -10,6 +10,7 @@ import '../domain/music.dart';
 import 'import_cubit.dart';
 import 'music_cubit.dart';
 import 'music_dialogs.dart';
+import 'playlist_exchange.dart';
 
 class MusicPage extends StatefulWidget {
   const MusicPage({super.key});
@@ -335,6 +336,17 @@ class MusicPageState extends State<MusicPage> {
                                 : () => _name(context),
                             icon: const Icon(Icons.playlist_add),
                             label: const Text('Новый плейлист'),
+                          ),
+                          OutlinedButton.icon(
+                            onPressed: state.importing
+                                ? null
+                                : () => showPlaylistExchange(
+                                    context,
+                                    cubit,
+                                    russian: true,
+                                  ),
+                            icon: const Icon(Icons.ios_share),
+                            label: const Text('Обмен плейлистами'),
                           ),
                           if (savedPlaylist)
                             PopupMenuButton<String>(

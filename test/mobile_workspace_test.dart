@@ -178,6 +178,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Новый список'), findsOneWidget);
     expect(find.text('Sunrise'), findsWidgets);
+    await tester.tap(find.byTooltip('Обмен плейлистами'));
+    await tester.pumpAndSettle();
+    expect(find.text('Получить плейлист'), findsOneWidget);
+    expect(
+      tester.widget<SwitchListTile>(find.byType(SwitchListTile)).value,
+      isFalse,
+    );
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Плейлисты'));
     await tester.pumpAndSettle();
     expect(find.text('Удалить плейлист'), findsOneWidget);

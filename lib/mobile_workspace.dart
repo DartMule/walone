@@ -7,6 +7,7 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/presentation/music_cubit.dart';
+import 'features/music/presentation/playlist_exchange.dart';
 import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/presentation/sleep_timer_button.dart';
@@ -254,6 +255,17 @@ class _Library extends StatelessWidget {
                         if (id != null) music.select(id);
                       },
               ),
+            ),
+            IconButton(
+              tooltip: context.text('Обмен плейлистами', 'Share playlists'),
+              icon: const Icon(Icons.ios_share),
+              onPressed: busy
+                  ? null
+                  : () => showPlaylistExchange(
+                      context,
+                      music,
+                      russian: context.russian,
+                    ),
             ),
             PopupMenuButton<String>(
               enabled: !busy,

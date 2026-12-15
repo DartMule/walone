@@ -35,6 +35,7 @@ dependencies:
   mobile_scanner: ^7.5.1
   basic_utils: ^5.8.2
   nsd: ^5.0.1
+  share_plus: ^13.3.1
 
 dev_dependencies:
   integration_test:

@@ -2,7 +2,6 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
-import 'package:mobile_scanner/mobile_scanner.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../../profile/data/profile_store.dart';
@@ -10,6 +9,7 @@ import '../data/pair_invite.dart';
 import '../data/paired_devices.dart';
 import '../data/pairing_session.dart';
 import '../data/statistics_service.dart';
+import 'scan_invitation.dart';
 import 'statistics_panel.dart';
 
 class DevicesPage extends StatefulWidget {
@@ -179,40 +179,7 @@ class _DevicesPageState extends State<DevicesPage> {
   }
 
   Future<void> _scan() async {
-    var scanned = false;
-    final text = await Navigator.push<String>(
-      context,
-      MaterialPageRoute(
-        builder: (ctx) => Scaffold(
-          appBar: AppBar(title: Text(t('Сканировать QR-код', 'Scan QR code'))),
-          body: MobileScanner(
-            errorBuilder: (_, _) => Center(
-              child: Padding(
-                padding: const EdgeInsets.all(24),
-                child: Text(
-                  t(
-                    'Камера недоступна. Разрешите доступ в настройках или вставьте приглашение вручную.',
-                    'Camera unavailable. Allow camera access in settings or paste an invitation.',
-                  ),
-                ),
-              ),
-            ),
-            onDetect: (capture) {
-              for (final item in capture.barcodes) {
-                if (!scanned &&
-                    item.format == BarcodeFormat.qrCode &&
-                    item.rawValue != null &&
-                    ctx.mounted &&
-                    ModalRoute.of(ctx)?.isCurrent == true) {
-                  scanned = true;
-                  Navigator.pop(ctx, item.rawValue);
-                }
-              }
-            },
-          ),
-        ),
-      ),
-    );
+    final text = await scanInvitation(context, t);
     if (mounted && text != null) await _start(text: text);
   }
 

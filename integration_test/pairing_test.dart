@@ -5,7 +5,13 @@ import 'dart:ui' as ui;
 import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:walone/features/shared_playlists/shared_playlist.dart';
+import 'package:walone/features/shared_playlists/shared_store.dart';
+import 'package:walone/features/shared_playlists/shared_session.dart';
 import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/data/playlist_offer.dart';
+import 'package:walone/features/music/presentation/playlist_exchange.dart';
+import 'package:walone/features/pairing/data/playlist_transfer.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/pairing/data/statistics_service.dart';
 import 'package:walone/features/statistics/data/statistics_database.dart';
@@ -215,6 +221,109 @@ void main() {
       }
       debugPrint(
         'Walone: both WAV files and playlists verified on both clients',
+      );
+      final guest = await device('Friend');
+      final friend = MusicCubit(
+        MusicRepository(Directory('${guest.store.directory.path}/Music')),
+      );
+      addTearDown(friend.close);
+      await friend.initialize();
+      final owner = sender.music!;
+      final offer = await PlaylistOffer.prepare(
+        owner.repository,
+        owner.state.library.playlists.first.id,
+        audio: true,
+      );
+      final transfer = PlaylistTransfer(owner);
+      addTearDown(transfer.close);
+      final invitation = Completer<String>();
+      final sent = transfer.host(
+        (await lanAddresses()).first,
+        offer,
+        invitation.complete,
+      );
+      final code = await invitation.future;
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('friend'),
+          home: Builder(
+            builder: (ctx) => Scaffold(
+              body: TextButton(
+                onPressed: () =>
+                    showPlaylistExchange(ctx, friend, russian: true),
+                child: const Text('Friend'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('Friend'));
+      await waitFor(find.text('Вставить приглашение'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Вставить приглашение'));
+      await waitFor(find.byType(TextField));
+      await tester.enterText(find.byType(TextField), code);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Открыть'));
+      await waitFor(find.text('Принять'));
+      expect(friend.state.library.tracks, isEmpty);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Принять'));
+      await waitFor(find.text('Плейлист добавлен'));
+      await sent;
+      expect((await guest.links()), isEmpty);
+      expect((await second.links()), hasLength(1));
+      expect(friend.state.library.playlists.single.name, offer.name);
+      final received = friend.state.library.tracks.single;
+      expect(
+        await friend.repository.matches(
+          File(friend.repository.pathFor(received)),
+          received.id,
+        ),
+        isTrue,
+      );
+      debugPrint(
+        'Walone: isolated one-time playlist preview and WAV transfer passed',
+      );
+      final shared = SharedStore(second.store, second.owner);
+      final group = await shared.create('Together', offer.tracks);
+      final groupSession = SharedSession(shared, owner);
+      addTearDown(groupSession.close);
+      final qr = Completer<String>();
+      final exchanged = groupSession.host(
+        (await lanAddresses()).first,
+        group,
+        qr.complete,
+        invite: MemberRole.listener,
+        confirm: (_, _, _) async => true,
+      );
+      final inviteText = await qr.future;
+      await tester.ensureVisible(find.text('Совместные плейлисты'));
+      await tester.tap(find.text('Совместные плейлисты'));
+      await tester.pump(const Duration(milliseconds: 600));
+      await waitFor(find.text('Вставить приглашение'));
+      await tester.tap(find.text('Вставить приглашение'));
+      await waitFor(find.byType(TextFormField));
+      await tester.enterText(find.byType(TextFormField), inviteText);
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Продолжить'));
+      await waitFor(find.text('Присоединиться?'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Подтвердить'));
+      await waitFor(find.text('Обмен завершён'));
+      await exchanged;
+      expect(find.text('Слушатель'), findsOneWidget);
+      expect(find.text('Добавить треки'), findsNothing);
+      expect(await guest.links(), isEmpty);
+      expect(friend.state.library.playlist(group.localId)!.trackIDs, [
+        received.id,
+      ]);
+      await tester.ensureVisible(find.text('История изменений'));
+      await tester.tap(find.text('История изменений'));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(find.text('Создан список'), findsOneWidget);
+      debugPrint(
+        'Walone: listener accepted, history visible, personal devices unchanged',
       );
       await tester.pumpWidget(const SizedBox.shrink());
       return;
