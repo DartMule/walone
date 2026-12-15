@@ -1,0 +1,391 @@
+import 'dart:io';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:flutter_file_dialog/flutter_file_dialog.dart';
+import 'package:path/path.dart' as p;
+
+import '../data/profile_backups.dart';
+import '../data/profile_store.dart';
+
+typedef ProfileAccess = ({
+  ProfileBackups backups,
+  Future<void> Function() reload,
+});
+
+class ProfileButton extends StatelessWidget {
+  const ProfileButton({super.key, required this.russian});
+  final bool russian;
+
+  @override
+  Widget build(BuildContext context) {
+    final access = context.read<ProfileAccess?>();
+    if (access == null) return const SizedBox.shrink();
+    return IconButton(
+      tooltip: russian ? 'Профиль и копии' : 'Profile and backups',
+      icon: const Icon(Icons.account_circle_outlined),
+      onPressed: () async {
+        final changed = await Navigator.push<bool>(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                _ProfilePage(backups: access.backups, russian: russian),
+          ),
+        );
+        if (changed == true) await access.reload();
+      },
+    );
+  }
+}
+
+class _ProfilePage extends StatefulWidget {
+  const _ProfilePage({required this.backups, required this.russian});
+  final ProfileBackups backups;
+  final bool russian;
+  @override
+  State<_ProfilePage> createState() => _ProfilePageState();
+}
+
+class _ProfilePageState extends State<_ProfilePage> {
+  final name = TextEditingController();
+  LocalProfile? profile;
+  String? avatar;
+  bool busy = false;
+  bool previous = false;
+  bool loaded = false;
+  String? message;
+  ProfileBackups get backups => widget.backups;
+  String t(String ru, String en) => widget.russian ? ru : en;
+  bool get mobile => Platform.isAndroid || Platform.isIOS;
+
+  @override
+  void initState() {
+    super.initState();
+    _run(() async {
+      previous = await backups.canRevert;
+      profile = await backups.profile.read();
+      if (!mounted) return;
+      name.text = profile?.name ?? '';
+      avatar = profile?.avatar;
+      loaded = true;
+    });
+  }
+
+  @override
+  void dispose() {
+    name.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run(Future<void> Function() action, {String? error}) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      message = null;
+    });
+    try {
+      await action();
+    } catch (_) {
+      message =
+          error ??
+          t(
+            'Не удалось открыть профиль. Проверьте доступ к хранилищу ключей.',
+            'Could not access the profile. Check secure storage.',
+          );
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> _showKey() async {
+    final key = encodeKey(await backups.profile.recoveryKey(profile!));
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        scrollable: true,
+        title: Text(t('Ключ восстановления', 'Recovery key')),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              t(
+                'Сохраните ключ отдельно от копии. Он открывает все копии этого профиля. Не отправляйте его другим людям.',
+                'Save this key separately. It unlocks every backup of this profile. Keep it private.',
+              ),
+            ),
+            const SizedBox(height: 16),
+            SelectableText(
+              key,
+              style: const TextStyle(fontFamily: 'monospace'),
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: Text(t('Закрыть', 'Close')),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _save() async {
+    if (name.text.trim().isEmpty) {
+      message = t('Введите имя', 'Enter a name');
+      return;
+    }
+    final creating = profile == null;
+    profile = creating
+        ? await backups.profile.create(name.text, avatar: avatar)
+        : await backups.profile.edit(name.text, avatar);
+    message = t('Профиль сохранён', 'Profile saved');
+    if (creating) await _showKey();
+  }
+
+  Future<void> _export() async {
+    final fileName =
+        'Walone-${DateTime.now().millisecondsSinceEpoch}.walonebackup';
+    if (mobile) {
+      final temp = await Directory.systemTemp.createTemp('walone-export-');
+      try {
+        final file = File(p.join(temp.path, fileName));
+        await backups.export(file);
+        final result = await FlutterFileDialog.saveFile(
+          params: SaveFileDialogParams(
+            sourceFilePath: file.path,
+            fileName: fileName,
+          ),
+        );
+        if (result == null) return;
+      } finally {
+        await temp.delete(recursive: true);
+      }
+    } else {
+      final location = await getSaveLocation(suggestedName: fileName);
+      if (location == null) return;
+      final file = File(location.path);
+      if (await file.exists()) {
+        message = t(
+          'Выберите новое имя файла. Существующая копия сохранена.',
+          'Choose a new filename. The existing backup is unchanged.',
+        );
+        return;
+      }
+      await backups.export(file);
+    }
+    message = t(
+      'Копия сохранена. Для восстановления нужен ключ.',
+      'Backup saved. You will need the recovery key.',
+    );
+  }
+
+  Future<void> _restore({bool revert = false}) async {
+    if (backups.session.music.state.importing) {
+      message = t(
+        'Дождитесь окончания импорта',
+        'Wait for the import to finish',
+      );
+      return;
+    }
+    String? path;
+    if (!revert) {
+      path = mobile
+          ? await FlutterFileDialog.pickFile(
+              params: const OpenFileDialogParams(
+                allowedUtiTypes: ['public.data'],
+              ),
+            )
+          : (await openFile())?.path;
+      if (path == null) return;
+    }
+    if (!mounted) return;
+    var key = '';
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(
+          revert
+              ? t('Вернуть предыдущие данные?', 'Switch back?')
+              : t('Восстановить копию?', 'Restore backup?'),
+        ),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              t(
+                'Воспроизведение и таймеры остановятся. Приложение переключится на другой набор данных. Текущие файлы останутся на устройстве.',
+                'Playback and timers will stop. The app will switch data sets. Your current files will remain on this device.',
+              ),
+            ),
+            if (!revert)
+              TextField(
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: t('Ключ восстановления', 'Recovery key'),
+                ),
+                onChanged: (v) => key = v,
+              ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(t('Отмена', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(t('Переключить', 'Switch')),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    if (revert) {
+      await backups.revert();
+    } else {
+      await backups.restore(File(path!), key);
+    }
+    if (mounted) Navigator.pop(context, true);
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: Scaffold(
+      appBar: AppBar(title: Text(t('Профиль и копии', 'Profile and backups'))),
+      body: SafeArea(
+        child: Align(
+          alignment: Alignment.topCenter,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 580),
+            child: ListView(
+              padding: const EdgeInsets.all(20),
+              children: [
+                if (busy) const LinearProgressIndicator(),
+                if (message != null)
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Text(message!),
+                  ),
+                if (loaded) ...[
+                  Text(
+                    t(
+                      'Личный профиль хранится на этом устройстве. Регистрация и интернет не нужны.',
+                      'Your profile lives on this device. No account or internet required.',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: name,
+                    enabled: !busy,
+                    maxLength: 80,
+                    decoration: InputDecoration(labelText: t('Имя', 'Name')),
+                  ),
+                  Wrap(
+                    spacing: 6,
+                    children: [
+                      for (final icon in LocalProfile.avatars)
+                        ChoiceChip(
+                          label: Text(icon),
+                          showCheckmark: false,
+                          selected: icon == avatar,
+                          onSelected: busy
+                              ? null
+                              : (v) => setState(() => avatar = v ? icon : null),
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  FilledButton(
+                    onPressed: busy ? null : () => _run(_save),
+                    child: Text(
+                      profile == null
+                          ? t('Создать профиль', 'Create profile')
+                          : t('Сохранить', 'Save'),
+                    ),
+                  ),
+                ],
+                if (profile case final current?) ...[
+                  ExpansionTile(
+                    title: Text(t('Идентификаторы', 'Public IDs')),
+                    children: [
+                      for (final (label, id) in [
+                        (t('Профиль', 'Profile'), current.id),
+                        (t('Устройство', 'Device'), current.deviceId),
+                      ])
+                        ListTile(
+                          title: Text(label),
+                          subtitle: SelectableText(id),
+                        ),
+                    ],
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.key),
+                    title: Text(
+                      t('Показать ключ восстановления', 'Show recovery key'),
+                    ),
+                    onTap: busy ? null : () => _run(_showKey),
+                  ),
+                  ListTile(
+                    leading: const Icon(Icons.lock_outline),
+                    title: Text(
+                      t(
+                        'Создать зашифрованную копию',
+                        'Create encrypted backup',
+                      ),
+                    ),
+                    subtitle: Text(
+                      t(
+                        'Профиль, треки, плейлисты, миксы и статистика',
+                        'Profile, audio files, playlists, mixes and statistics',
+                      ),
+                    ),
+                    onTap: busy
+                        ? null
+                        : () => _run(
+                            _export,
+                            error: t(
+                              'Копия не создана. Проверьте наличие треков, доступ к ключу и свободное место.',
+                              'Backup failed. Check audio files, key access and free space.',
+                            ),
+                          ),
+                  ),
+                ],
+                const Divider(),
+                ListTile(
+                  leading: const Icon(Icons.restore),
+                  title: Text(t('Восстановить из файла', 'Restore from file')),
+                  onTap: busy
+                      ? null
+                      : () => _run(
+                          _restore,
+                          error: t(
+                            'Восстановление не удалось. Проверьте ключ, файл и свободное место.',
+                            'Restore failed. Check the key, file and free space.',
+                          ),
+                        ),
+                ),
+                if (previous)
+                  ListTile(
+                    leading: const Icon(Icons.undo),
+                    title: Text(
+                      t('Вернуть предыдущие данные', 'Switch to previous data'),
+                    ),
+                    onTap: busy
+                        ? null
+                        : () => _run(() => _restore(revert: true)),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    ),
+  );
+}
