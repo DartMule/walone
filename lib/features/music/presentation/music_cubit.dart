@@ -10,6 +10,7 @@ import '../../../core/audio.dart';
 import '../../../core/storage.dart';
 import '../data/music_repository.dart';
 import '../data/music_waveform.dart';
+import '../data/playlist_offer.dart';
 import '../domain/music.dart';
 import '../domain/library_replica.dart';
 
@@ -468,6 +469,89 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> emptyTrash() =>
       _transaction(() => repository.cleanTrash(all: true));
+
+  Future<void> receivePlaylist(
+    PlaylistOffer offer,
+    Directory staging,
+    PlaylistChoice choice,
+    void Function() check, {
+    String? sharedId,
+    Set<String>? audioIds,
+  }) => _transaction(() async {
+    check();
+    if (_importing || _storageError != null) throw StateError('Library busy');
+    final old = repository.library;
+    final target = sharedId != null
+        ? old.playlist(sharedId)
+        : choice.action == PlaylistAction.copy
+        ? null
+        : choice.target;
+    if (choice.action != PlaylistAction.copy &&
+        (target == null || !old.playlists.contains(target))) {
+      throw StateError('Playlist changed during preview');
+    }
+    final known = {for (final track in old.tracks) track.id: track};
+    final added = <File>[];
+    final replaced = <File, File>{};
+    try {
+      for (final track in offer.tracks) {
+        check();
+        final local = known.putIfAbsent(track.id, () => track);
+        if (audioIds == null
+            ? offer.sizes.isEmpty
+            : !audioIds.contains(track.id)) {
+          continue;
+        }
+        final file = File(repository.pathFor(local));
+        if (await repository.matches(file, track.id)) continue;
+        final draft = File('${staging.path}/${track.id}');
+        final type = await FileSystemEntity.type(file.path, followLinks: false);
+        if (type == FileSystemEntityType.file) {
+          replaced[file] = await file.rename('${draft.path}.previous');
+        } else if (type != FileSystemEntityType.notFound) {
+          throw const FileSystemException('Invalid track path');
+        }
+        await draft.rename(file.path);
+        added.add(file);
+      }
+      final playlist = MusicPlaylist(
+        id: sharedId ?? target?.id ?? const Uuid().v4(),
+        name: target?.name ?? offer.name,
+        trackIDs: {
+          if (choice.action == PlaylistAction.merge) ...target!.trackIDs,
+          for (final t in offer.tracks) t.id,
+        }.toList(),
+      );
+      check();
+      await repository.commit(
+        old.copyWith(
+          tracks: known.values.toList(),
+          playlists: [
+            for (final item in old.playlists) item == target ? playlist : item,
+            if (target == null) playlist,
+          ],
+          selectedID: playlist.id,
+          playingID:
+              target != null &&
+                  old.playingID == target.id &&
+                  !playlist.trackIDs.contains(old.trackID)
+              ? allMusicID
+              : old.playingID,
+        ),
+      );
+      added.clear();
+      replaced.clear();
+      _remaining = [];
+      _history = [];
+    } finally {
+      for (final file in added) {
+        if (await file.exists()) await file.delete();
+      }
+      for (final entry in replaced.entries) {
+        await entry.value.rename(entry.key.path);
+      }
+    }
+  });
 
   Future<void> exportArchive(String path, {void Function()? check}) =>
       _transaction(() => repository.exportArchive(path, check: check));
