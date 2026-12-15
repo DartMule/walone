@@ -6,6 +6,9 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_file_dialog/flutter_file_dialog.dart';
 import 'package:path/path.dart' as p;
 
+import '../../music/presentation/music_trash.dart';
+import '../../pairing/data/paired_devices.dart';
+import '../../pairing/presentation/devices_page.dart';
 import '../data/profile_backups.dart';
 import '../data/profile_store.dart';
 
@@ -311,7 +314,42 @@ class _ProfilePageState extends State<_ProfilePage> {
                     ),
                   ),
                 ],
+                if (loaded)
+                  ListTile(
+                    leading: const Icon(Icons.delete_outline),
+                    title: Text(t('Корзина медиатеки', 'Music trash')),
+                    onTap: busy
+                        ? null
+                        : () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => MusicTrash(
+                                music: backups.session.music,
+                                russian: widget.russian,
+                              ),
+                            ),
+                          ),
+                  ),
                 if (profile case final current?) ...[
+                  ListTile(
+                    leading: const Icon(Icons.devices),
+                    title: Text(t('Мои устройства', 'My devices')),
+                    onTap: busy
+                        ? null
+                        : () => Navigator.push<void>(
+                            context,
+                            MaterialPageRoute(
+                              builder: (_) => DevicesPage(
+                                sync: backups.session.sync,
+                                devices: PairedDevices(
+                                  backups.profile,
+                                  current,
+                                ),
+                                russian: widget.russian,
+                              ),
+                            ),
+                          ),
+                  ),
                   ExpansionTile(
                     title: Text(t('Идентификаторы', 'Public IDs')),
                     children: [

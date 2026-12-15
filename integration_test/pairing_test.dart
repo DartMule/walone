@@ -1,0 +1,245 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:ui' as ui;
+
+import 'package:drift/drift.dart' show driftRuntimeOptions;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/features/pairing/data/statistics_service.dart';
+import 'package:walone/features/statistics/data/statistics_database.dart';
+import 'package:walone/features/statistics/domain/activity.dart';
+import 'package:walone/features/statistics/presentation/statistics_cubit.dart';
+import 'package:flutter/rendering.dart';
+import 'package:qr_flutter/qr_flutter.dart';
+import 'package:zxing2/qrcode.dart' as zxing;
+import 'package:walone/features/pairing/presentation/devices_page.dart';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:walone/features/pairing/data/pair_invite.dart';
+import 'package:walone/features/pairing/data/paired_devices.dart';
+import 'package:walone/features/pairing/data/pairing_session.dart';
+import 'package:walone/features/profile/data/profile_store.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  testWidgets('Сопряжение по TLS с ключами из системного хранилища', (
+    tester,
+  ) async {
+    Future<PairedDevices> device(String name) async {
+      final directory = await Directory.systemTemp.createTemp('walone-local-');
+      addTearDown(() => directory.delete(recursive: true));
+      final store = ProfileStore(directory);
+      final profile = await store.create(name);
+      addTearDown(() => store.discardKeys(profile));
+      return PairedDevices(store, profile);
+    }
+
+    final first = await device('A');
+    final second = await device('B');
+    if ((await lanAddresses()).isNotEmpty) {
+      driftRuntimeOptions.dontWarnAboutMultipleDatabases = true;
+      addTearDown(() {
+        driftRuntimeOptions.dontWarnAboutMultipleDatabases = false;
+      });
+      Future<StatisticsService> start(PairedDevices device, int start) async {
+        final db = StatisticsDatabase.open(
+          File('${device.store.directory.path}/statistics.sqlite'),
+        );
+        final stats = StatisticsCubit(db, syncKeys: null);
+        addTearDown(stats.close);
+        await stats.initialize();
+        final samples = ActivityAccumulator()
+          ..record(
+            DateTime(2025, 1, 1, 12, start),
+            DateTime(2025, 1, 1, 13, start),
+            const PlaybackActivity(playlistId: 'p'),
+            1,
+          );
+        await db.record(samples.days, await db.preferences(), {
+          ('music', 'p'): 'Playlist',
+        });
+        final music = MusicCubit(
+          MusicRepository(Directory('${device.store.directory.path}/Music')),
+        );
+        addTearDown(music.close);
+        await music.initialize();
+        final sound = start == 0 ? 'birds-0' : 'birds-1';
+        final bytes = await rootBundle.load('assets/atmosphere/$sound.wav');
+        final source = await File('${device.store.directory.path}/$sound.wav')
+            .writeAsBytes(Uint8List.sublistView(bytes));
+        final track = await music.repository.prepareFile(source.path);
+        await music.accept([track], newPlaylistName: sound);
+        final sync = StatisticsService(device.store, stats, music: music);
+        addTearDown(sync.close);
+        await sync.refresh();
+        return sync;
+      }
+
+      final receiver = await start(first, 0);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DevicesPage(devices: first, russian: true, sync: receiver),
+        ),
+      );
+      Future<void> waitFor(Finder finder) async {
+        for (var i = 0; i < 100 && finder.evaluate().isEmpty; i++) {
+          await tester.pump(const Duration(milliseconds: 100));
+        }
+        expect(finder, findsOneWidget);
+      }
+
+      await waitFor(find.text('Показать QR-код'));
+      await tester.tap(find.text('Показать QR-код'));
+      await tester.pump(const Duration(milliseconds: 500));
+      if (find.byType(SimpleDialogOption).evaluate().isNotEmpty) {
+        await tester.tap(find.byType(SimpleDialogOption).first);
+      }
+      await waitFor(find.byType(QrImageView));
+      await tester.pump(const Duration(milliseconds: 400));
+      final boundary = tester.renderObject<RenderRepaintBoundary>(
+        find
+            .ancestor(
+              of: find.byType(QrImageView),
+              matching: find.byType(RepaintBoundary),
+            )
+            .first,
+      );
+      final image = await boundary.toImage(pixelRatio: 3);
+      final bytes = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
+      final source = zxing.RGBLuminanceSource(
+        image.width,
+        image.height,
+        bytes!.buffer.asInt32List(),
+      );
+      image.dispose();
+      final bitmap = zxing.BinaryBitmap(zxing.GlobalHistogramBinarizer(source));
+      final invite = PairInvite.parse(zxing.QRCodeReader().decode(bitmap).text);
+      final joining = PairingSession(second);
+      addTearDown(joining.close);
+      final check = Completer<String>();
+      final connected = joining.join(invite, (peer, code) async {
+        check.complete(code);
+        return true;
+      });
+      final digits = await check.future.timeout(const Duration(seconds: 10));
+      await waitFor(find.text(digits));
+      expect(await first.list(), isEmpty);
+      expect(await second.list(), isEmpty);
+      await tester.tap(find.text('Коды совпадают'));
+      await connected;
+      await waitFor(find.byIcon(Icons.link_off));
+      expect((await first.list()).single.deviceId, second.owner.deviceId);
+      expect((await second.list()).single.deviceId, first.owner.deviceId);
+      debugPrint('Walone: QR decoded from screen, private IPv4 TLS passed');
+      await tester.ensureVisible(find.text('Обмен статистикой'));
+      await tester.tap(find.text('Обмен статистикой'));
+      await waitFor(find.text('Разрешить'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Разрешить'));
+      await waitFor(find.text('Синхронизировать'));
+      expect(receiver.addresses, isNotEmpty);
+      final sender = await start(second, 30);
+      await sender.permit(
+        first.owner.deviceId,
+        true,
+        address: '192.168.254.254',
+      );
+      for (var i = 0; i < 100 && !sender.automatic(sender.links.single); i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(sender.discovered(sender.links.single), isIn(receiver.addresses));
+      debugPrint('Walone: signed Bonjour discovery replaced stale IPv4');
+      sender.overrideAddress(first.owner.deviceId, '192.168.254.254');
+      expect(sender.endpoint(sender.links.single), '192.168.254.254');
+      sender.overrideAddress(first.owner.deviceId, '');
+      expect(sender.endpoint(sender.links.single), isIn(receiver.addresses));
+      await tester.pumpWidget(
+        MaterialApp(
+          home: DevicesPage(
+            key: const ValueKey('sender'),
+            devices: second,
+            russian: true,
+            sync: sender,
+          ),
+        ),
+      );
+      await waitFor(find.text('Синхронизировать'));
+      Future<void> runSync(String label) async {
+        final button = find.text('Синхронизировать');
+        await tester.ensureVisible(button);
+        await tester.pump(const Duration(milliseconds: 400));
+        await tester.tap(button);
+        await waitFor(find.text(label));
+      }
+
+      await runSync('Статистика обновлена');
+      for (final service in [sender, receiver]) {
+        final day = (await service.statistics.database.days()).single;
+        expect(day.listeningMs, 90 * 60000);
+        expect(day.keyPresses, 2);
+      }
+      await runSync('История уже совпадает');
+      debugPrint(
+        'Walone: trusted reconnect and bidirectional statistics passed',
+      );
+      await receiver.permitMusic(second.owner.deviceId, true);
+      final enable = find.text('Обмен музыкой');
+      await tester.ensureVisible(enable);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(enable);
+      await waitFor(find.text('Разрешить'));
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(find.text('Разрешить'));
+      final button = find.text('Синхронизировать музыку');
+      await waitFor(button);
+      await tester.ensureVisible(button);
+      await tester.pump(const Duration(milliseconds: 400));
+      await tester.tap(button);
+      await waitFor(find.text('Медиатека обновлена'));
+      for (final service in [sender, receiver]) {
+        final music = service.music!;
+        expect(music.state.library.tracks, hasLength(2));
+        expect(music.state.library.playlists, hasLength(2));
+        for (final track in music.state.library.tracks) {
+          expect(
+            await music.repository.matches(
+              File(music.repository.pathFor(track)),
+              track.id,
+            ),
+            isTrue,
+          );
+        }
+      }
+      debugPrint(
+        'Walone: both WAV files and playlists verified on both clients',
+      );
+      await tester.pumpWidget(const SizedBox.shrink());
+      return;
+    }
+    debugPrint('Walone: no private IPv4, testing loopback TLS');
+    final host = PairingSession(first);
+    final client = PairingSession(second);
+    addTearDown(host.close);
+    addTearDown(client.close);
+    final ready = Completer<PairInvite>();
+    final codes = <String>[];
+    Future<bool> approve(LocalProfile peer, String code) async {
+      codes.add(code);
+      return true;
+    }
+
+    await Future.wait([
+      host.host(InternetAddress.loopbackIPv4, ready.complete, approve),
+      ready.future
+          .timeout(const Duration(seconds: 15))
+          .then((invite) => client.join(invite, approve)),
+    ], eagerError: true);
+    expect(codes, hasLength(2));
+    expect(codes.first, codes.last);
+    expect((await first.list()).single.deviceId, second.owner.deviceId);
+    expect((await second.list()).single.deviceId, first.owner.deviceId);
+  });
+}

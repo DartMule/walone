@@ -11,6 +11,8 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/music/data/music_repository.dart';
 import 'features/music/presentation/music_cubit.dart';
+import 'features/pairing/data/statistics_service.dart';
+import 'features/profile/data/profile_store.dart';
 import 'features/statistics/data/statistics_database.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/data/timer_sound.dart';
@@ -46,6 +48,7 @@ class PlaybackSession {
     statistics = desktop
         ? StatisticsCubit(database)
         : StatisticsCubit(database, syncKeys: null);
+    sync = StatisticsService(ProfileStore(directory), statistics, music: music);
   }
 
   final TimerSound _sound;
@@ -54,6 +57,7 @@ class PlaybackSession {
   late final TimerCubit timer;
   late final SleepTimerCubit sleep;
   late final StatisticsCubit statistics;
+  late final StatisticsService sync;
   Future<void>? _closing;
 
   Future<void> initialize() async {
@@ -62,6 +66,7 @@ class PlaybackSession {
     await atmosphere.initialize();
     if (_closing != null) return;
     await statistics.initialize();
+    if (_closing == null) unawaited(sync.refresh());
     if (_closing == null) statistics.attach(music, atmosphere, timer: timer);
   }
 
@@ -77,6 +82,7 @@ class PlaybackSession {
   Future<void> close() => _closing ??= _dispose();
 
   Future<void> _dispose() async {
+    await sync.close();
     await sleep.close();
     await timer.close();
     await _sound.dispose();
