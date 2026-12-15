@@ -1,5 +1,5 @@
 name: walone
-description: "Walone — звуки клавиатуры для macOS и Windows."
+description: "Walone — локальная музыка, атмосфера и концентрация."
 publish_to: 'none'
 version: 0.1.13+17
 
@@ -9,6 +9,8 @@ environment:
 
 dependencies:
   flutter:
+    sdk: flutter
+  flutter_localizations:
     sdk: flutter
   flutter_bloc: ^9.1.1
   flutter_md: ^0.2.0
@@ -24,6 +26,11 @@ dependencies:
   g1455: ^0.2.0
   drift: ^2.35.2
   sqlite3: ^3.7.1
+  audio_service: ^0.18.19
+  audio_session: ^0.2.4
+  cryptography: ^2.9.0
+  flutter_secure_storage: ^11.2.0
+  flutter_file_dialog: ^3.3.6
 
 dev_dependencies:
   integration_test:
@@ -38,28 +45,50 @@ flutter:
   uses-material-design: true
   # BEGIN KEYBOARD ASSETS — генерируется tool/prepare_assets.py
   assets:
-    - assets/catalog.json
     - assets/licenses/
     - assets/atmosphere/
-    - assets/import/
     - assets/timer/
-    - assets/keyboards/brown/
-    - assets/keyboards/red/
-    - assets/keyboards/apex-pro-tkl-v2/
-    - assets/keyboards/logitech-g915-tkl-brown/
-    - assets/keyboards/ibm-model-m/
-    - assets/keyboards/hhkb-hybrid/
-    - assets/keyboards/whitefox/
-    - assets/keyboards/keychron-k10/
-    - assets/keyboards/dell-d510/
-    - assets/keyboards/razer-ultimate/
-    - assets/keyboards/razer-2013/
-    - assets/keyboards/razer-tournament/
-    - assets/keyboards/corsair-k70/
-    - assets/keyboards/corsair-k95-red/
-    - assets/keyboards/corsair-k95-brown/
-    - assets/keyboards/ducky-miya/
-    - assets/keyboards/apple-iie/
-    - assets/keyboards/apple-pro/
-    - assets/keyboards/apple-aluminum/
-    - assets/keyboards/microsoft/
+    - path: assets/catalog.json
+      platforms: [macos, windows]
+    - path: assets/import/
+      platforms: [macos, windows]
+    - path: assets/keyboards/brown/
+      platforms: [macos, windows]
+    - path: assets/keyboards/red/
+      platforms: [macos, windows]
+    - path: assets/keyboards/apex-pro-tkl-v2/
+      platforms: [macos, windows]
+    - path: assets/keyboards/logitech-g915-tkl-brown/
+      platforms: [macos, windows]
+    - path: assets/keyboards/ibm-model-m/
+      platforms: [macos, windows]
+    - path: assets/keyboards/hhkb-hybrid/
+      platforms: [macos, windows]
+    - path: assets/keyboards/whitefox/
+      platforms: [macos, windows]
+    - path: assets/keyboards/keychron-k10/
+      platforms: [macos, windows]
+    - path: assets/keyboards/dell-d510/
+      platforms: [macos, windows]
+    - path: assets/keyboards/razer-ultimate/
+      platforms: [macos, windows]
+    - path: assets/keyboards/razer-2013/
+      platforms: [macos, windows]
+    - path: assets/keyboards/razer-tournament/
+      platforms: [macos, windows]
+    - path: assets/keyboards/corsair-k70/
+      platforms: [macos, windows]
+    - path: assets/keyboards/corsair-k95-red/
+      platforms: [macos, windows]
+    - path: assets/keyboards/corsair-k95-brown/
+      platforms: [macos, windows]
+    - path: assets/keyboards/ducky-miya/
+      platforms: [macos, windows]
+    - path: assets/keyboards/apple-iie/
+      platforms: [macos, windows]
+    - path: assets/keyboards/apple-pro/
+      platforms: [macos, windows]
+    - path: assets/keyboards/apple-aluminum/
+      platforms: [macos, windows]
+    - path: assets/keyboards/microsoft/
+      platforms: [macos, windows]

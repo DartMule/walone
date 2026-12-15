@@ -7,6 +7,8 @@ analyzer:
     - macos/**
     # Снимки старых схем генерирует drift_dev, не редактируем их вручную.
     - test/statistics_migrations/**
+    - android/**
+    - ios/**
   language:
     strict-casts: true
     strict-inference: true

@@ -70,6 +70,11 @@ for phase, notes in [('work', [880, 660, 440]), ('rest', [440, 660, 880])]:
     with wave.open(str(timer / f'{phase}-complete.wav'), 'wb') as audio:
         audio.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
         audio.writeframes(frames)
-entries = ['assets/catalog.json', 'assets/licenses/', 'assets/atmosphere/', 'assets/import/', 'assets/timer/'] + [f'assets/keyboards/{p["id"]}/' for p in catalog]
-pubspec.write_text(base + '  # BEGIN KEYBOARD ASSETS — генерируется tool/prepare_assets.py\n  assets:\n' + ''.join(f'    - {entry}\n' for entry in entries))
+shared = ['assets/licenses/', 'assets/atmosphere/', 'assets/timer/']
+desktop = ['assets/catalog.json', 'assets/import/'] + [f'assets/keyboards/{p["id"]}/' for p in catalog]
+pubspec.write_text(
+    base + '  # BEGIN KEYBOARD ASSETS — генерируется tool/prepare_assets.py\n  assets:\n'
+    + ''.join(f'    - {entry}\n' for entry in shared)
+    + ''.join(f'    - path: {entry}\n      platforms: [macos, windows]\n' for entry in desktop)
+)
 print(f'Подготовлено {len(catalog)} наборов, {sum(p["keyCount"] + 3 for p in catalog)} WAV; лицензии сохранены.')
