@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -83,6 +84,62 @@ void main() {
         PairingSession(b).join(invite, yes),
         throwsA(isA<SocketException>()),
       );
+    },
+  );
+
+  test('Локальное удаление обратимо, отзыв блокирует даже новый QR', () async {
+    await a.remember(b.owner);
+    await a.forget(b.owner.deviceId);
+    expect(await a.revocations(), isEmpty);
+    await a.remember(b.owner);
+    await a.revoke(b.owner.deviceId);
+    final reopened = PairedDevices(a.store, a.owner);
+    expect(await reopened.list(), isEmpty);
+    await expectLater(
+      reopened.remember(b.owner),
+      throwsA(isA<DeviceRevoked>()),
+    );
+    final invitation = Completer<PairInvite>();
+    final serving = host.host(
+      loop,
+      invitation.complete,
+      (_, _) => fail('Revoked'),
+    );
+    final invite = await invitation.future;
+    await Future.wait([
+      expectLater(serving, throwsA(isA<DeviceRevoked>())),
+      expectLater(guest.join(invite, yes), throwsA(anything)),
+    ]);
+    expect(await b.list(), isEmpty);
+  });
+
+  test(
+    'Старый подписанный список сохраняет права при добавлении отзыва',
+    () async {
+      final peer = DeviceLink(b.owner, music: true, statisticsOrigin: 'stats');
+      final peers = [peer.json];
+      final file = File('${a.store.directory.path}/paired-devices.json');
+      await file.writeAsString(
+        jsonEncode({
+          'version': 1,
+          'owner': a.owner.deviceId,
+          'peers': peers,
+          'signature': await a.store.signPairing(a.owner, [
+            'devices',
+            a.owner.deviceId,
+            peers,
+          ]),
+        }),
+      );
+      expect((await a.links()).single.music, isTrue);
+      await a.configureMusic(b.owner.deviceId, enabled: true);
+      expect((await a.links()).single.statisticsOrigin, 'stats');
+      await a.revoke(b.owner.deviceId);
+      final data =
+          jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      data['revoked'] = <String, String>{};
+      await file.writeAsString(jsonEncode(data));
+      await expectLater(a.links(), throwsFormatException);
     },
   );
 

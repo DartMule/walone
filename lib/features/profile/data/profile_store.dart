@@ -172,6 +172,39 @@ class ProfileStore {
     return next;
   }
 
+  // Решение действует для всех установок профиля, включая будущие.
+  static List<int> _revocation(String profileId, String deviceId) {
+    decodeKey(deviceId);
+    return utf8.encode('walone/revoke-device/v1/$profileId/$deviceId');
+  }
+
+  Future<String> signRevocation(LocalProfile owner, String deviceId) async {
+    final signature = await Ed25519().sign(
+      _revocation(owner.id, deviceId),
+      keyPair: await _identity((await _keys(owner)).root),
+    );
+    return base64Url.encode(signature.bytes);
+  }
+
+  static Future<bool> verifyRevocation(
+    String profileId,
+    String deviceId,
+    String proof,
+  ) async {
+    final bytes = base64Url.decode(proof);
+    if (bytes.length != 64 || base64Url.encode(bytes) != proof) return false;
+    return Ed25519().verify(
+      _revocation(profileId, deviceId),
+      signature: Signature(
+        bytes,
+        publicKey: SimplePublicKey(
+          decodeKey(profileId),
+          type: KeyPairType.ed25519,
+        ),
+      ),
+    );
+  }
+
   Future<String> signPairing(
     LocalProfile profile,
     List<Object> transcript,

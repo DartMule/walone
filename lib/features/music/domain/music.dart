@@ -11,6 +11,33 @@ List<String> cleanArtistNames(Iterable<String> names) => {
 
 enum MusicRepeat { off, track, playlist }
 
+/// Снимок для явного продолжения на другом устройстве.
+typedef PlaybackPoint = ({String trackId, int milliseconds});
+
+extension PlaybackPointData on PlaybackPoint {
+  static const _maxMs = 365 * Duration.millisecondsPerDay;
+  double get seconds => milliseconds / 1000;
+
+  bool fits(MusicTrack? track) =>
+      track != null &&
+      track.id == trackId &&
+      milliseconds > 0 &&
+      milliseconds <= _maxMs &&
+      seconds < track.duration;
+
+  Map<String, dynamic> get json => {'track': trackId, 'ms': milliseconds};
+
+  static PlaybackPoint? read(Object? raw) {
+    if (raw == null) return null;
+    if (raw case {'track': String id, 'ms': int ms}) {
+      if (RegExp(r'^[a-f0-9]{64}$').hasMatch(id) && ms > 0 && ms <= _maxMs) {
+        return (trackId: id, milliseconds: ms);
+      }
+    }
+    throw const FormatException('Invalid playback position');
+  }
+}
+
 class MusicTrack {
   MusicTrack({
     required this.id,

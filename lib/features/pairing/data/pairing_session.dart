@@ -150,6 +150,7 @@ class PairingSession {
     }
     _check();
     invite.checkTime();
+    await devices.checkPairable(peer.deviceId);
     final digest = sha256
         .convert(ProfileStore.pairingMessage(transcript))
         .bytes;
