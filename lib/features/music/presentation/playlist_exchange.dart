@@ -8,7 +8,9 @@ import 'package:qr_flutter/qr_flutter.dart';
 import 'package:share_plus/share_plus.dart';
 
 import '../../pairing/data/pair_invite.dart';
+import '../../pairing/data/playlist_audio.dart';
 import '../../pairing/data/playlist_transfer.dart';
+import '../../pairing/presentation/playlist_progress.dart';
 import '../../pairing/presentation/scan_invitation.dart';
 import '../../shared_playlists/shared_page.dart';
 import '../data/playlist_offer.dart';
@@ -44,6 +46,11 @@ class _ExchangeState extends State<_Exchange> {
   PlaylistTransfer? session;
   String? qr, status;
 
+  AudioProgress? progress;
+  void _progress(AudioProgress value) {
+    if (mounted) setState(() => progress = value);
+  }
+
   @override
   void dispose() {
     session?.close();
@@ -52,7 +59,7 @@ class _ExchangeState extends State<_Exchange> {
 
   Future<void> run(Future<String?> Function(PlaylistTransfer) task) async {
     if (session != null) return;
-    final active = PlaylistTransfer(widget.music);
+    final active = PlaylistTransfer(widget.music, progress: _progress);
     setState(() {
       session = active;
       status = null;
@@ -63,16 +70,22 @@ class _ExchangeState extends State<_Exchange> {
     } on PlaylistCancelled {
       message = t('Обмен отменён', 'Cancelled');
     } catch (_) {
-      message = t(
-        'Обмен не завершён. Проверьте файл, свободное место или приглашение и общую сеть.',
-        'Could not finish. Check the file, free space or invitation and local network.',
-      );
+      message = progress == null
+          ? t(
+              'Обмен не завершён. Проверьте файл, свободное место или приглашение и общую сеть.',
+              'Could not finish. Check the file, free space or invitation and local network.',
+            )
+          : t(
+              'Передача аудио прервалась. Для докачки повторите передачу того же списка с новым QR-кодом.',
+              'Audio transfer interrupted. Send the same playlist with a new QR code to resume.',
+            );
     } finally {
       active.close();
       if (mounted) {
         setState(() {
           session = null;
           qr = null;
+          progress = null;
           status = message;
         });
       }
@@ -411,7 +424,9 @@ class _ExchangeState extends State<_Exchange> {
                 ),
                 const SizedBox(height: 16),
                 if (session != null) ...[
-                  if (qr != null) ...[
+                  if (progress != null)
+                    PlaylistProgress(progress!, widget.russian)
+                  else if (qr != null) ...[
                     Center(
                       child: QrImageView(
                         data: qr!,

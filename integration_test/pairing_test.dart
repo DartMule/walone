@@ -235,14 +235,40 @@ void main() {
         owner.state.library.playlists.first.id,
         audio: true,
       );
-      final transfer = PlaylistTransfer(owner);
+      final address = (await lanAddresses()).first;
+      final initial = Completer<String>();
+      final interrupted = PlaylistTransfer(owner)
+          .host(address, offer, initial.complete);
+      late final PlaylistTransfer partial;
+      partial = PlaylistTransfer(
+        friend,
+        progress: (value) {
+          if (value.transferred >= 65536) partial.close();
+        },
+      );
+      final firstCode = await initial.future;
+      await Future.wait([
+        expectLater(interrupted, throwsA(anything)),
+        expectLater(
+          partial.join(
+            firstCode,
+            (_) async => (action: PlaylistAction.copy, target: null),
+          ),
+          throwsA(isA<PlaylistCancelled>()),
+        ),
+      ]);
+      expect(friend.state.library.tracks, isEmpty);
+      var resumed = 0, transferred = 0;
+      final transfer = PlaylistTransfer(
+        owner,
+        progress: (value) {
+          resumed = value.resumed;
+          transferred = value.transferred;
+        },
+      );
       addTearDown(transfer.close);
       final invitation = Completer<String>();
-      final sent = transfer.host(
-        (await lanAddresses()).first,
-        offer,
-        invitation.complete,
-      );
+      final sent = transfer.host(address, offer, invitation.complete);
       final code = await invitation.future;
       await tester.pumpWidget(
         MaterialApp(
@@ -272,6 +298,8 @@ void main() {
       await tester.tap(find.text('Принять'));
       await waitFor(find.text('Плейлист добавлен'));
       await sent;
+      expect(resumed, 65536);
+      expect(transferred, offer.bytes - resumed);
       expect((await guest.links()), isEmpty);
       expect((await second.links()), hasLength(1));
       expect(friend.state.library.playlists.single.name, offer.name);
@@ -284,7 +312,7 @@ void main() {
         isTrue,
       );
       debugPrint(
-        'Walone: isolated one-time playlist preview and WAV transfer passed',
+        'Walone: isolated one-time playlist preview and WAV resume passed',
       );
       final shared = SharedStore(second.store, second.owner);
       final group = await shared.create('Together', offer.tracks);

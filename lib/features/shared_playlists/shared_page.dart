@@ -7,7 +7,9 @@ import '../music/data/playlist_offer.dart';
 import '../music/domain/music.dart';
 import '../music/presentation/music_cubit.dart';
 import '../pairing/data/pair_invite.dart';
+import '../pairing/data/playlist_audio.dart';
 import '../pairing/data/playlist_channel.dart';
+import '../pairing/presentation/playlist_progress.dart';
 import '../pairing/presentation/scan_invitation.dart';
 import '../profile/data/profile_store.dart';
 import 'shared_playlist.dart';
@@ -53,6 +55,11 @@ class _SharedPageState extends State<SharedPage> {
     });
   }
 
+  AudioProgress? progress;
+  void _progress(AudioProgress value) {
+    if (mounted) setState(() => progress = value);
+  }
+
   @override
   void dispose() {
     session?.close();
@@ -79,10 +86,15 @@ class _SharedPageState extends State<SharedPage> {
     } on PlaylistCancelled {
       message = t('Обмен отменён', 'Cancelled');
     } catch (_) {
-      message = t(
-        'Не удалось завершить действие. Проверьте права, сеть и наличие аудио. Повторите обмен.',
-        'Could not finish. Check permissions, network and local audio. Try syncing again.',
-      );
+      message = progress == null
+          ? t(
+              'Не удалось завершить действие. Проверьте права, сеть и наличие аудио. Повторите обмен.',
+              'Could not finish. Check permissions, network and local audio. Try syncing again.',
+            )
+          : t(
+              'Передача аудио прервалась. Для докачки выберите те же файлы и повторите обмен с новым QR-кодом.',
+              'Audio transfer interrupted. Select the same files and use a new QR code to resume.',
+            );
       if (available) {
         try {
           await _load();
@@ -94,6 +106,7 @@ class _SharedPageState extends State<SharedPage> {
       session?.close();
       session = null;
       code = null;
+      progress = null;
       if (mounted) setState(() => busy = false);
     }
   }
@@ -356,7 +369,11 @@ class _SharedPageState extends State<SharedPage> {
       }
     }
     if (!mounted) return;
-    final transfer = session = SharedSession(store, widget.music);
+    final transfer = session = SharedSession(
+      store,
+      widget.music,
+      progress: _progress,
+    );
     await transfer.host(
       ip,
       g,
@@ -379,7 +396,11 @@ class _SharedPageState extends State<SharedPage> {
         ? await scanInvitation(context, t)
         : await _input(t('Код общего списка', 'Shared playlist code'));
     if (!mounted || text == null) return;
-    final transfer = session = SharedSession(store, widget.music);
+    final transfer = session = SharedSession(
+      store,
+      widget.music,
+      progress: _progress,
+    );
     await transfer.join(
       text,
       confirm: (name, id, r) => _ask(
@@ -712,7 +733,9 @@ class _SharedPageState extends State<SharedPage> {
             children: [
               if (message != null) Text(message!),
               if (busy) ...[
-                if (code != null) ...[
+                if (progress != null)
+                  PlaylistProgress(progress!, widget.russian)
+                else if (code != null) ...[
                   Center(
                     child: QrImageView(
                       data: code!,
