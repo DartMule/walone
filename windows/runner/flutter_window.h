@@ -33,6 +33,8 @@ class FlutterWindow : public Win32Window {
   std::unique_ptr<KeyboardBridge> keyboard_bridge_;
   std::unique_ptr<DesktopBridge> desktop_bridge_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> workspace_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> storage_channel_;
+  std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> wifi_channel_;
   bool closing_ = false;
   bool autostart_ = false;
   void Quit();

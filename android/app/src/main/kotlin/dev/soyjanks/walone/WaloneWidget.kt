@@ -1,0 +1,148 @@
+package dev.soyjanks.walone
+
+import android.app.Activity
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.appwidget.AppWidgetManager
+import android.appwidget.AppWidgetProvider
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.os.Bundle
+import android.os.SystemClock
+import android.view.View
+import android.widget.RemoteViews
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import org.json.JSONObject
+
+class WaloneWidget : AppWidgetProvider() {
+    override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
+        render(context)
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action == REFRESH) render(context) else super.onReceive(context, intent)
+    }
+
+    companion object {
+        private const val REFRESH = "dev.soyjanks.walone.widget.REFRESH"
+        private const val FLAGS = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        private var channel: MethodChannel? = null
+        private var pending: String? = null
+
+        fun connect(context: Context, messenger: BinaryMessenger) {
+            val bridge = MethodChannel(messenger, "dev.soyjanks.walone/widgets")
+            bridge.setMethodCallHandler { call, result ->
+                val prefs = context.getSharedPreferences("widget", Context.MODE_PRIVATE)
+                when (call.method) {
+                    "publish" -> {
+                        val state = JSONObject(call.arguments as Map<*, *>)
+                        prefs.edit().putString("state", state.toString()).apply()
+                        channel = bridge
+                        render(context)
+                        result.success(null)
+                        val action = pending
+                        pending = null
+                        if (action != null) bridge.invokeMethod("command", action)
+                    }
+                    "clear" -> {
+                        channel = null
+                        pending = null
+                        prefs.edit().clear().apply()
+                        render(context)
+                        result.success(null)
+                    }
+                    "snapshot" -> result.success(mapOf("saved" to prefs.contains("state")))
+                    else -> result.notImplemented()
+                }
+            }
+        }
+
+        fun dispatch(context: Context, command: String) {
+            val bridge = channel
+            if (bridge != null) {
+                bridge.invokeMethod("command", command)
+            } else {
+                pending = command
+                context.startActivity(Intent(context, MainActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
+            }
+        }
+
+        private fun render(context: Context) {
+            val manager = AppWidgetManager.getInstance(context)
+            val ids = manager.getAppWidgetIds(ComponentName(context, WaloneWidget::class.java))
+            if (ids.isEmpty()) return
+            val prefs = context.getSharedPreferences("widget", Context.MODE_PRIVATE)
+            val s = JSONObject(prefs.getString("state", "{}") ?: "{}")
+            val mode = s.optString("mode", "pomodoro")
+            val running = s.optBoolean("running")
+            val watch = mode == "stopwatch"
+            val sleep = mode == "sleep"
+            val playing = s.optBoolean("playing")
+            val anchor = s.optLong("anchor")
+            val delta = anchor - System.currentTimeMillis()
+            val ticking = running && (watch || delta > 0)
+            val views = RemoteViews(context.packageName, R.layout.walone_widget)
+            fun button(id: Int, action: String) {
+                val intent = Intent(context, WidgetActionActivity::class.java).setAction(action)
+                views.setOnClickPendingIntent(id, PendingIntent.getActivity(context, id, intent, FLAGS))
+            }
+            fun show(id: Int, visible: Boolean) =
+                views.setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
+            views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(
+                context, 0, Intent(context, MainActivity::class.java), FLAGS))
+            val title = listOf(s.optString("title", "Walone"), s.optString("artist"))
+                .filter { it.isNotBlank() }.joinToString(" · ")
+            views.setTextViewText(R.id.widget_title, title)
+            views.setTextViewText(R.id.widget_mode, context.getString(when {
+                sleep -> R.string.widget_sleep
+                watch -> R.string.widget_watch
+                s.optBoolean("rest") -> R.string.widget_break
+                else -> R.string.widget_focus
+            }))
+            show(R.id.widget_clock, ticking)
+            show(R.id.widget_time, !ticking)
+            views.setChronometerCountDown(R.id.widget_clock, !watch)
+            views.setChronometer(R.id.widget_clock, SystemClock.elapsedRealtime() + delta, null, ticking)
+            val time = s.optInt("seconds", 1500)
+            views.setTextViewText(R.id.widget_time, "%02d:%02d".format(time / 60, time % 60))
+            show(R.id.widget_previous, s.optBoolean("skip"))
+            show(R.id.widget_next, s.optBoolean("skip"))
+            views.setImageViewResource(R.id.widget_play,
+                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+            views.setContentDescription(R.id.widget_play, context.getString(
+                if (playing) R.string.widget_pause else R.string.widget_play))
+            button(R.id.widget_play, if (playing) "pause" else "play")
+            button(R.id.widget_previous, "previous")
+            button(R.id.widget_next, "next")
+            button(R.id.widget_timer, when {
+                sleep -> "sleep.cancel"
+                running -> "$mode.pause"
+                else -> "$mode.start"
+            })
+            views.setTextViewText(R.id.widget_timer, context.getString(when {
+                sleep -> R.string.widget_stop
+                running -> R.string.widget_pause
+                else -> R.string.widget_start
+            }))
+            show(R.id.widget_reset, !sleep && s.optBoolean("active"))
+            button(R.id.widget_reset, "$mode.reset")
+            manager.updateAppWidget(ids, views)
+            val alarm = context.getSystemService(AlarmManager::class.java)
+            val refresh = PendingIntent.getBroadcast(context, 0,
+                Intent(context, WaloneWidget::class.java).setAction(REFRESH), FLAGS)
+            if (ticking && !watch) alarm.set(AlarmManager.RTC, anchor, refresh) else alarm.cancel(refresh)
+        }
+    }
+}
+
+// Отдельная закрытая Activity не принимает команды из внешних ссылок.
+class WidgetActionActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        if (savedInstanceState == null) intent.action?.let { WaloneWidget.dispatch(this, it) }
+        finish()
+    }
+}

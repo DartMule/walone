@@ -6,12 +6,22 @@ import 'package:audio_session/audio_session.dart'
     show AudioSession, AudioSessionConfiguration;
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleListener;
+
+import 'features/timer/presentation/timer_cubit.dart';
 
 import 'features/music/presentation/music_cubit.dart';
 import 'playback_session.dart';
 
+part 'mobile_widgets.dart';
+
 /// Системные кнопки управляют тем же миксом, что и приложение.
 class MobileAudioHandler extends BaseAudioHandler {
+  MobileAudioHandler({bool? enableWidgets})
+    : _enableWidgets = enableWidgets ?? (Platform.isIOS || Platform.isAndroid);
+  final bool _enableWidgets;
+  _MobileWidgets? _widgets;
   static final Future<MobileAudioHandler> instance = _create();
 
   static Future<MobileAudioHandler> _create() async {
@@ -50,6 +60,7 @@ class MobileAudioHandler extends BaseAudioHandler {
   void attach(PlaybackSession session) {
     if (_session != null) throw StateError('Аудиосессия уже подключена');
     _session = session;
+    if (_enableWidgets) _widgets = _MobileWidgets(this)..attach(session);
     _subscriptions.add(session.music.stream.listen((_) => _update()));
     _subscriptions.add(session.atmosphere.stream.listen((_) => _update()));
     _update();
@@ -57,6 +68,8 @@ class MobileAudioHandler extends BaseAudioHandler {
 
   Future<void> detach() async {
     _session = null;
+    await _widgets?.detach();
+    _widgets = null;
     for (final subscription in _subscriptions) {
       await subscription.cancel();
     }
@@ -81,6 +94,11 @@ class MobileAudioHandler extends BaseAudioHandler {
   }
 
   void _update() {
+    _updatePlayback();
+    _widgets?.update();
+  }
+
+  void _updatePlayback() {
     final session = _session;
     if (session == null) return;
     final m = session.music.state;

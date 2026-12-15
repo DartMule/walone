@@ -1,3 +1,5 @@
+import CoreLocation
+import CoreWLAN
 import Cocoa
 import FlutterMacOS
 import ServiceManagement
@@ -32,6 +34,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
   private var appearanceObserver: NSObjectProtocol?
   private var keyboardBridge: KeyboardBridge?
   private(set) var desktopBridge: DesktopBridge?
+  private let wifi = WifiReader()
   override func awakeFromNib() {
     let flutterViewController = FlutterViewController(project: WaloneDartProject())
     let windowFrame = self.frame
@@ -42,6 +45,31 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     setContentSize(NSSize(width: 920, height: 820))
     keyboardBridge = KeyboardBridge(controller: flutterViewController)
     desktopBridge = DesktopBridge(window: self, controller: flutterViewController)
+
+    let wifiChannel = FlutterMethodChannel(
+      name: "dev.soyjanks.walone/wifi",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    wifiChannel.setMethodCallHandler { [wifi] call, result in
+      guard call.method == "ssid" else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      wifi.read(request: call.arguments as? Bool == true, result: result)
+    }
+
+    let storage = FlutterMethodChannel(
+      name: "dev.soyjanks.walone/storage",
+      binaryMessenger: flutterViewController.engine.binaryMessenger
+    )
+    storage.setMethodCallHandler { call, result in
+      guard call.method == "availableBytes", let path = call.arguments as? String else {
+        result(FlutterMethodNotImplemented)
+        return
+      }
+      let attributes = try? FileManager.default.attributesOfFileSystem(forPath: path)
+      result(attributes?[.systemFreeSize] as? NSNumber)
+    }
 
     let appearance = FlutterMethodChannel(
       name: "dev.soyjanks.walone/appearance",
@@ -454,5 +482,30 @@ class DesktopBridge: NSObject, NSMenuDelegate {
     window?.orderOut(nil)
     NSApp.setActivationPolicy(.accessory)
     appearanceChannel.invokeMethod("visibility", arguments: false)
+  }
+}
+
+private final class WifiReader: NSObject, CLLocationManagerDelegate {
+  private lazy var location = CLLocationManager()
+  private var pending: FlutterResult?
+
+  func read(request: Bool, result: @escaping FlutterResult) {
+    if request && location.authorizationStatus == .notDetermined && pending == nil {
+      pending = result
+      location.delegate = self
+      location.requestWhenInUseAuthorization()
+      return
+    }
+    guard location.authorizationStatus == .authorizedAlways else {
+      result(nil)
+      return
+    }
+    result(CWWiFiClient.shared().interface()?.ssid())
+  }
+
+  func locationManagerDidChangeAuthorization(_ manager: CLLocationManager) {
+    guard manager.authorizationStatus != .notDetermined, let result = pending else { return }
+    pending = nil
+    read(request: false, result: result)
   }
 }

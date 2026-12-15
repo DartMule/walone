@@ -1,10 +1,51 @@
 #include "flutter_window.h"
 
+#include <wlanapi.h>
+#include <filesystem>
 #include <optional>
 #include <flutter/method_result_functions.h>
 #include <flutter/standard_method_codec.h>
 
 #include "flutter/generated_plugin_registrant.h"
+
+#pragma comment(lib, "wlanapi.lib")
+
+namespace {
+std::optional<std::string> CurrentWifi() {
+  HANDLE client = nullptr;
+  DWORD version = 0;
+  if (WlanOpenHandle(2, nullptr, &version, &client) != ERROR_SUCCESS) {
+    return std::nullopt;
+  }
+  std::optional<std::string> name;
+  WLAN_INTERFACE_INFO_LIST* interfaces = nullptr;
+  if (WlanEnumInterfaces(client, nullptr, &interfaces) == ERROR_SUCCESS) {
+    for (DWORD i = 0; i < interfaces->dwNumberOfItems; ++i) {
+      const auto& adapter = interfaces->InterfaceInfo[i];
+      if (adapter.isState != wlan_interface_state_connected) continue;
+      DWORD size = 0;
+      void* data = nullptr;
+      if (WlanQueryInterface(client, &adapter.InterfaceGuid,
+                             wlan_intf_opcode_current_connection, nullptr,
+                             &size, &data, nullptr) != ERROR_SUCCESS) {
+        break;
+      }
+      const auto& ssid = static_cast<WLAN_CONNECTION_ATTRIBUTES*>(data)
+                             ->wlanAssociationAttributes.dot11Ssid;
+      const char* bytes = reinterpret_cast<const char*>(ssid.ucSSID);
+      if (MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, bytes,
+                              static_cast<int>(ssid.uSSIDLength), nullptr, 0) > 0) {
+        name.emplace(bytes, ssid.uSSIDLength);
+      }
+      WlanFreeMemory(data);
+      break;
+    }
+    WlanFreeMemory(interfaces);
+  }
+  WlanCloseHandle(client, nullptr);
+  return name;
+}
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project, bool autostart)
     : project_(project), autostart_(autostart) {}
@@ -30,6 +71,35 @@ bool FlutterWindow::OnCreate() {
   keyboard_bridge_ = std::make_unique<KeyboardBridge>(GetHandle(), flutter_controller_->engine()->messenger());
   workspace_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
       flutter_controller_->engine()->messenger(), "dev.soyjanks.walone/workspace", &flutter::StandardMethodCodec::GetInstance());
+  wifi_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "dev.soyjanks.walone/wifi",
+      &flutter::StandardMethodCodec::GetInstance());
+  wifi_channel_->SetMethodCallHandler([](const auto& call, auto result) {
+    if (call.method_name() != "ssid") {
+      result->NotImplemented();
+      return;
+    }
+    const auto name = CurrentWifi();
+    if (name) result->Success(flutter::EncodableValue(*name));
+    else result->Success();
+  });
+  storage_channel_ = std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+      flutter_controller_->engine()->messenger(), "dev.soyjanks.walone/storage",
+      &flutter::StandardMethodCodec::GetInstance());
+  storage_channel_->SetMethodCallHandler([](const auto& call, auto result) {
+    const auto* path = std::get_if<std::string>(call.arguments());
+    if (call.method_name() != "availableBytes" || !path) {
+      result->NotImplemented();
+      return;
+    }
+    std::error_code error;
+    const auto space = std::filesystem::space(std::filesystem::u8path(*path), error);
+    if (error) {
+      result->Success();
+    } else {
+      result->Success(flutter::EncodableValue(static_cast<int64_t>(space.available)));
+    }
+  });
   desktop_bridge_ = std::make_unique<DesktopBridge>(GetHandle(), flutter_controller_->engine()->messenger(), [this]() { Quit(); });
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
@@ -48,6 +118,8 @@ bool FlutterWindow::OnCreate() {
 
 void FlutterWindow::OnDestroy() {
   desktop_bridge_.reset();
+  wifi_channel_.reset();
+  storage_channel_.reset();
   workspace_channel_.reset();
   keyboard_bridge_.reset();
   if (flutter_controller_) {
