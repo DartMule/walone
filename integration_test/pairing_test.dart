@@ -6,6 +6,7 @@ import 'package:drift/drift.dart' show driftRuntimeOptions;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:walone/features/shared_playlists/shared_playlist.dart';
+import 'package:walone/features/shared_playlists/shared_page.dart';
 import 'package:walone/features/shared_playlists/shared_store.dart';
 import 'package:walone/features/shared_playlists/shared_session.dart';
 import 'package:walone/features/music/data/music_repository.dart';
@@ -325,6 +326,38 @@ void main() {
       debugPrint(
         'Walone: listener accepted, history visible, personal devices unchanged',
       );
+      final before = (await shared.find(group.id))!;
+      final signer = await shared.key(group.id);
+      final participant = before.members.keys.singleWhere(
+        (id) => id != before.owner,
+      );
+      await shared.save(
+        await before.setRole(signer, participant, 'Friend', null),
+      );
+      await shared.save(
+        await before.setRole(signer, participant, 'Friend', MemberRole.editor),
+      );
+      await tester.pumpWidget(
+        MaterialApp(
+          key: const ValueKey('resolve'),
+          home: SharedPage(owner, true),
+        ),
+      );
+      await waitFor(find.text('Конфликт прав · Friend'));
+      expect(find.text('Доступ приостановлен'), findsOneWidget);
+      await tester.tap(find.text('Конфликт прав · Friend'));
+      await waitFor(find.text('Выберите права'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Слушатель'));
+      await waitFor(find.text('Подтвердить'));
+      await tester.pump(const Duration(milliseconds: 500));
+      await tester.tap(find.text('Подтвердить'));
+      await waitFor(find.text('Владелец'));
+      final resolved = (await shared.find(group.id))!;
+      expect(resolved.conflicts, isEmpty);
+      expect(resolved.members[participant]!.role, MemberRole.listener);
+      expect(resolved.history.where(resolved.resolves), hasLength(1));
+      debugPrint('Walone: owner resolved offline access conflict in UI');
       await tester.pumpWidget(const SizedBox.shrink());
       return;
     }

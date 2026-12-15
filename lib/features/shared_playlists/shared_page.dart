@@ -400,7 +400,7 @@ class _SharedPageState extends State<SharedPage> {
     return switch (e.action) {
       'create' => t('Создан список', 'Created playlist'),
       'role' =>
-        '${args[1]} · ${args[2] == null ? t("Доступ отозван", "Access revoked") : role(MemberRole.values.byName(args[2] as String))}',
+        '${g.resolves(e) ? t("Конфликт решён · ", "Conflict resolved · ") : ""}${args[1]} · ${args[2] == null ? t("Доступ отозван", "Access revoked") : role(MemberRole.values.byName(args[2] as String))}',
       'close' => t('Список распущен', 'Playlist dissolved'),
       'add' =>
         '${t("Добавлено", "Added")} · ${args.map((row) => row["title"]).join(", ")}',
@@ -412,19 +412,77 @@ class _SharedPageState extends State<SharedPage> {
     };
   }
 
-  Future<void> _role(
-    SharedPlaylist g,
-    String peer,
-    Member member,
-    String value,
-  ) async {
+  Future<void> _role(SharedPlaylist g, String peer, String value) async {
     final next = value == 'remove' ? null : MemberRole.values.byName(value);
     if (await _ask(
       next == null ? t('Отозвать доступ?', 'Revoke access?') : role(next),
-      '${member.name} · ${peer.substring(0, 12)}…\n${t("Решение действует по мере обмена. Ранее полученные файлы останутся у участника.", "Changes apply as devices sync. Files already received stay with the member.")}',
+      '${g.by(peer)} · ${peer.substring(0, 12)}…\n${t("Решение действует по мере обмена. Ранее полученные файлы останутся у участника.", "Changes apply as devices sync. Files already received stay with the member.")}',
     )) {
-      await _save(await g.setRole(key!, peer, member.name, next));
+      await _save(await g.setRole(key!, peer, g.by(peer), next));
     }
+  }
+
+  Future<void> _resolve(
+    SharedPlaylist g,
+    String peer,
+    List<PlaylistEvent> changes,
+  ) async {
+    final revoked = t('Доступ отозван', 'Access revoked');
+    final effective = g.members[peer]?.role;
+    final value = await showDialog<String>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: Text(t('Выберите права', 'Choose access')),
+        children: [
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 24),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('${g.by(peer)} · ${peer.substring(0, 12)}…'),
+                for (final e in changes)
+                  Text(
+                    '${e.date.toString().substring(0, 16)} · ${e.args[2] == null ? revoked : role(MemberRole.values.byName(e.args[2] as String))}',
+                  ),
+                const Divider(),
+                Text(
+                  t(
+                    'Сейчас действует самое строгое ограничение. Решение передастся при обмене.',
+                    'The most restrictive choice applies until you decide. Sync to share your decision.',
+                  ),
+                ),
+              ],
+            ),
+          ),
+          for (final choice in <MemberRole?>[
+            null,
+            MemberRole.listener,
+            MemberRole.editor,
+          ])
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, choice?.name ?? 'remove'),
+              child: Row(
+                children: [
+                  Icon(
+                    effective == choice
+                        ? Icons.radio_button_checked
+                        : Icons.radio_button_unchecked,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      choice == null
+                          ? t('Отозвать доступ', 'Revoke access')
+                          : role(choice),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+        ],
+      ),
+    );
+    if (value != null && mounted) await _role(g, peer, value);
   }
 
   List<Widget> _details(SharedPlaylist g) {
@@ -447,6 +505,30 @@ class _SharedPageState extends State<SharedPage> {
           '${t("Мой ключ", "My key")} · ${me.substring(0, 12)}…',
         ),
       ),
+      if (owner)
+        for (final conflict in g.conflicts.entries)
+          Card(
+            child: ListTile(
+              leading: const Icon(Icons.rule),
+              title: Text(
+                t(
+                  'Конфликт прав · ${g.by(conflict.key)}',
+                  'Access conflict · ${g.by(conflict.key)}',
+                ),
+              ),
+              subtitle: Text(
+                g.members.containsKey(conflict.key)
+                    ? t(
+                        'Пока доступно только прослушивание',
+                        'Listener access for now',
+                      )
+                    : t('Доступ приостановлен', 'Access suspended'),
+              ),
+              trailing: const Icon(Icons.chevron_right),
+              onTap: () =>
+                  _run(() => _resolve(g, conflict.key, conflict.value)),
+            ),
+          ),
       if (current != null || g.closed)
         FilledButton.icon(
           onPressed: () => _run(() => _host(g)),
@@ -486,10 +568,13 @@ class _SharedPageState extends State<SharedPage> {
                 subtitle: Text(
                   '${role(entry.value.role)} · ${entry.key.substring(0, 12)}…',
                 ),
-                trailing: owner && entry.key != me
+                trailing:
+                    owner &&
+                        entry.key != me &&
+                        !g.conflicts.containsKey(entry.key)
                     ? PopupMenuButton<String>(
                         onSelected: (value) =>
-                            _run(() => _role(g, entry.key, entry.value, value)),
+                            _run(() => _role(g, entry.key, value)),
                         itemBuilder: (_) => [
                           for (final r in [
                             MemberRole.editor,
