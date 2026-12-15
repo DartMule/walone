@@ -2045,6 +2045,196 @@ class LibrarySettingsCompanion extends UpdateCompanion<LibrarySetting> {
   }
 }
 
+class $LibraryReplicasTable extends LibraryReplicas
+    with TableInfo<$LibraryReplicasTable, LibraryReplica> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $LibraryReplicasTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<int> id = GeneratedColumn<int>(
+    'id',
+    aliasedName,
+    false,
+    type: DriftSqlType.int,
+    requiredDuringInsert: false,
+  );
+  static const VerificationMeta _payloadMeta = const VerificationMeta(
+    'payload',
+  );
+  @override
+  late final GeneratedColumn<String> payload = GeneratedColumn<String>(
+    'payload',
+    aliasedName,
+    false,
+    type: DriftSqlType.string,
+    requiredDuringInsert: true,
+  );
+  @override
+  List<GeneratedColumn> get $columns => [id, payload];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'library_replicas';
+  @override
+  VerificationContext validateIntegrity(
+    Insertable<LibraryReplica> instance, {
+    bool isInserting = false,
+  }) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    }
+    if (data.containsKey('payload')) {
+      context.handle(
+        _payloadMeta,
+        payload.isAcceptableOrUnknown(data['payload']!, _payloadMeta),
+      );
+    } else if (isInserting) {
+      context.missing(_payloadMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  LibraryReplica map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return LibraryReplica(
+      id: attachedDatabase.typeMapping.read(
+        DriftSqlType.int,
+        data['${effectivePrefix}id'],
+      )!,
+      payload: attachedDatabase.typeMapping.read(
+        DriftSqlType.string,
+        data['${effectivePrefix}payload'],
+      )!,
+    );
+  }
+
+  @override
+  $LibraryReplicasTable createAlias(String alias) {
+    return $LibraryReplicasTable(attachedDatabase, alias);
+  }
+}
+
+class LibraryReplica extends DataClass implements Insertable<LibraryReplica> {
+  final int id;
+  final String payload;
+  const LibraryReplica({required this.id, required this.payload});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<int>(id);
+    map['payload'] = Variable<String>(payload);
+    return map;
+  }
+
+  LibraryReplicasCompanion toCompanion(bool nullToAbsent) {
+    return LibraryReplicasCompanion(id: Value(id), payload: Value(payload));
+  }
+
+  factory LibraryReplica.fromJson(
+    Map<String, dynamic> json, {
+    ValueSerializer? serializer,
+  }) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return LibraryReplica(
+      id: serializer.fromJson<int>(json['id']),
+      payload: serializer.fromJson<String>(json['payload']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<int>(id),
+      'payload': serializer.toJson<String>(payload),
+    };
+  }
+
+  LibraryReplica copyWith({int? id, String? payload}) =>
+      LibraryReplica(id: id ?? this.id, payload: payload ?? this.payload);
+  LibraryReplica copyWithCompanion(LibraryReplicasCompanion data) {
+    return LibraryReplica(
+      id: data.id.present ? data.id.value : this.id,
+      payload: data.payload.present ? data.payload.value : this.payload,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LibraryReplica(')
+          ..write('id: $id, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(id, payload);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is LibraryReplica &&
+          other.id == this.id &&
+          other.payload == this.payload);
+}
+
+class LibraryReplicasCompanion extends UpdateCompanion<LibraryReplica> {
+  final Value<int> id;
+  final Value<String> payload;
+  const LibraryReplicasCompanion({
+    this.id = const Value.absent(),
+    this.payload = const Value.absent(),
+  });
+  LibraryReplicasCompanion.insert({
+    this.id = const Value.absent(),
+    required String payload,
+  }) : payload = Value(payload);
+  static Insertable<LibraryReplica> custom({
+    Expression<int>? id,
+    Expression<String>? payload,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (payload != null) 'payload': payload,
+    });
+  }
+
+  LibraryReplicasCompanion copyWith({Value<int>? id, Value<String>? payload}) {
+    return LibraryReplicasCompanion(
+      id: id ?? this.id,
+      payload: payload ?? this.payload,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<int>(id.value);
+    }
+    if (payload.present) {
+      map['payload'] = Variable<String>(payload.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('LibraryReplicasCompanion(')
+          ..write('id: $id, ')
+          ..write('payload: $payload')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$MusicDatabase extends GeneratedDatabase {
   _$MusicDatabase(QueryExecutor e) : super(e);
   $MusicDatabaseManager get managers => $MusicDatabaseManager(this);
@@ -2058,6 +2248,9 @@ abstract class _$MusicDatabase extends GeneratedDatabase {
   late final $LibraryPlaylistTracksTable libraryPlaylistTracks =
       $LibraryPlaylistTracksTable(this);
   late final $LibrarySettingsTable librarySettings = $LibrarySettingsTable(
+    this,
+  );
+  late final $LibraryReplicasTable libraryReplicas = $LibraryReplicasTable(
     this,
   );
   late final Index trackArtistsByArtist = Index(
@@ -2079,6 +2272,7 @@ abstract class _$MusicDatabase extends GeneratedDatabase {
     libraryPlaylists,
     libraryPlaylistTracks,
     librarySettings,
+    libraryReplicas,
     trackArtistsByArtist,
     playlistTracksByTrack,
   ];
@@ -4379,6 +4573,144 @@ typedef $$LibrarySettingsTableProcessedTableManager =
       LibrarySetting,
       PrefetchHooks Function({bool trackId})
     >;
+typedef $$LibraryReplicasTableCreateCompanionBuilder =
+    LibraryReplicasCompanion Function({Value<int> id, required String payload});
+typedef $$LibraryReplicasTableUpdateCompanionBuilder =
+    LibraryReplicasCompanion Function({Value<int> id, Value<String> payload});
+
+class $$LibraryReplicasTableFilterComposer
+    extends Composer<_$MusicDatabase, $LibraryReplicasTable> {
+  $$LibraryReplicasTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnFilters(column),
+  );
+
+  ColumnFilters<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnFilters(column),
+  );
+}
+
+class $$LibraryReplicasTableOrderingComposer
+    extends Composer<_$MusicDatabase, $LibraryReplicasTable> {
+  $$LibraryReplicasTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<int> get id => $composableBuilder(
+    column: $table.id,
+    builder: (column) => ColumnOrderings(column),
+  );
+
+  ColumnOrderings<String> get payload => $composableBuilder(
+    column: $table.payload,
+    builder: (column) => ColumnOrderings(column),
+  );
+}
+
+class $$LibraryReplicasTableAnnotationComposer
+    extends Composer<_$MusicDatabase, $LibraryReplicasTable> {
+  $$LibraryReplicasTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<int> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get payload =>
+      $composableBuilder(column: $table.payload, builder: (column) => column);
+}
+
+class $$LibraryReplicasTableTableManager
+    extends
+        RootTableManager<
+          _$MusicDatabase,
+          $LibraryReplicasTable,
+          LibraryReplica,
+          $$LibraryReplicasTableFilterComposer,
+          $$LibraryReplicasTableOrderingComposer,
+          $$LibraryReplicasTableAnnotationComposer,
+          $$LibraryReplicasTableCreateCompanionBuilder,
+          $$LibraryReplicasTableUpdateCompanionBuilder,
+          (
+            LibraryReplica,
+            BaseReferences<
+              _$MusicDatabase,
+              $LibraryReplicasTable,
+              LibraryReplica
+            >,
+          ),
+          LibraryReplica,
+          PrefetchHooks Function()
+        > {
+  $$LibraryReplicasTableTableManager(
+    _$MusicDatabase db,
+    $LibraryReplicasTable table,
+  ) : super(
+        TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$LibraryReplicasTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$LibraryReplicasTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$LibraryReplicasTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            Value<String> payload = const Value.absent(),
+          }) => LibraryReplicasCompanion(id: id, payload: payload),
+          createCompanionCallback: ({
+            Value<int> id = const Value.absent(),
+            required String payload,
+          }) => LibraryReplicasCompanion.insert(id: id, payload: payload),
+          withReferenceMapper: (p0) => p0
+              .map(
+                (e) => (
+                  e.readTable<$LibraryReplicasTable, LibraryReplica>(table),
+                  BaseReferences<
+                    _$MusicDatabase,
+                    $LibraryReplicasTable,
+                    LibraryReplica
+                  >(db, table, e),
+                ),
+              )
+              .toList(),
+          prefetchHooksCallback: null,
+        ),
+      );
+}
+
+typedef $$LibraryReplicasTableProcessedTableManager =
+    ProcessedTableManager<
+      _$MusicDatabase,
+      $LibraryReplicasTable,
+      LibraryReplica,
+      $$LibraryReplicasTableFilterComposer,
+      $$LibraryReplicasTableOrderingComposer,
+      $$LibraryReplicasTableAnnotationComposer,
+      $$LibraryReplicasTableCreateCompanionBuilder,
+      $$LibraryReplicasTableUpdateCompanionBuilder,
+      (
+        LibraryReplica,
+        BaseReferences<_$MusicDatabase, $LibraryReplicasTable, LibraryReplica>,
+      ),
+      LibraryReplica,
+      PrefetchHooks Function()
+    >;
 
 class $MusicDatabaseManager {
   final _$MusicDatabase _db;
@@ -4395,4 +4727,6 @@ class $MusicDatabaseManager {
       $$LibraryPlaylistTracksTableTableManager(_db, _db.libraryPlaylistTracks);
   $$LibrarySettingsTableTableManager get librarySettings =>
       $$LibrarySettingsTableTableManager(_db, _db.librarySettings);
+  $$LibraryReplicasTableTableManager get libraryReplicas =>
+      $$LibraryReplicasTableTableManager(_db, _db.libraryReplicas);
 }

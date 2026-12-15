@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:sqlite3/sqlite3.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/domain/music.dart';
 
@@ -74,6 +75,35 @@ void main() {
     repositories.clear();
     await root.delete(recursive: true);
   });
+
+  test(
+    'Переход с v1 на v2 сохраняет каталог, настройки и проверяемую копию',
+    () async {
+      final initial = repository();
+      await initial.initialize();
+      await initial.commit(fixture());
+      await initial.close();
+      final path = p.join(root.path, 'library.sqlite');
+      final original = sqlite3.open(path);
+      original.execute('DROP TABLE library_replicas');
+      original.userVersion = 1;
+      original.close();
+      final migrated = repository();
+      await migrated.initialize();
+      expect(migrated.library.toJson(), fixture().toJson());
+      expect(
+        migrated.versions.materialize(migrated.library).toJson(),
+        fixture().toJson(),
+      );
+      final copy = sqlite3.open('$path.before-v2', mode: OpenMode.readOnly);
+      try {
+        expect(copy.userVersion, 1);
+        expect(copy.select('SELECT * FROM library_tracks'), hasLength(2));
+      } finally {
+        copy.close();
+      }
+    },
+  );
 
   test(
     'JSON мигрирует полностью; резервная копия и аудио побайтово сохранены',

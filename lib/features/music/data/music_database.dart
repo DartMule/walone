@@ -1,9 +1,13 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:drift/drift.dart';
 import 'package:drift/native.dart';
 import 'package:flutter/foundation.dart' show listEquals;
+import 'package:sqlite3/sqlite3.dart' as sqlite;
+import 'package:uuid/uuid.dart';
 
+import '../domain/library_replica.dart';
 import '../domain/music.dart';
 
 part 'music_database.g.dart';
@@ -84,6 +88,15 @@ class LibrarySettings extends Table {
   List<String> get customConstraints => ['CHECK (id = 1)'];
 }
 
+class LibraryReplicas extends Table {
+  IntColumn get id => integer()();
+  TextColumn get payload => text()();
+  @override
+  Set<Column> get primaryKey => {id};
+  @override
+  List<String> get customConstraints => ['CHECK (id = 1)'];
+}
+
 @DriftDatabase(
   tables: [
     LibraryTracks,
@@ -92,17 +105,47 @@ class LibrarySettings extends Table {
     LibraryPlaylists,
     LibraryPlaylistTracks,
     LibrarySettings,
+    LibraryReplicas,
   ],
 )
 class MusicDatabase extends _$MusicDatabase {
   MusicDatabase(super.executor);
-  factory MusicDatabase.open(File file) =>
-      MusicDatabase(NativeDatabase.createInBackground(file));
+  factory MusicDatabase.open(File file) => MusicDatabase(
+    NativeDatabase.createInBackground(
+      file,
+      setup: (db) {
+        if (db.userVersion != 1) return;
+        final tmp = File('${file.path}.${const Uuid().v4()}.tmp');
+        try {
+          db.execute('VACUUM INTO ?', [tmp.path]);
+          final copy = sqlite.sqlite3.open(
+            tmp.path,
+            mode: sqlite.OpenMode.readOnly,
+          );
+          try {
+            if (copy.userVersion != 1 ||
+                copy.select('PRAGMA quick_check').single.values.single !=
+                    'ok') {
+              throw StateError('Invalid library snapshot');
+            }
+          } finally {
+            copy.close();
+          }
+          tmp.renameSync('${file.path}.before-v2');
+        } finally {
+          if (tmp.existsSync()) tmp.deleteSync();
+        }
+      },
+    ),
+  );
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
   @override
   MigrationStrategy get migration => MigrationStrategy(
+    onUpgrade: (migrator, from, to) async {
+      if (from < 2) await migrator.createTable(libraryReplicas);
+    },
     beforeOpen: (_) async {
       await customStatement('PRAGMA foreign_keys = ON');
       await customStatement('PRAGMA busy_timeout = 5000');
@@ -178,8 +221,32 @@ class MusicDatabase extends _$MusicDatabase {
         return initial;
       });
 
-  Future<void> save(MusicLibrary next, MusicLibrary previous) =>
-      transaction(() => _write(next, previous));
+  Future<LibraryVersions> versions(MusicLibrary initial) async {
+    final row = await select(libraryReplicas).getSingleOrNull();
+    if (row != null) {
+      return LibraryVersions.fromJson(
+        jsonDecode(row.payload) as Map<String, dynamic>,
+      );
+    }
+    final seed = LibraryVersions.initial(initial);
+    await writeVersions(seed);
+    return seed;
+  }
+
+  Future<void> writeVersions(LibraryVersions versions) async {
+    await into(libraryReplicas).insertOnConflictUpdate(
+      LibraryReplica(id: 1, payload: jsonEncode(versions.toJson())),
+    );
+  }
+
+  Future<void> save(
+    MusicLibrary next,
+    MusicLibrary previous, {
+    LibraryVersions? replica,
+  }) => transaction(() async {
+    await _write(next, previous);
+    if (replica != null) await writeVersions(replica);
+  });
 
   Future<void> _write(MusicLibrary next, MusicLibrary? previous) async {
     MusicLibrary.fromJson(next.toJson());

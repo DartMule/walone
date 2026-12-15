@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:math';
+import 'dart:io';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/foundation.dart';
@@ -10,6 +11,7 @@ import '../../../core/storage.dart';
 import '../data/music_repository.dart';
 import '../data/music_waveform.dart';
 import '../domain/music.dart';
+import '../domain/library_replica.dart';
 
 class MusicState {
   MusicState({
@@ -371,7 +373,7 @@ class MusicCubit extends Cubit<MusicState> {
         position: stops ? 0 : library.position,
       ),
     );
-    if (playlistID == null) await repository.discard(removed);
+    if (playlistID == null) await repository.moveToTrash(removed);
     _remaining = [];
     _history = [];
   });
@@ -405,6 +407,67 @@ class MusicCubit extends Cubit<MusicState> {
     _importing = value;
     _publish();
   }
+
+  Future<int> applyLibrary(
+    LibraryVersions remote,
+    Map<String, File> verified,
+    Set<String> unavailable,
+    void Function() check,
+  ) async {
+    var missing = 0;
+    await _transaction(() async {
+      if (_importing || _storageError != null) {
+        throw StateError('Library unavailable');
+      }
+      final old = repository.library;
+      final merged = repository.versions.merge(remote);
+      final next = merged.materialize(old);
+      final ids = next.tracks.map((t) => t.id).toSet();
+      final deleted = old.tracks.where((t) => !ids.contains(t.id)).toList();
+      for (final track in next.tracks) {
+        check();
+        final target = repository.pathFor(track);
+        final staged = verified[track.id];
+        if (staged != null) {
+          await staged.rename(target);
+        } else if (unavailable.contains(track.id) ||
+            await FileSystemEntity.type(target, followLinks: false) !=
+                FileSystemEntityType.file) {
+          missing++;
+        }
+      }
+      check();
+      if (identical(merged, repository.versions)) return;
+      if (old.trackID != null && next.trackID == null) await _reset();
+      await repository.commitVersions(next, merged);
+      _remaining = [];
+      _history = [];
+      await repository.moveToTrash(deleted);
+    });
+    return missing;
+  }
+
+  Future<void> restoreDeleted(String id) => _transaction(() async {
+    if (!repository.versions.deleted.contains(id)) return;
+    final track = repository.versions.track(id);
+    final file = repository.trashed(track);
+    if (!await repository.matches(file, id)) throw StateError('Missing audio');
+    final old = repository.library;
+    final versions = repository.versions.changed(
+      old,
+      old.copyWith(tracks: [...old.tracks, track]),
+    );
+    await file.rename(repository.pathFor(track));
+    try {
+      await repository.commitVersions(versions.materialize(old), versions);
+    } catch (_) {
+      await File(repository.pathFor(track)).rename(file.path);
+      rethrow;
+    }
+  });
+
+  Future<void> emptyTrash() =>
+      _transaction(() => repository.cleanTrash(all: true));
 
   Future<void> exportArchive(String path, {void Function()? check}) =>
       _transaction(() => repository.exportArchive(path, check: check));

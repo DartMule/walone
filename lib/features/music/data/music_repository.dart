@@ -2,13 +2,16 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart' show listEquals;
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/audio.dart';
+import '../domain/library_replica.dart';
 import '../domain/music.dart';
 import 'music_archive.dart';
 import 'music_database.dart';
+import 'partial_audio.dart';
 
 class MusicRepository {
   MusicRepository(this.directory, {this.audioFactory = DesktopAudio.new});
@@ -17,12 +20,20 @@ class MusicRepository {
   MusicDatabase? _database;
   Future<void>? _initialization;
   MusicLibrary library = MusicLibrary();
+  late LibraryVersions versions;
 
   MusicDatabase get database => _database ??= MusicDatabase.open(
     File(p.join(directory.path, 'library.sqlite')),
   );
 
-  Future<void> initialize() => _initialization ??= _initialize();
+  Future<void> initialize() => _initialization ??= _initialize().then((
+    _,
+  ) async {
+    versions = await database.transaction(() => database.versions(library));
+    await moveToTrash([for (final id in versions.deleted) versions.track(id)]);
+    await cleanTrash();
+    await PartialAudio(directory).prune();
+  });
 
   Future<void> _initialize() async {
     try {
@@ -64,7 +75,21 @@ class MusicRepository {
 
   Future<void> commit(MusicLibrary next) async {
     await initialize();
-    await database.save(next, library);
+    if (listEquals(library.tracks, next.tracks) &&
+        listEquals(library.playlists, next.playlists)) {
+      await database.save(next, library);
+      library = next;
+      return;
+    }
+    await commitVersions(next, versions.changed(library, next));
+  }
+
+  Future<void> commitVersions(
+    MusicLibrary next,
+    LibraryVersions updated,
+  ) async {
+    await database.save(next, library, replica: updated);
+    versions = updated;
     library = next;
   }
 
@@ -221,13 +246,62 @@ class MusicRepository {
     }
   }
 
+  Directory get trash => Directory(p.join(directory.path, '.trash'));
+
+  File trashed(MusicTrack track) => File(p.join(trash.path, track.id));
+
   Future<void> discard(List<MusicTrack> tracks) async {
-    final used = library.tracks.map((t) => t.filename).toSet();
-    for (final track in tracks) {
-      if (!used.contains(track.filename) &&
-          await File(pathFor(track)).exists()) {
-        await File(pathFor(track)).delete();
+    final used = library.tracks.map((t) => t.id).toSet();
+    for (final t in tracks) {
+      if (!used.contains(t.id) && await File(pathFor(t)).exists()) {
+        await File(pathFor(t)).delete();
       }
     }
+  }
+
+  Future<void> moveToTrash(List<MusicTrack> tracks) async {
+    final used = library.tracks.map((t) => t.id).toSet();
+    for (final t in tracks) {
+      if (used.contains(t.id)) continue;
+      final file = File(pathFor(t));
+      if (await FileSystemEntity.type(file.path, followLinks: false) !=
+          FileSystemEntityType.file) {
+        continue;
+      }
+      await trash.create();
+      if (!await _hasTrash()) {
+        throw FileSystemException('Invalid trash directory');
+      }
+      await file.setLastModified(DateTime.now());
+      await file.rename(trashed(t).path);
+    }
+  }
+
+  Future<bool> _hasTrash() async =>
+      await FileSystemEntity.type(trash.path, followLinks: false) ==
+      FileSystemEntityType.directory;
+
+  Future<void> cleanTrash({bool all = false}) async {
+    if (!await _hasTrash()) return;
+    final deadline = DateTime.now().subtract(const Duration(days: 30));
+    await for (final file in trash.list(followLinks: false)) {
+      if (file is File &&
+          RegExp(r'^[0-9a-f]{64}$').hasMatch(p.basename(file.path)) &&
+          (all || (await file.lastModified()).isBefore(deadline))) {
+        await file.delete();
+      }
+    }
+  }
+
+  Future<bool> matches(File file, String id) async {
+    if (file.parent.path == trash.path && !await _hasTrash()) return false;
+    if (await FileSystemEntity.type(file.path, followLinks: false) !=
+        FileSystemEntityType.file) {
+      return false;
+    }
+    final size = await file.length();
+    return size > 0 &&
+        size <= MusicArchive.maxAudio &&
+        (await sha256.bind(file.openRead()).first).toString() == id;
   }
 }

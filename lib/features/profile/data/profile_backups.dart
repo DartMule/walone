@@ -10,6 +10,7 @@ import '../../../playback_session.dart';
 import '../../atmosphere/domain/atmosphere.dart';
 import '../../music/data/music_database.dart';
 import '../../music/domain/music.dart';
+import '../../music/domain/library_replica.dart';
 import '../../statistics/data/statistics_database.dart';
 import 'backup_file.dart';
 import 'profile_store.dart';
@@ -85,6 +86,7 @@ class ProfileBackups {
       },
     );
     final music = session.music.state;
+    final versions = session.music.repository.versions;
     final atmosphere = session.atmosphere.state;
     if (await output.exists() ||
         p.isWithin(p.absolute(base.path), p.absolute(output.path))) {
@@ -92,6 +94,7 @@ class ProfileBackups {
     }
     await BackupFile.write(output, session.music.repository.directory, {
       'profile': current.portable,
+      'libraryVersions': versions.toJson(),
       'library': music.library.copyWith(position: music.position).toJson(),
       'statistics': stats,
       'atmosphere': {
@@ -147,6 +150,11 @@ class ProfileBackups {
     final db = MusicDatabase.open(File(p.join(music.path, 'library.sqlite')));
     try {
       await db.initializeLibrary(library);
+      if (data['libraryVersions'] != null) {
+        await db.writeVersions(
+          LibraryVersions.fromJson(jsonMap(data['libraryVersions'])),
+        );
+      }
       if (await db.load() == null) {
         throw const FormatException('Incomplete library');
       }
