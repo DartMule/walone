@@ -11,6 +11,8 @@ import android.graphics.drawable.Icon
 import android.os.Build
 import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
+import androidx.core.service.quicksettings.PendingIntentActivityWrapper
+import androidx.core.service.quicksettings.TileServiceCompat
 import org.json.JSONObject
 
 // Одна модель для виджета, шторки и быстрых настроек. Отсчёт ведёт Android.
@@ -88,7 +90,8 @@ internal object TimerControls {
         val builder = Notification.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_timer)
             .setContentTitle(context.getString(timer.title))
-            .setCategory(Notification.CATEGORY_STOPWATCH)
+            .setCategory(if (Build.VERSION.SDK_INT >= 31) Notification.CATEGORY_STOPWATCH
+                else Notification.CATEGORY_STATUS)
             .setOnlyAlertOnce(true)
             .setOngoing(timer.running)
             .setContentIntent(PendingIntent.getActivity(context, ID,
@@ -127,15 +130,12 @@ class TimerTile : TileService() {
         tile.updateTile()
     }
 
-    @Suppress("DEPRECATION")
     override fun onClick() {
         super.onClick()
         val command = TimerControls.current().action
         if (WaloneWidget.sendIfReady(command)) return
-        if (Build.VERSION.SDK_INT >= 34) {
-            startActivityAndCollapse(WaloneWidget.actionIntent(this, command))
-        } else {
-            startActivityAndCollapse(Intent(this, WidgetActionActivity::class.java).setAction(command))
-        }
+        val intent = Intent(this, WidgetActionActivity::class.java).setAction(command)
+        TileServiceCompat.startActivityAndCollapse(this, PendingIntentActivityWrapper(
+            this, 0, intent, PendingIntent.FLAG_UPDATE_CURRENT, false))
     }
 }
