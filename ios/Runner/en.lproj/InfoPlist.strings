@@ -1,0 +1,3 @@
+"NSLocationWhenInUseUsageDescription" = "Walone reads your Wi-Fi name to limit automatic sync to selected networks.";
+"NSLocalNetworkUsageDescription" = "Walone finds devices on your local network for pairing, sync and playlist sharing.";
+"NSCameraUsageDescription" = "Walone scans QR codes to pair devices and share playlists.";

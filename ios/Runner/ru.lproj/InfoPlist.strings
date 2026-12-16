@@ -1,0 +1,3 @@
+"NSLocationWhenInUseUsageDescription" = "Walone определяет имя сети Wi-Fi, чтобы автоматически синхронизировать данные только в выбранных сетях.";
+"NSLocalNetworkUsageDescription" = "Walone ищет устройства в локальной сети для сопряжения, синхронизации и обмена плейлистами.";
+"NSCameraUsageDescription" = "Walone сканирует QR-коды для сопряжения устройств и обмена плейлистами.";
