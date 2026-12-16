@@ -7,6 +7,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/mobile_audio_handler.dart';
 import 'package:walone/features/timer/presentation/sleep_timer_cubit.dart';
+import 'package:walone/features/timer/presentation/timer_cubit.dart';
 import 'package:walone/playback_session.dart';
 
 import 'media_fakes.dart';
@@ -19,8 +20,11 @@ void main() {
   const widgets = MethodChannel('dev.soyjanks.walone/widgets');
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+  final focus = <Map<Object?, Object?>>[];
+  final statistics = <Map<Object?, Object?>>[];
   final states = <Map<Object?, Object?>>[];
-  Future<bool> command(String value) async {
+  List<dynamic> favorites = [];
+  Future<bool> command(Object value) async {
     final result = Completer<bool>();
     await messenger.handlePlatformMessage(
       widgets.name,
@@ -37,9 +41,17 @@ void main() {
     session = PlaybackSession(root, audio: FakeAudio.new);
     await session.initialize();
     states.clear();
+    statistics.clear();
+    focus.clear();
     messenger.setMockMethodCallHandler(widgets, (call) async {
       if (call.method == 'clear') {
         states.clear();
+      } else if (call.method == 'focus') {
+        focus.add(call.arguments as Map<Object?, Object?>);
+      } else if (call.method == 'statistics') {
+        statistics.add(call.arguments as Map<Object?, Object?>);
+      } else if (call.method == 'favorites') {
+        favorites = (call.arguments as Map)['items'] as List;
       } else {
         states.add(call.arguments as Map<Object?, Object?>);
       }
@@ -64,6 +76,126 @@ void main() {
     messenger.setMockMethodCallHandler(widgets, null);
     await session.close();
     await root.delete(recursive: true);
+  });
+
+  test('Виджет статистики обновляется при смене цели без повторов', () async {
+    expect(statistics.single['goal'], 30);
+    await session.statistics.configure(goalMinutes: 45);
+    await session.statistics.configure(focusGoalMinutes: 90);
+    await Future<void>.delayed(Duration.zero);
+    expect(statistics.map((data) => data['goal']), [30, 45]);
+  });
+
+  test(
+    'Команды сохраняют выбор при переименовании и отклоняют удалённые записи',
+    () async {
+      final music = session.music;
+      await music.savePlaylist('Дорога');
+      final id = music.state.library.playlists.single.id;
+      final play = {'playlist': id};
+      expect(await command(play), isFalse);
+      final track = music.state.library.tracks.last;
+      await music.addToPlaylist({track.id}, id);
+      await music.savePlaylist('В пути', id: id);
+      await controls.pause();
+      expect(await command(play), isTrue);
+      expect(music.state.library.trackID, track.id);
+      expect(music.state.library.playingID, id);
+      await music.deletePlaylist(id);
+      expect(await command(play), isFalse);
+      final sounds = session.atmosphere;
+      await sounds.setLayer('rain', enabled: true);
+      await sounds.savePreset('Дождь');
+      final preset = sounds.state.presets.single.id;
+      expect(await command({'preset': preset}), isTrue);
+      expect(sounds.state.running, isTrue);
+      await sounds.deletePreset(preset);
+      expect(await command({'preset': preset}), isFalse);
+    },
+  );
+
+  test('Команда сна проверяет длительность до замены таймера', () async {
+    expect(await command({'sleep': 20}), isTrue);
+    expect(await command({'sleep': 0}), isFalse);
+    expect(await command({'sleep': 1441}), isFalse);
+    expect(await command({'sleep': '20'}), isFalse);
+    expect(session.sleep.state?.duration, const Duration(minutes: 20));
+    expect(session.sleep.state?.target, SleepTarget.both);
+    expect(session.sleep.state?.fade, isTrue);
+    expect(await command('sleep.cancel'), isTrue);
+    expect(session.sleep.state, isNull);
+  });
+
+  test(
+    'Виджет публикует только выбранное и не запускает устаревшие кнопки',
+    () async {
+      final music = session.music;
+      final sounds = session.atmosphere;
+      await music.savePlaylist('Утро');
+      final id = music.state.library.playlists.single.id;
+      await music.addToPlaylist({music.state.library.tracks.last.id}, id);
+      await sounds.setLayer('rain', enabled: true);
+      await sounds.savePreset('Дождь');
+      final preset = sounds.state.presets.single.id;
+      final keys = ['preset:$preset', 'playlist:$id'];
+      await session.favorites.save(keys);
+      await Future<void>.delayed(Duration.zero);
+      expect(favorites.map((e) => e['name']), ['Дождь', 'Утро']);
+      await music.savePlaylist('Утро 2', id: id);
+      await Future<void>.delayed(Duration.zero);
+      expect(favorites.last['name'], 'Утро 2');
+      expect(await command('favorite:playlist:$id'), isTrue);
+      expect(await command('favorite:preset:$preset'), isTrue);
+      await session.favorites.save(['playlist:$id']);
+      expect(await command('favorite:preset:$preset'), isFalse);
+      await music.deletePlaylist(id);
+      expect(await command('favorite:playlist:$id'), isFalse);
+      await Future<void>.delayed(Duration.zero);
+      expect(favorites, isEmpty);
+    },
+  );
+
+  test('Лимит избранного проверяется до записи', () async {
+    for (var i = 0; i < 5; i++) {
+      await session.atmosphere.savePreset('Набор $i');
+    }
+    final keys = session.favorites.available.map((e) => e.key);
+    await session.favorites.save(keys.take(4));
+    await expectLater(session.favorites.save(keys), throwsArgumentError);
+    expect(session.favorites.state, keys.take(4));
+  });
+
+  test('Помодоро на виджете независимо от секундомера и таймера сна', () async {
+    expect(focus.single['seconds'], 1500);
+    expect(focus.single['goal'], 60);
+    await session.statistics.configure(focusGoalMinutes: 45);
+    session.timer.selectMode(TimerMode.stopwatch);
+    await command('stopwatch.start');
+    await command({'sleep': 20});
+    expect(await command('pomodoro.start'), isTrue);
+    expect(focus.last['goal'], 45);
+    final started = focus.last;
+    expect(
+      started['anchor'],
+      greaterThan(DateTime.now().millisecondsSinceEpoch),
+    );
+    await Future<void>.delayed(const Duration(milliseconds: 450));
+    expect(identical(focus.last, started), isTrue);
+    await command('pomodoro.pause');
+    expect(focus.last['anchor'], 0);
+    expect(focus.last['seconds'], greaterThan(1497));
+    await command('pomodoro.skip');
+    expect(focus.last['phase'], 1);
+    expect(focus.last['seconds'], 300);
+    await command('pomodoro.start');
+    expect(focus.last['anchor'], greaterThan(0));
+    await command('pomodoro.reset');
+    expect(focus.last['phase'], 0);
+    expect(focus.last['anchor'], 0);
+    expect(focus.last['seconds'], 1500);
+    expect(session.timer.state.mode, TimerMode.stopwatch);
+    expect(session.timer.state.stopwatch.running, isTrue);
+    expect(session.sleep.state, isNotNull);
   });
 
   test('Виджет управляет общей сессией и не публикует каждый тик', () async {
