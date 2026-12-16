@@ -16,6 +16,7 @@
 через `fvm flutter devices`. Для интерактивного запуска используйте
 `fvm flutter run -d <device-id>`. Рабочий идентификатор обеих платформ —
 `dev.soyjanks.walone`. Для симулятора iOS подпись не требуется.
+Перед выпуском пройдите [проверку мобильных клиентов](mobile-release-check.md).
 
 ```sh
 fvm flutter test --concurrency=1 test/mobile_workspace_test.dart
