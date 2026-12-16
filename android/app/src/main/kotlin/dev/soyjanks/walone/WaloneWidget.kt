@@ -36,10 +36,29 @@ class WaloneWidget : AppWidgetProvider() {
             bridge.setMethodCallHandler { call, result ->
                 val prefs = context.getSharedPreferences("widget", Context.MODE_PRIVATE)
                 when (call.method) {
+                    "focus" -> {
+                        val focus = JSONObject(call.arguments as Map<*, *>)
+                        prefs.edit().putString("focus", focus.toString()).apply()
+                        FocusWidget.render(context)
+                        result.success(null)
+                    }
+                    "statistics" -> {
+                        val stats = JSONObject(call.arguments as Map<*, *>)
+                        prefs.edit().putString("statistics", stats.toString()).apply()
+                        StatisticsWidget.render(context)
+                        result.success(null)
+                    }
+                    "favorites" -> {
+                        val items = JSONObject(call.arguments as Map<*, *>).getJSONArray("items")
+                        prefs.edit().putString("favorites", items.toString()).apply()
+                        FavoritesWidget.render(context)
+                        result.success(null)
+                    }
                     "publish" -> {
                         val state = JSONObject(call.arguments as Map<*, *>)
                         prefs.edit().putString("state", state.toString()).apply()
                         channel = bridge
+                        TimerControls.update(context, TimerSnapshot(state))
                         render(context)
                         result.success(null)
                         val action = pending
@@ -50,20 +69,37 @@ class WaloneWidget : AppWidgetProvider() {
                         channel = null
                         pending = null
                         prefs.edit().clear().apply()
+                        FocusWidget.render(context)
+                        StatisticsWidget.render(context)
+                        FavoritesWidget.render(context)
+                        TimerControls.update(context, null)
                         render(context)
                         result.success(null)
                     }
-                    "snapshot" -> result.success(mapOf("saved" to prefs.contains("state")))
+                    "snapshot" -> result.success(mapOf(
+                        "saved" to prefs.contains("state"),
+                        "focus" to prefs.contains("focus"),
+                        "focusRunning" to (JSONObject(prefs.getString("focus", "{}") ?: "{}").optLong("anchor") > 0),
+                        "statistics" to prefs.contains("statistics"),
+                        "favorites" to (prefs.getString("favorites", "[]") != "[]")
+                    ))
                     else -> result.notImplemented()
                 }
             }
         }
 
+        fun actionIntent(context: Context, command: String): PendingIntent =
+            PendingIntent.getActivity(context, 0,
+                Intent(context, WidgetActionActivity::class.java).setAction(command), FLAGS)
+
+        fun sendIfReady(command: String): Boolean {
+            val bridge = channel ?: return false
+            bridge.invokeMethod("command", command)
+            return true
+        }
+
         fun dispatch(context: Context, command: String) {
-            val bridge = channel
-            if (bridge != null) {
-                bridge.invokeMethod("command", command)
-            } else {
+            if (!sendIfReady(command)) {
                 pending = command
                 context.startActivity(Intent(context, MainActivity::class.java)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP))
@@ -76,18 +112,14 @@ class WaloneWidget : AppWidgetProvider() {
             if (ids.isEmpty()) return
             val prefs = context.getSharedPreferences("widget", Context.MODE_PRIVATE)
             val s = JSONObject(prefs.getString("state", "{}") ?: "{}")
-            val mode = s.optString("mode", "pomodoro")
-            val running = s.optBoolean("running")
-            val watch = mode == "stopwatch"
-            val sleep = mode == "sleep"
+            val timer = TimerSnapshot(s)
             val playing = s.optBoolean("playing")
-            val anchor = s.optLong("anchor")
+            val anchor = timer.anchor
             val delta = anchor - System.currentTimeMillis()
-            val ticking = running && (watch || delta > 0)
+            val ticking = timer.running && !timer.expired
             val views = RemoteViews(context.packageName, R.layout.walone_widget)
             fun button(id: Int, action: String) {
-                val intent = Intent(context, WidgetActionActivity::class.java).setAction(action)
-                views.setOnClickPendingIntent(id, PendingIntent.getActivity(context, id, intent, FLAGS))
+                views.setOnClickPendingIntent(id, actionIntent(context, action))
             }
             fun show(id: Int, visible: Boolean) =
                 views.setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
@@ -96,18 +128,12 @@ class WaloneWidget : AppWidgetProvider() {
             val title = listOf(s.optString("title", "Walone"), s.optString("artist"))
                 .filter { it.isNotBlank() }.joinToString(" · ")
             views.setTextViewText(R.id.widget_title, title)
-            views.setTextViewText(R.id.widget_mode, context.getString(when {
-                sleep -> R.string.widget_sleep
-                watch -> R.string.widget_watch
-                s.optBoolean("rest") -> R.string.widget_break
-                else -> R.string.widget_focus
-            }))
+            views.setTextViewText(R.id.widget_mode, context.getString(timer.title))
             show(R.id.widget_clock, ticking)
             show(R.id.widget_time, !ticking)
-            views.setChronometerCountDown(R.id.widget_clock, !watch)
+            views.setChronometerCountDown(R.id.widget_clock, !timer.watch)
             views.setChronometer(R.id.widget_clock, SystemClock.elapsedRealtime() + delta, null, ticking)
-            val time = s.optInt("seconds", 1500)
-            views.setTextViewText(R.id.widget_time, "%02d:%02d".format(time / 60, time % 60))
+            views.setTextViewText(R.id.widget_time, timer.clock)
             show(R.id.widget_previous, s.optBoolean("skip"))
             show(R.id.widget_next, s.optBoolean("skip"))
             views.setImageViewResource(R.id.widget_play,
@@ -117,23 +143,15 @@ class WaloneWidget : AppWidgetProvider() {
             button(R.id.widget_play, if (playing) "pause" else "play")
             button(R.id.widget_previous, "previous")
             button(R.id.widget_next, "next")
-            button(R.id.widget_timer, when {
-                sleep -> "sleep.cancel"
-                running -> "$mode.pause"
-                else -> "$mode.start"
-            })
-            views.setTextViewText(R.id.widget_timer, context.getString(when {
-                sleep -> R.string.widget_stop
-                running -> R.string.widget_pause
-                else -> R.string.widget_start
-            }))
-            show(R.id.widget_reset, !sleep && s.optBoolean("active"))
-            button(R.id.widget_reset, "$mode.reset")
+            button(R.id.widget_timer, timer.action)
+            views.setTextViewText(R.id.widget_timer, context.getString(timer.actionTitle))
+            show(R.id.widget_reset, !timer.sleep && timer.active)
+            button(R.id.widget_reset, "${timer.mode}.reset")
             manager.updateAppWidget(ids, views)
             val alarm = context.getSystemService(AlarmManager::class.java)
             val refresh = PendingIntent.getBroadcast(context, 0,
                 Intent(context, WaloneWidget::class.java).setAction(REFRESH), FLAGS)
-            if (ticking && !watch) alarm.set(AlarmManager.RTC, anchor, refresh) else alarm.cancel(refresh)
+            if (ticking && !timer.watch) alarm.set(AlarmManager.RTC, anchor, refresh) else alarm.cancel(refresh)
         }
     }
 }

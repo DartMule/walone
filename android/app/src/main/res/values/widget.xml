@@ -9,4 +9,21 @@
     <string name="widget_previous">Previous</string>
     <string name="widget_next">Next</string>
     <string name="widget_play">Play</string>
+    <string name="timer_tile">Walone timer</string>
+    <string name="timer_channel">Timer controls</string>
+    <string name="widget_favorites">Walone · Favorites</string>
+    <string name="widget_favorites_hint">Open Walone → Home → Widget favorites</string>
+    <string name="widget_statistics">Walone · Statistics</string>
+    <string name="stats_hint">Open Walone to update statistics</string>
+    <string name="stats_listening">Listening</string>
+    <string name="stats_minutes">%1$d / %2$d min</string>
+    <string name="stats_streak">Streak · %1$d</string>
+    <string name="stats_calendar">Activity over 28 days</string>
+    <string name="widget_pomodoro">Walone · Pomodoro</string>
+    <string name="focus_goal">Daily focus</string>
+    <string name="focus_left">%1$d min left</string>
+    <string name="focus_reached">Goal reached</string>
+    <string name="focus_finished">Finished</string>
+    <string name="focus_reset">Reset</string>
+    <string name="focus_skip">Skip interval</string>
 </resources>

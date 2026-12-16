@@ -9,4 +9,21 @@
     <string name="widget_previous">Назад</string>
     <string name="widget_next">Далее</string>
     <string name="widget_play">Играть</string>
+    <string name="timer_tile">Таймер Walone</string>
+    <string name="timer_channel">Управление таймером</string>
+    <string name="widget_favorites">Walone · Избранное</string>
+    <string name="widget_favorites_hint">Откройте Walone → Дом → Избранное для виджета</string>
+    <string name="widget_statistics">Walone · Статистика</string>
+    <string name="stats_hint">Откройте Walone для обновления статистики</string>
+    <string name="stats_listening">Музыка и фон</string>
+    <string name="stats_minutes">%1$d / %2$d мин</string>
+    <string name="stats_streak">Серия · %1$d</string>
+    <string name="stats_calendar">Активность за 28 дней</string>
+    <string name="widget_pomodoro">Walone · Помодоро</string>
+    <string name="focus_goal">Цель дня</string>
+    <string name="focus_left">Осталось %1$d мин</string>
+    <string name="focus_reached">Цель достигнута</string>
+    <string name="focus_finished">Готово</string>
+    <string name="focus_reset">Сбросить</string>
+    <string name="focus_skip">Пропустить интервал</string>
 </resources>
