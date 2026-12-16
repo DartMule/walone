@@ -82,3 +82,71 @@ struct StartWalone: LiveActivityIntent {
     return .result()
   }
 }
+
+struct WaloneFavorite: Codable, Hashable {
+  let key: String
+  let name: String
+  static let kind = "WaloneFavorites"
+  static var file: URL? {
+    WaloneState.file?.deletingLastPathComponent().appendingPathComponent("favorites.json")
+  }
+  static func read() -> [Self] {
+    guard let file, let data = try? Data(contentsOf: file) else { return [] }
+    return (try? JSONDecoder().decode([Self].self, from: data)) ?? []
+  }
+}
+
+struct WaloneStatistics: Codable, Equatable {
+  let day: String
+  let focus: Bool
+  let minutes: Int
+  let goal: Int
+  let cells: String
+  let streak: Int
+
+  static let kind = "WaloneStatistics"
+  static var file: URL? {
+    WaloneState.file?.deletingLastPathComponent().appendingPathComponent("statistics.json")
+  }
+  static func read() -> Self? {
+    guard let file, let data = try? Data(contentsOf: file) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
+  }
+}
+
+struct WaloneFocus: Codable {
+  var day = ""
+  var minutes = 0
+  var goal = 60
+  var phase = 0
+  var repeats = 2
+  var work = 25
+  var rest = 5
+  var anchor: Int64 = 0
+  var seconds = 1500
+
+  static let kind = "WaloneFocusGoal"
+  static var file: URL? {
+    WaloneState.file?.deletingLastPathComponent().appendingPathComponent("focus.json")
+  }
+  static func read() -> Self? {
+    guard let file, let data = try? Data(contentsOf: file) else { return nil }
+    return try? JSONDecoder().decode(Self.self, from: data)
+  }
+
+  var finished: Bool { phase >= repeats * 2 }
+  var deadline: Date? { anchor > 0 ? Date(timeIntervalSince1970: Double(anchor) / 1000) : nil }
+
+  // WidgetKit can advance the display while the app is suspended.
+  mutating func advance(to now: Date) {
+    while let end = deadline, end <= now {
+      phase += 1
+      anchor = finished ? 0 : anchor + Int64(phase.isMultiple(of: 2) ? work : rest) * 60000
+      seconds = 0
+    }
+    let parts = Calendar(identifier: .gregorian).dateComponents([.year, .month, .day], from: now)
+    if day != String(format: "%04d-%02d-%02d", parts.year!, parts.month!, parts.day!) {
+      minutes = 0
+    }
+  }
+}

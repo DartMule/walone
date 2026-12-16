@@ -1,0 +1,6 @@
+"Play a playlist in ${applicationName}" = "Play a playlist in ${applicationName}";
+"Play ${playlist} in ${applicationName}" = "Play ${playlist} in ${applicationName}";
+"Play sounds in ${applicationName}" = "Play sounds in ${applicationName}";
+"Play sounds ${preset} in ${applicationName}" = "Play sounds ${preset} in ${applicationName}";
+"${action} in ${applicationName}" = "${action} in ${applicationName}";
+"Set a sleep timer in ${applicationName}" = "Set a sleep timer in ${applicationName}";

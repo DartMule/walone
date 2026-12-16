@@ -10,8 +10,10 @@
 		02DD90CB1A112900EC7DDB3A /* WaloneWidgets.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = 885EB3C73D81FF856709E5C8 /* WaloneWidgets.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		06833A39BC53713ED17585CA /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B57743222DA440C40A8BCF10 /* Foundation.framework */; };
 		1498D2341E8E89220040F4C2 /* GeneratedPluginRegistrant.m in Sources */ = {isa = PBXBuildFile; fileRef = 1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */; };
+		2E52AA136D19649E4DE4BAE3 /* Localizable.strings in Resources */ = {isa = PBXBuildFile; fileRef = 71FAC6D16CF94BA39C728F4F /* Localizable.strings */; };
 		331C808B294A63AB00263BE5 /* RunnerTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 331C807B294A618700263BE5 /* RunnerTests.swift */; };
 		3B3967161E833CAA004F5970 /* AppFrameworkInfo.plist in Resources */ = {isa = PBXBuildFile; fileRef = 3B3967151E833CAA004F5970 /* AppFrameworkInfo.plist */; };
+		6460095D3EF4888FBB56EB8A /* Foundation.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = B57743222DA440C40A8BCF10 /* Foundation.framework */; };
 		74858FAF1ED2DC5600515810 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 74858FAE1ED2DC5600515810 /* AppDelegate.swift */; };
 		7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
@@ -19,9 +21,13 @@
 		97C146FC1CF9000F007C117D /* Main.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FA1CF9000F007C117D /* Main.storyboard */; };
 		97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FD1CF9000F007C117D /* Assets.xcassets */; };
 		97C147011CF9000F007C117D /* LaunchScreen.storyboard in Resources */ = {isa = PBXBuildFile; fileRef = 97C146FF1CF9000F007C117D /* LaunchScreen.storyboard */; };
+		9EF3FCA17F761FDE1CFE6F64 /* ShareViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = D203B626B9F6395ADC4984BB /* ShareViewController.swift */; };
 		A1000AA0DD10000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1000AA0DD10000000000002 /* PrivacyInfo.xcprivacy */; };
 		B0E61E3BDED2B7F3ADB6EF25 /* WaloneState.swift in Sources */ = {isa = PBXBuildFile; fileRef = DD979AB1450CCFA2F80209F9 /* WaloneState.swift */; };
+		BC6F55EFEA25A606BE1739B8 /* AppShortcuts.strings in Resources */ = {isa = PBXBuildFile; fileRef = 8C27D023A09BDF3D6770CB57 /* AppShortcuts.strings */; };
+		CC15B133C31DC3749FF52100 /* WaloneShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77FFFAB1FB220A756349D89D /* WaloneShortcuts.swift */; };
 		D0B80F19F83A5B3A12A800B1 /* WaloneWidgets.swift in Sources */ = {isa = PBXBuildFile; fileRef = FC9B16D4DCA4D14350B23FA6 /* WaloneWidgets.swift */; };
+		F21147280670D1B72A5FB024 /* WaloneShare.appex in Embed App Extensions */ = {isa = PBXBuildFile; fileRef = FF697F8C66A7B8CB74D199DA /* WaloneShare.appex */; settings = {ATTRIBUTES = (RemoveHeadersOnCopy, ); }; };
 		F348CDA1E42D321BF4336E83 /* WidgetBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = 31BF8181E8799E14404FE19C /* WidgetBridge.swift */; };
 /* End PBXBuildFile section */
 
@@ -32,6 +38,13 @@
 			proxyType = 1;
 			remoteGlobalIDString = 97C146ED1CF9000F007C117D;
 			remoteInfo = Runner;
+		};
+		B88AD335A9B65F7C85FDB58C /* PBXContainerItemProxy */ = {
+			isa = PBXContainerItemProxy;
+			containerPortal = 97C146E61CF9000F007C117D /* Project object */;
+			proxyType = 1;
+			remoteGlobalIDString = 847B3FB648EB2E4D6128EFB1;
+			remoteInfo = WaloneShare;
 		};
 		C02FBA9B9DBB4FAED2C96A97 /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
@@ -50,6 +63,7 @@
 			dstSubfolderSpec = 13;
 			files = (
 				02DD90CB1A112900EC7DDB3A /* WaloneWidgets.appex in Embed App Extensions */,
+				F21147280670D1B72A5FB024 /* WaloneShare.appex in Embed App Extensions */,
 			);
 			name = "Embed App Extensions";
 			runOnlyForDeploymentPostprocessing = 0;
@@ -67,8 +81,10 @@
 /* End PBXCopyFilesBuildPhase section */
 
 /* Begin PBXFileReference section */
+		10B2E885B5DCC8E086A5DF6B /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/Localizable.strings; sourceTree = "<group>"; };
 		1498D2321E8E86230040F4C2 /* GeneratedPluginRegistrant.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = GeneratedPluginRegistrant.h; sourceTree = "<group>"; };
 		1498D2331E8E89220040F4C2 /* GeneratedPluginRegistrant.m */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.c.objc; path = GeneratedPluginRegistrant.m; sourceTree = "<group>"; };
+		1A58D0137C0D55F25DD103C4 /* ru */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/Localizable.strings; sourceTree = "<group>"; };
 		31BF8181E8799E14404FE19C /* WidgetBridge.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WidgetBridge.swift; sourceTree = "<group>"; };
 		331C807B294A618700263BE5 /* RunnerTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RunnerTests.swift; sourceTree = "<group>"; };
 		331C8081294A63A400263BE5 /* RunnerTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = RunnerTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
@@ -76,9 +92,12 @@
 		74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = "Runner-Bridging-Header.h"; sourceTree = "<group>"; };
 		74858FAE1ED2DC5600515810 /* AppDelegate.swift */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = sourcecode.swift; path = AppDelegate.swift; sourceTree = "<group>"; };
 		76BBBCB7BDEDDE8C32F2CF9C /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
+		77FFFAB1FB220A756349D89D /* WaloneShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaloneShortcuts.swift; sourceTree = "<group>"; };
+		788031928B041E030E9667CF /* en */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = en; path = en.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SceneDelegate.swift; sourceTree = "<group>"; };
 		78E0A7A72DC9AD7400C4905E /* FlutterGeneratedPluginSwiftPackage */ = {isa = PBXFileReference; lastKnownFileType = wrapper; name = FlutterGeneratedPluginSwiftPackage; path = Flutter/ephemeral/Packages/FlutterGeneratedPluginSwiftPackage; sourceTree = "<group>"; };
 		7AFA3C8E1D35360C0083082E /* Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = Release.xcconfig; path = Flutter/Release.xcconfig; sourceTree = "<group>"; };
+		7BC6B454086B17F2CF1D3888 /* WaloneShare.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = WaloneShare.entitlements; sourceTree = "<group>"; };
 		885EB3C73D81FF856709E5C8 /* WaloneWidgets.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WaloneWidgets.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 		9740EEB21CF90195004384FC /* Debug.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Debug.xcconfig; path = Flutter/Debug.xcconfig; sourceTree = "<group>"; };
 		9740EEB31CF90195004384FC /* Generated.xcconfig */ = {isa = PBXFileReference; fileEncoding = 4; lastKnownFileType = text.xcconfig; name = Generated.xcconfig; path = Flutter/Generated.xcconfig; sourceTree = "<group>"; };
@@ -88,10 +107,14 @@
 		97C147001CF9000F007C117D /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.storyboard; name = Base; path = Base.lproj/LaunchScreen.storyboard; sourceTree = "<group>"; };
 		97C147021CF9000F007C117D /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		A1000AA0DD10000000000002 /* PrivacyInfo.xcprivacy */ = {isa = PBXFileReference; lastKnownFileType = text.xml; path = PrivacyInfo.xcprivacy; sourceTree = "<group>"; };
+		AA8235408C539EBA59308D6A /* ru */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.strings; name = ru; path = ru.lproj/AppShortcuts.strings; sourceTree = "<group>"; };
 		B57743222DA440C40A8BCF10 /* Foundation.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Foundation.framework; path = Platforms/iPhoneOS.platform/Developer/SDKs/iPhoneOS18.0.sdk/System/Library/Frameworks/Foundation.framework; sourceTree = DEVELOPER_DIR; };
+		D203B626B9F6395ADC4984BB /* ShareViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = ShareViewController.swift; sourceTree = "<group>"; };
+		D80C9364939634D6C4B93626 /* Info.plist */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 		DD979AB1450CCFA2F80209F9 /* WaloneState.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaloneState.swift; sourceTree = "<group>"; };
 		FA781F35587A632E1DAFB447 /* WaloneWidgets.entitlements */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = text.plist.entitlements; path = WaloneWidgets.entitlements; sourceTree = "<group>"; };
 		FC9B16D4DCA4D14350B23FA6 /* WaloneWidgets.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = WaloneWidgets.swift; sourceTree = "<group>"; };
+		FF697F8C66A7B8CB74D199DA /* WaloneShare.appex */ = {isa = PBXFileReference; explicitFileType = "wrapper.app-extension"; includeInIndex = 0; path = WaloneShare.appex; sourceTree = BUILT_PRODUCTS_DIR; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -100,6 +123,14 @@
 			buildActionMask = 2147483647;
 			files = (
 				06833A39BC53713ED17585CA /* Foundation.framework in Frameworks */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		4D8EBA2AAC539F2BA69AADBE /* Frameworks */ = {
+			isa = PBXFrameworksBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				6460095D3EF4888FBB56EB8A /* Foundation.framework in Frameworks */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -114,6 +145,17 @@
 /* End PBXFrameworksBuildPhase section */
 
 /* Begin PBXGroup section */
+		0B00CAB1ECEF609D0CC32E2A /* WaloneShare */ = {
+			isa = PBXGroup;
+			children = (
+				D203B626B9F6395ADC4984BB /* ShareViewController.swift */,
+				D80C9364939634D6C4B93626 /* Info.plist */,
+				7BC6B454086B17F2CF1D3888 /* WaloneShare.entitlements */,
+			);
+			name = WaloneShare;
+			path = WaloneShare;
+			sourceTree = "<group>";
+		};
 		331C8082294A63A400263BE5 /* RunnerTests */ = {
 			isa = PBXGroup;
 			children = (
@@ -163,6 +205,7 @@
 				331C8082294A63A400263BE5 /* RunnerTests */,
 				402C8260EFA7505C8B6E47ED /* WaloneWidgets */,
 				7A7930ADCA41E64D7685D9CF /* Frameworks */,
+				0B00CAB1ECEF609D0CC32E2A /* WaloneShare */,
 			);
 			sourceTree = "<group>";
 		};
@@ -172,6 +215,7 @@
 				97C146EE1CF9000F007C117D /* Runner.app */,
 				331C8081294A63A400263BE5 /* RunnerTests.xctest */,
 				885EB3C73D81FF856709E5C8 /* WaloneWidgets.appex */,
+				FF697F8C66A7B8CB74D199DA /* WaloneShare.appex */,
 			);
 			name = Products;
 			sourceTree = "<group>";
@@ -190,6 +234,9 @@
 				7884E8672EC3CC0400C636F2 /* SceneDelegate.swift */,
 				74858FAD1ED2DC5600515810 /* Runner-Bridging-Header.h */,
 				31BF8181E8799E14404FE19C /* WidgetBridge.swift */,
+				77FFFAB1FB220A756349D89D /* WaloneShortcuts.swift */,
+				71FAC6D16CF94BA39C728F4F /* Localizable.strings */,
+				8C27D023A09BDF3D6770CB57 /* AppShortcuts.strings */,
 			);
 			path = Runner;
 			sourceTree = "<group>";
@@ -239,6 +286,23 @@
 			productReference = 331C8081294A63A400263BE5 /* RunnerTests.xctest */;
 			productType = "com.apple.product-type.bundle.unit-test";
 		};
+		847B3FB648EB2E4D6128EFB1 /* WaloneShare */ = {
+			isa = PBXNativeTarget;
+			buildConfigurationList = 079FE7E3402650B86A2D617F /* Build configuration list for PBXNativeTarget "WaloneShare" */;
+			buildPhases = (
+				9DB3DD80E6A0600EB17129AA /* Sources */,
+				4D8EBA2AAC539F2BA69AADBE /* Frameworks */,
+				8243BF412AE7F73A3DB50820 /* Resources */,
+			);
+			buildRules = (
+			);
+			dependencies = (
+			);
+			name = WaloneShare;
+			productName = WaloneShare;
+			productReference = FF697F8C66A7B8CB74D199DA /* WaloneShare.appex */;
+			productType = "com.apple.product-type.app-extension";
+		};
 		97C146ED1CF9000F007C117D /* Runner */ = {
 			isa = PBXNativeTarget;
 			buildConfigurationList = 97C147051CF9000F007C117D /* Build configuration list for PBXNativeTarget "Runner" */;
@@ -255,6 +319,7 @@
 			);
 			dependencies = (
 				06B19E9C0337EE6BCAEF7248 /* PBXTargetDependency */,
+				BAD3081F07B6A874FBA06EAD /* PBXTargetDependency */,
 			);
 			name = Runner;
 			packageProductDependencies = (
@@ -291,6 +356,7 @@
 			knownRegions = (
 				en,
 				Base,
+				ru,
 			);
 			mainGroup = 97C146E51CF9000F007C117D;
 			packageReferences = (
@@ -303,6 +369,7 @@
 				97C146ED1CF9000F007C117D /* Runner */,
 				331C8080294A63A400263BE5 /* RunnerTests */,
 				233CF585E8E522D184E555E3 /* WaloneWidgets */,
+				847B3FB648EB2E4D6128EFB1 /* WaloneShare */,
 			);
 		};
 /* End PBXProject section */
@@ -322,6 +389,13 @@
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
+		8243BF412AE7F73A3DB50820 /* Resources */ = {
+			isa = PBXResourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
 		97C146EC1CF9000F007C117D /* Resources */ = {
 			isa = PBXResourcesBuildPhase;
 			buildActionMask = 2147483647;
@@ -331,6 +405,8 @@
 				97C146FE1CF9000F007C117D /* Assets.xcassets in Resources */,
 				A1000AA0DD10000000000001 /* PrivacyInfo.xcprivacy in Resources */,
 				97C146FC1CF9000F007C117D /* Main.storyboard in Resources */,
+				2E52AA136D19649E4DE4BAE3 /* Localizable.strings in Resources */,
+				BC6F55EFEA25A606BE1739B8 /* AppShortcuts.strings in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -397,6 +473,15 @@
 				7884E8682EC3CC0700C636F2 /* SceneDelegate.swift in Sources */,
 				7A67157FB066CD06868D0C8D /* WaloneState.swift in Sources */,
 				F348CDA1E42D321BF4336E83 /* WidgetBridge.swift in Sources */,
+				CC15B133C31DC3749FF52100 /* WaloneShortcuts.swift in Sources */,
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+		};
+		9DB3DD80E6A0600EB17129AA /* Sources */ = {
+			isa = PBXSourcesBuildPhase;
+			buildActionMask = 2147483647;
+			files = (
+				9EF3FCA17F761FDE1CFE6F64 /* ShareViewController.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -414,9 +499,33 @@
 			target = 97C146ED1CF9000F007C117D /* Runner */;
 			targetProxy = 331C8085294A63A400263BE5 /* PBXContainerItemProxy */;
 		};
+		BAD3081F07B6A874FBA06EAD /* PBXTargetDependency */ = {
+			isa = PBXTargetDependency;
+			name = WaloneShare;
+			target = 847B3FB648EB2E4D6128EFB1 /* WaloneShare */;
+			targetProxy = B88AD335A9B65F7C85FDB58C /* PBXContainerItemProxy */;
+		};
 /* End PBXTargetDependency section */
 
 /* Begin PBXVariantGroup section */
+		71FAC6D16CF94BA39C728F4F /* Localizable.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				10B2E885B5DCC8E086A5DF6B /* en */,
+				1A58D0137C0D55F25DD103C4 /* ru */,
+			);
+			name = Localizable.strings;
+			sourceTree = "<group>";
+		};
+		8C27D023A09BDF3D6770CB57 /* AppShortcuts.strings */ = {
+			isa = PBXVariantGroup;
+			children = (
+				788031928B041E030E9667CF /* en */,
+				AA8235408C539EBA59308D6A /* ru */,
+			);
+			name = AppShortcuts.strings;
+			sourceTree = "<group>";
+		};
 		97C146FA1CF9000F007C117D /* Main.storyboard */ = {
 			isa = PBXVariantGroup;
 			children = (
@@ -605,6 +714,53 @@
 			};
 			name = Profile;
 		};
+		6E34A8D06F5C37FA369DD2BF /* Debug */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 9740EEB21CF90195004384FC /* Debug.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = WaloneShare/WaloneShare.entitlements;
+				INFOPLIST_FILE = WaloneShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.soyjanks.walone.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			};
+			name = Debug;
+		};
+		9457240F1FF2839BCF46D371 /* Release */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = WaloneShare/WaloneShare.entitlements;
+				INFOPLIST_FILE = WaloneShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.soyjanks.walone.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Release;
+		};
 		97C147031CF9000F007C117D /* Debug */ = {
 			isa = XCBuildConfiguration;
 			buildSettings = {
@@ -763,6 +919,30 @@
 			};
 			name = Release;
 		};
+		E77C7B772343E7998984BC06 /* Profile */ = {
+			isa = XCBuildConfiguration;
+			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
+			buildSettings = {
+				APPLICATION_EXTENSION_API_ONLY = YES;
+				CLANG_ENABLE_OBJC_WEAK = NO;
+				CODE_SIGN_ENTITLEMENTS = WaloneShare/WaloneShare.entitlements;
+				INFOPLIST_FILE = WaloneShare/Info.plist;
+				IPHONEOS_DEPLOYMENT_TARGET = 17.0;
+				LD_RUNPATH_SEARCH_PATHS = (
+					"$(inherited)",
+					"@executable_path/Frameworks",
+					"@executable_path/../../Frameworks",
+				);
+				PRODUCT_BUNDLE_IDENTIFIER = dev.soyjanks.walone.share;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SKIP_INSTALL = YES;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				VALIDATE_PRODUCT = YES;
+			};
+			name = Profile;
+		};
 		FAFE202145A2CF2E5DAFFA81 /* Release */ = {
 			isa = XCBuildConfiguration;
 			baseConfigurationReference = 7AFA3C8E1D35360C0083082E /* Release.xcconfig */;
@@ -790,6 +970,16 @@
 /* End XCBuildConfiguration section */
 
 /* Begin XCConfigurationList section */
+		079FE7E3402650B86A2D617F /* Build configuration list for PBXNativeTarget "WaloneShare" */ = {
+			isa = XCConfigurationList;
+			buildConfigurations = (
+				9457240F1FF2839BCF46D371 /* Release */,
+				6E34A8D06F5C37FA369DD2BF /* Debug */,
+				E77C7B772343E7998984BC06 /* Profile */,
+			);
+			defaultConfigurationIsVisible = 0;
+			defaultConfigurationName = Release;
+		};
 		331C8087294A63A400263BE5 /* Build configuration list for PBXNativeTarget "RunnerTests" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
