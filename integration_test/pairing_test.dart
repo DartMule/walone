@@ -412,13 +412,13 @@ void main() {
       );
       expect(find.text('Плейлисты'), findsNothing);
       await receiver.permitCatalog(receiver.links.single, true);
-      await waitFor(find.text('Плейлисты'));
+      await waitFor(find.text('Плейлисты').hitTestable());
       await tester.tap(find.text('Плейлисты'));
-      await waitFor(find.text('birds-1'));
+      await waitFor(find.text('birds-1').hitTestable());
       await tester.tap(find.text('birds-1'));
       await waitFor(find.byIcon(Icons.play_circle_outline));
       await tester.tap(find.byIcon(Icons.play_circle_outline));
-      await waitFor(find.text('Пресеты'));
+      await waitFor(find.text('Пресеты').hitTestable());
       expect(
         receiver.music!.state.library.playingID,
         receiver.music!.state.library.playlists
@@ -427,7 +427,8 @@ void main() {
       );
       await receiver.music!.pause();
       await tester.tap(find.text('Пресеты'));
-      await waitFor(find.text('Сохранить текущий фон'));
+      // Пока каталог загружается, AbsorbPointer блокирует уже видимую кнопку.
+      await waitFor(find.text('Сохранить текущий фон').hitTestable());
       await tester.tap(find.text('Сохранить текущий фон'));
       await waitFor(find.byType(TextFormField));
       await tester.enterText(find.byType(TextFormField), 'Rain mix');
