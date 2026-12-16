@@ -567,6 +567,25 @@ class MusicCubit extends Cubit<MusicState> {
     ),
   );
 
+  Future<int> importSharedAudio(List<File> files, String playlistID) async {
+    if (state.importing) throw StateError('Import in progress');
+    setImporting(true);
+    final prepared = <MusicTrack>[];
+    try {
+      for (final file in files) {
+        prepared.add(await repository.prepareFile(file.path));
+      }
+      final existing = state.library.tracks.map((t) => t.id).toSet();
+      await accept(prepared, playlistID: playlistID);
+      return prepared.map((t) => t.id).toSet().difference(existing).length;
+    } catch (_) {
+      await repository.discard(prepared);
+      rethrow;
+    } finally {
+      if (!isClosed) setImporting(false);
+    }
+  }
+
   // Импорт готовых файлов фиксируется одной транзакцией, в том числе при нарезке.
   Future<void> accept(
     List<MusicTrack> tracks, {

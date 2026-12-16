@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
+import 'widget_favorites.dart';
 import 'core/audio.dart';
 import 'core/storage.dart';
 import 'features/atmosphere/data/atmosphere_audio.dart';
@@ -41,6 +42,11 @@ class PlaybackSession {
       keyboard: keyboard,
       lifecycle: desktop ? null : const Stream.empty(),
     );
+    favorites = WidgetFavorites(
+      JsonStore(File(p.join(directory.path, 'widget-favorites.json'))),
+      music,
+      atmosphere,
+    );
     sleep = SleepTimerCubit(music, atmosphere);
     timer = TimerCubit(onPhaseComplete: (phase) => unawaited(_signal(phase)));
     final database = StatisticsDatabase.open(
@@ -58,6 +64,7 @@ class PlaybackSession {
   }
 
   final TimerSound _sound;
+  late final WidgetFavorites favorites;
   late final MusicCubit music;
   late final AtmosphereCubit atmosphere;
   late final TimerCubit timer;
@@ -70,6 +77,8 @@ class PlaybackSession {
     await music.initialize();
     if (_closing != null) return;
     await atmosphere.initialize();
+    if (_closing != null) return;
+    if (Platform.isIOS || Platform.isAndroid) await favorites.initialize();
     if (_closing != null) return;
     await statistics.initialize();
     if (_closing == null) unawaited(sync.refresh());
@@ -88,6 +97,7 @@ class PlaybackSession {
   Future<void> close() => _closing ??= _dispose();
 
   Future<void> _dispose() async {
+    await favorites.close();
     await sync.close();
     await sleep.close();
     await timer.close();

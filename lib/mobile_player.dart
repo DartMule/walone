@@ -20,6 +20,92 @@ void _openPlayer(BuildContext context) {
   );
 }
 
+class _AirPlayButton extends StatelessWidget {
+  const _AirPlayButton();
+
+  @override
+  Widget build(BuildContext context) {
+    final dark = Theme.of(context).brightness == Brightness.dark;
+    return SizedBox.square(
+      dimension: 48,
+      child: UiKitView(
+        key: ValueKey(dark),
+        viewType: 'dev.soyjanks.walone/airplay',
+        gestureRecognizers: const {
+          Factory<EagerGestureRecognizer>(EagerGestureRecognizer.new),
+        },
+        creationParams: dark,
+        creationParamsCodec: const StandardMessageCodec(),
+      ),
+    );
+  }
+}
+
+class _OutputTitle extends StatefulWidget {
+  const _OutputTitle(this.title);
+  final String title;
+
+  @override
+  State<_OutputTitle> createState() => _OutputTitleState();
+}
+
+class _OutputTitleState extends State<_OutputTitle> {
+  final session = AVAudioSession();
+  late final StreamSubscription<void> changes;
+  late final AppLifecycleListener lifecycle;
+  late Future<String> output;
+
+  Future<String> currentOutput() async {
+    final route = await session.currentRoute;
+    return route.outputs.map((port) => port.portName).join(', ');
+  }
+
+  void refresh() {
+    setState(() {
+      output = currentOutput();
+    });
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    output = currentOutput();
+    changes = session.routeChangeStream.listen((_) => refresh());
+    lifecycle = AppLifecycleListener(onResume: refresh);
+  }
+
+  @override
+  void dispose() {
+    changes.cancel();
+    lifecycle.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => FutureBuilder<String>(
+    future: output,
+    builder: (context, snapshot) {
+      final name = snapshot.data ?? '';
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(widget.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+          if (name.isNotEmpty &&
+              MediaQuery.textScalerOf(context).scale(20) <= 24)
+            Text(
+              name,
+              key: const ValueKey('audio-output'),
+              style: Theme.of(context).textTheme.labelSmall,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+        ],
+      );
+    },
+  );
+}
+
 class _NowPlaying extends StatelessWidget {
   const _NowPlaying();
   @override
@@ -27,6 +113,7 @@ class _NowPlaying extends StatelessWidget {
     final library = context.select((MusicCubit c) => c.state.library);
     final track = library.track(library.trackID);
     final theme = Theme.of(context);
+    final title = context.text('Плеер', 'Now playing');
     return Scaffold(
       appBar: AppBar(
         leading: IconButton(
@@ -34,8 +121,11 @@ class _NowPlaying extends StatelessWidget {
           icon: const Icon(Icons.keyboard_arrow_down),
           onPressed: () => Navigator.pop(context),
         ),
-        title: Text(context.text('Плеер', 'Now playing')),
-        actions: [SleepTimerButton(russian: context.russian)],
+        title: Platform.isIOS ? _OutputTitle(title) : Text(title),
+        actions: [
+          if (Platform.isIOS) const _AirPlayButton(),
+          SleepTimerButton(russian: context.russian),
+        ],
       ),
       body: SafeArea(
         child: Center(

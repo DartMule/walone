@@ -8,11 +8,105 @@ class _MobileWidgets {
   Map<String, Object>? _last;
   AppLifecycleListener? _lifecycle;
 
+  List<(String, String, String)>? _catalog;
+
+  List<WidgetItem>? _favorites;
+  Map<String, Object>? _statistics;
+  Map<String, Object>? _focus;
+
+  void _updateFocus(PlaybackSession session) {
+    final data = focusWidgetData(
+      session.statistics.state,
+      session.timer.state,
+      DateTime.now(),
+      previous: _focus,
+    );
+    if (data == null || mapEquals(data, _focus)) return;
+    _focus = data;
+    unawaited(_publish(data, method: 'focus'));
+  }
+
+  void _updateStatistics(PlaybackSession session) {
+    if (handler._session != session) return;
+    _updateFocus(session);
+    final data = statisticsWidgetData(session.statistics.state);
+    if (data == null || mapEquals(data, _statistics)) return;
+    _statistics = data;
+    unawaited(_publish(data, method: 'statistics'));
+  }
+
+  void _updateCatalog(PlaybackSession session) {
+    if (handler._session != session) return;
+    final favorites = session.favorites.selected;
+    if (!listEquals(favorites, _favorites)) {
+      _favorites = favorites;
+      unawaited(
+        _publish({
+          'items': [
+            for (final item in favorites) {'key': item.key, 'name': item.name},
+          ],
+        }, method: 'favorites'),
+      );
+    }
+    if (defaultTargetPlatform != TargetPlatform.iOS) return;
+    final items = [
+      for (final list in session.music.state.library.playlists)
+        if (list.trackIDs.isNotEmpty) ('playlist', list.id, list.name),
+      for (final preset in session.atmosphere.state.presets)
+        ('preset', preset.id, preset.name),
+    ];
+    if (listEquals(items, _catalog)) return;
+    _catalog = items;
+    unawaited(
+      _publish({
+        for (final kind in ['playlist', 'preset'])
+          kind: [
+            for (final item in items)
+              if (item.$1 == kind) {'id': item.$2, 'name': item.$3},
+          ],
+      }, method: 'catalog'),
+    );
+  }
+
   void attach(PlaybackSession session) {
     channel.setMethodCallHandler((call) async {
       if (call.method != 'command' || handler._session != session) return false;
-      final command = call.arguments;
+      Object? command = call.arguments;
+      if (command is String && command.startsWith('favorite:')) {
+        final key = command.substring('favorite:'.length);
+        if (!session.favorites.state.contains(key)) return false;
+        final split = key.indexOf(':');
+        if (split < 1) return false;
+        command = {key.substring(0, split): key.substring(split + 1)};
+      }
       switch (command) {
+        case {'playlist': String id}:
+          final music = session.music;
+          final list = music.state.library.playlists
+              .where((p) => p.id == id)
+              .firstOrNull;
+          if (list == null || list.trackIDs.isEmpty) return false;
+          if (session.atmosphere.state.paused) {
+            await session.atmosphere.resume();
+          }
+          if (handler._session != session) return false;
+          await music.play(playlistID: id, trackID: list.trackIDs.first);
+          return music.state.playing &&
+              music.state.library.playingID == id &&
+              music.state.library.trackID == list.trackIDs.first;
+        case {'preset': String id}:
+          final sounds = session.atmosphere;
+          if (!sounds.state.presets.any((p) => p.id == id)) return false;
+          await sounds.selectPreset(id);
+          return sounds.state.error == null &&
+              sounds.state.running &&
+              sounds.state.selectedID == id;
+        case {'sleep': int minutes} when minutes >= 1 && minutes <= 1440:
+          session.sleep.start(
+            duration: Duration(minutes: minutes),
+            target: SleepTarget.both,
+            fade: true,
+          );
         case 'play':
           await handler.play();
         case 'pause':
@@ -26,7 +120,8 @@ class _MobileWidgets {
         case String action:
           final parts = action.split('.');
           if (parts.length != 2 ||
-              !['start', 'pause', 'reset'].contains(parts.last)) {
+              (action != 'pomodoro.skip' &&
+                  !['start', 'pause', 'reset'].contains(parts.last))) {
             return false;
           }
           final mode = TimerMode.values
@@ -37,7 +132,9 @@ class _MobileWidgets {
           timer.tick();
           final previous = timer.state.mode;
           timer.selectMode(mode);
-          if (parts.last == 'reset') {
+          if (parts.last == 'skip') {
+            timer.skip();
+          } else if (parts.last == 'reset') {
             timer.reset();
           } else if (timer.state.current.running != (parts.last == 'start')) {
             timer.toggle();
@@ -49,6 +146,26 @@ class _MobileWidgets {
       update();
       return true;
     });
+    _updateStatistics(session);
+    handler._subscriptions.add(
+      session.statistics.stream.listen((_) => _updateStatistics(session)),
+    );
+    _updateCatalog(session);
+    handler._subscriptions.add(
+      session.favorites.stream.listen((_) => _updateCatalog(session)),
+    );
+    handler._subscriptions.add(
+      session.music.stream
+          .map((state) => state.library.playlists)
+          .distinct()
+          .listen((_) => _updateCatalog(session)),
+    );
+    handler._subscriptions.add(
+      session.atmosphere.stream
+          .map((state) => state.presets)
+          .distinct()
+          .listen((_) => _updateCatalog(session)),
+    );
     _lifecycle = AppLifecycleListener(
       onResume: () {
         session.timer.tick();
@@ -63,6 +180,7 @@ class _MobileWidgets {
   void update({bool force = false}) {
     final session = handler._session;
     if (session == null) return;
+    _updateFocus(session);
     final timer = session.timer.state;
     final sleep = session.sleep.state;
     final mode = timer.current.running
@@ -120,12 +238,12 @@ class _MobileWidgets {
     unawaited(_publish(snapshot));
   }
 
-  Future<void> _publish(Map<String, Object>? state) async {
+  Future<void> _publish(
+    Map<String, Object>? state, {
+    String method = 'publish',
+  }) async {
     try {
-      await channel.invokeMethod<void>(
-        state == null ? 'clear' : 'publish',
-        state,
-      );
+      await channel.invokeMethod<void>(state == null ? 'clear' : method, state);
     } on PlatformException catch (error) {
       debugPrint('Walone widget: ${error.code}');
     } on MissingPluginException {

@@ -9,10 +9,14 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart' show AppLifecycleListener;
 
+import 'features/statistics/presentation/statistics_widget_data.dart';
+import 'features/timer/presentation/focus_widget_data.dart';
+import 'features/timer/presentation/sleep_timer_cubit.dart';
 import 'features/timer/presentation/timer_cubit.dart';
 
 import 'features/music/presentation/music_cubit.dart';
 import 'playback_session.dart';
+import 'widget_favorites.dart';
 
 part 'mobile_widgets.dart';
 

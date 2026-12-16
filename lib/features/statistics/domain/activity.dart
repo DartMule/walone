@@ -183,12 +183,16 @@ class ActivityAccumulator {
     if (run > best) best = run;
     previous = date;
   }
+  return (current: currentActivityStreak(now, achieved.contains), best: best);
+}
+
+int currentActivityStreak(DateTime now, bool Function(String key) completed) {
   var cursor = localDay(now);
-  if (!achieved.contains(today)) cursor = previousDay(cursor);
+  if (!completed(dayKey(cursor))) cursor = previousDay(cursor);
   var current = 0;
-  while (achieved.contains(dayKey(cursor))) {
+  while (completed(dayKey(cursor))) {
     current++;
     cursor = previousDay(cursor);
   }
-  return (current: current, best: best);
+  return current;
 }

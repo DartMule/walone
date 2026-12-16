@@ -1,20 +1,35 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:audio_session/audio_session.dart' show AVAudioSession;
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/gestures.dart' show EagerGestureRecognizer;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:flutter_bloc/flutter_bloc.dart';
+import 'package:path/path.dart' as p;
 
 import 'features/atmosphere/domain/atmosphere.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
+import 'features/music/data/shared_audio.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/playlist_exchange.dart';
 import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
+import 'features/timer/presentation/android_timer_controls.dart';
 import 'features/timer/presentation/sleep_timer_button.dart';
+import 'features/timer/presentation/focus_widget_data.dart';
 import 'features/timer/presentation/sleep_timer_cubit.dart';
 import 'features/timer/presentation/timer_cubit.dart';
 
+import 'playback_session.dart';
+import 'widget_favorites.dart';
+
 part 'mobile_player.dart';
+part 'mobile_share.dart';
 
 extension on BuildContext {
   bool get russian => Localizations.localeOf(this).languageCode == 'ru';
@@ -40,10 +55,13 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
       (Icons.timer_outlined, context.text('Таймер', 'Timer')),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 720;
-    return Scaffold(
+    final showOutput = Platform.isIOS && index == 2;
+    final title = index == 0 ? 'Walone' : tabs[index].$2;
+    final scaffold = Scaffold(
       appBar: AppBar(
-        title: Text(index == 0 ? 'Walone' : tabs[index].$2),
+        title: showOutput ? _OutputTitle(title) : Text(title),
         actions: [
+          if (showOutput) const _AirPlayButton(),
           SleepTimerButton(russian: context.russian),
           ProfileButton(russian: context.russian),
         ],
@@ -93,6 +111,127 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
               ],
             ),
     );
+    return _ShareReceiver(child: scaffold);
+  }
+}
+
+Future<String?> _askName(BuildContext context, String title, String name) =>
+    showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(title),
+        content: TextFormField(
+          initialValue: name,
+          maxLength: 80,
+          autofocus: true,
+          onChanged: (v) => name = v,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.text('Отмена', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, name.trim()),
+            child: Text(context.text('Сохранить', 'Save')),
+          ),
+        ],
+      ),
+    );
+
+Future<void> _chooseFavorites(BuildContext context) async {
+  final favorites = context.read<PlaybackSession>().favorites;
+  final items = favorites.available;
+  final keys = favorites.selected.map((item) => item.key).toSet();
+  final save = await showDialog<bool>(
+    context: context,
+    builder: (ctx) => StatefulBuilder(
+      builder: (context, update) => AlertDialog(
+        title: Text(context.text('Избранное для виджета', 'Widget favorites')),
+        content: SizedBox(
+          width: 360,
+          child: items.isEmpty
+              ? Text(
+                  context.text(
+                    'Добавьте треки в плейлист или сохраните набор на вкладке «Звуки».',
+                    'Add tracks to a playlist or save a preset in Sounds.',
+                  ),
+                )
+              : Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      context.text(
+                        'Выберите до четырёх кнопок в нужном порядке.',
+                        'Select up to four buttons in order.',
+                      ),
+                    ),
+                    Flexible(
+                      child: ListView.builder(
+                        shrinkWrap: true,
+                        itemCount: items.length,
+                        itemBuilder: (_, index) {
+                          final item = items[index];
+                          final checked = keys.contains(item.key);
+                          return CheckboxListTile(
+                            contentPadding: EdgeInsets.zero,
+                            secondary: Icon(
+                              item.key.startsWith('playlist:')
+                                  ? Icons.queue_music
+                                  : Icons.graphic_eq,
+                            ),
+                            title: Text(
+                              checked
+                                  ? '${keys.toList().indexOf(item.key) + 1}. ${item.name}'
+                                  : item.name,
+                            ),
+                            value: checked,
+                            onChanged:
+                                !checked && keys.length >= WidgetFavorites.limit
+                                ? null
+                                : (_) => update(() {
+                                    if (!keys.remove(item.key)) {
+                                      keys.add(item.key);
+                                    }
+                                  }),
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.text('Отмена', 'Cancel')),
+          ),
+          if (items.isNotEmpty)
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: Text(context.text('Сохранить', 'Save')),
+            ),
+        ],
+      ),
+    ),
+  );
+  if (save != true || favorites.isClosed) return;
+  try {
+    await favorites.save(keys);
+  } catch (_) {
+    if (context.mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.text(
+              'Не удалось сохранить избранное',
+              'Could not save favorites',
+            ),
+          ),
+        ),
+      );
+    }
   }
 }
 
@@ -143,6 +282,22 @@ class _Home extends StatelessWidget {
             ),
             trailing: const Icon(Icons.chevron_right),
             onTap: onMusic,
+          ),
+        ),
+        Card(
+          child: ListTile(
+            leading: const Icon(Icons.widgets_outlined),
+            title: Text(
+              context.text('Избранное для виджета', 'Widget favorites'),
+            ),
+            subtitle: Text(
+              context.text(
+                'Плейлисты и наборы звуков',
+                'Playlists and sound presets',
+              ),
+            ),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () => _chooseFavorites(context),
           ),
         ),
         for (final preset in atmosphere.state.presets)
@@ -304,31 +459,11 @@ class _Library extends StatelessWidget {
                   }
                 } else {
                   final id = action == 'rename' ? playlist : null;
-                  var name = id == null ? '' : library.playlist(id)!.name;
-                  final result = await showDialog<String>(
-                    context: context,
-                    builder: (ctx) => AlertDialog(
-                      scrollable: true,
-                      title: Text(
-                        context.text('Название плейлиста', 'Playlist name'),
-                      ),
-                      content: TextFormField(
-                        initialValue: name,
-                        maxLength: 80,
-                        autofocus: true,
-                        onChanged: (v) => name = v,
-                      ),
-                      actions: [
-                        TextButton(
-                          onPressed: () => Navigator.pop(ctx),
-                          child: Text(context.text('Отмена', 'Cancel')),
-                        ),
-                        FilledButton(
-                          onPressed: () => Navigator.pop(ctx, name.trim()),
-                          child: Text(context.text('Сохранить', 'Save')),
-                        ),
-                      ],
-                    ),
+                  final name = id == null ? '' : library.playlist(id)!.name;
+                  final result = await _askName(
+                    context,
+                    context.text('Название плейлиста', 'Playlist name'),
+                    name,
                   );
                   if (result != null && result.isNotEmpty) {
                     await music.savePlaylist(result, id: id);
@@ -502,7 +637,27 @@ class _Sounds extends StatelessWidget {
   Widget build(BuildContext context) {
     return ListView(
       padding: const EdgeInsets.all(16),
-      children: const [_Mixer()],
+      children: [
+        OutlinedButton.icon(
+          icon: const Icon(Icons.bookmark_add_outlined),
+          label: Text(
+            context.text('Сохранить набор звуков', 'Save sound preset'),
+          ),
+          onPressed: () async {
+            final sounds = context.read<AtmosphereCubit>();
+            final name = await _askName(
+              context,
+              context.text('Название набора', 'Preset name'),
+              '',
+            );
+            if (name != null && name.isNotEmpty && !sounds.isClosed) {
+              await sounds.savePreset(name);
+            }
+          },
+        ),
+        const SizedBox(height: 12),
+        const _Mixer(),
+      ],
     );
   }
 }
@@ -556,6 +711,87 @@ class _Mixer extends StatelessWidget {
             },
           ),
       ],
+    );
+  }
+}
+
+class _DailyFocus extends StatelessWidget {
+  const _DailyFocus();
+
+  Future<void> _edit(BuildContext context, int goal) async {
+    final stats = context.read<StatisticsCubit>();
+    final form = GlobalKey<FormState>();
+    var minutes = goal;
+    final value = await showDialog<int>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(
+          context.text('Дневная цель концентрации', 'Daily focus goal'),
+        ),
+        content: Form(
+          key: form,
+          child: TextFormField(
+            initialValue: '$goal',
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            decoration: InputDecoration(
+              labelText: context.text('Минуты', 'Minutes'),
+            ),
+            validator: (text) {
+              minutes = int.tryParse(text?.trim() ?? '') ?? 0;
+              return minutes >= 1 && minutes <= 1440
+                  ? null
+                  : context.text(
+                      'От 1 до 1440 минут',
+                      'Enter 1 to 1440 minutes',
+                    );
+            },
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.text('Отмена', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () {
+              if (form.currentState!.validate()) Navigator.pop(ctx, minutes);
+            },
+            child: Text(context.text('Сохранить', 'Save')),
+          ),
+        ],
+      ),
+    );
+    if (value != null && !stats.isClosed) {
+      await stats.configure(focusGoalMinutes: value);
+      if (context.mounted && stats.state.error != null) {
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(stats.state.error!)));
+      }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final progress = context.select(
+      (StatisticsCubit c) => focusProgress(c.state),
+    );
+    if (progress == null) return const SizedBox.shrink();
+    final left = progress.goal - progress.minutes;
+    return Card(
+      child: ListTile(
+        onTap: () => _edit(context, progress.goal),
+        title: Text(
+          context.text('Дневная цель концентрации', 'Daily focus goal'),
+        ),
+        subtitle: Text(
+          left <= 0
+              ? context.text('Цель достигнута', 'Goal reached')
+              : context.text('Осталось $left мин', '$left min left'),
+        ),
+        trailing: Text('${progress.minutes} / ${progress.goal}'),
+      ),
     );
   }
 }
@@ -615,6 +851,8 @@ class _Timer extends StatelessWidget {
           onPressed: timer.reset,
           child: Text(context.text('Сбросить', 'Reset')),
         ),
+        const _DailyFocus(),
+        if (Platform.isAndroid) AndroidTimerControls(russian: context.russian),
       ],
     );
   }
