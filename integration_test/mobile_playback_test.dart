@@ -250,6 +250,7 @@ void main() {
       }
 
       await shortcut('playlist');
+      expect((await snapshot())['privateCatalog'], isTrue);
       expect(music.state.library.playingID, id);
       expect(music.state.playing, isTrue);
       await shortcut('preset');
@@ -308,6 +309,9 @@ void main() {
     expect((await snapshot())['favorites'], isFalse);
     expect((await snapshot())['statistics'], isFalse);
     expect((await snapshot())['focus'], isFalse);
+    if (active['simulator'] == true) {
+      expect((await snapshot())['privateCatalog'], isFalse);
+    }
     await session.close();
 
     final restored = PlaybackSession(root);

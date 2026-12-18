@@ -38,7 +38,11 @@ final class WidgetBridge {
         guard let catalog = call.arguments as? [String: [[String: String]]] else {
           return result(FlutterError(code: "shortcut_catalog", message: nil, details: nil))
         }
-        ShortcutBridge.save(catalog)
+        do {
+          try ShortcutBridge.save(catalog)
+        } catch {
+          return result(FlutterError(code: "shortcut_catalog", message: nil, details: nil))
+        }
         ShortcutBridge.send = { [weak self] value in
           guard let self else { return false }
           return await withCheckedContinuation { done in
@@ -79,7 +83,7 @@ final class WidgetBridge {
           WidgetCenter.shared.reloadTimelines(ofKind: WaloneFavorite.kind)
         }
         ShortcutBridge.send = nil
-        ShortcutBridge.save(nil)
+        try? ShortcutBridge.save(nil)
         WaloneCommands.send = nil
         WaloneCommands.pending = nil
         self.publish(nil)
@@ -137,7 +141,7 @@ final class WidgetBridge {
         #else
         let simulator = false
         #endif
-        result(["simulator": simulator,
+        var snapshot = ["simulator": simulator,
                 "focus": WaloneFocus.read() != nil,
                 "focusRunning": WaloneFocus.read()?.deadline != nil,
                 "focusBreak": WaloneFocus.read()?.phase.isMultiple(of: 2) == false,
@@ -146,7 +150,11 @@ final class WidgetBridge {
                 "saved": WaloneState.read() == self.last,
                 "enabled": ActivityAuthorizationInfo().areActivitiesEnabled,
                 "running": self.last?.running ?? false,
-                "live": !Activity<WaloneActivity>.activities.isEmpty])
+                "live": !Activity<WaloneActivity>.activities.isEmpty]
+        #if targetEnvironment(simulator)
+        snapshot["privateCatalog"] = ShortcutBridge.hasPrivateCatalog
+        #endif
+        result(snapshot)
       default:
         result(FlutterMethodNotImplemented)
       }

@@ -5,16 +5,42 @@ import Foundation
 @MainActor
 enum ShortcutBridge {
   static var send: (([String: Any]) async -> Bool)?
-  private static let key = "WaloneShortcutCatalog"
+  private static let directory = URL.applicationSupportDirectory.appending(path: "WaloneShortcuts")
+  private static let file = directory.appending(path: "catalog.json")
 
-  static func save(_ catalog: [String: [[String: String]]]?) {
-    UserDefaults.standard.set(catalog, forKey: key)
-    WaloneShortcuts.updateAppShortcutParameters()
+  #if targetEnvironment(simulator)
+  static var hasPrivateCatalog: Bool {
+    let values = try? directory.resourceValues(forKeys: [.isExcludedFromBackupKey])
+    return values?.isExcludedFromBackup == true &&
+      UserDefaults.standard.object(forKey: "WaloneShortcutCatalog") == nil &&
+      FileManager.default.fileExists(atPath: file.path)
+  }
+  #endif
+
+  static func save(_ catalog: [String: [[String: String]]]?) throws {
+    // Flutter rebuilds this index from the active profile on every launch.
+    UserDefaults.standard.removeObject(forKey: "WaloneShortcutCatalog")
+    defer { WaloneShortcuts.updateAppShortcutParameters() }
+    guard let catalog else {
+      if FileManager.default.fileExists(atPath: file.path) {
+        try FileManager.default.removeItem(at: file)
+      }
+      return
+    }
+    var folder = directory
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    var values = URLResourceValues()
+    values.isExcludedFromBackup = true
+    try folder.setResourceValues(values)
+    try JSONEncoder().encode(catalog).write(
+      to: file, options: [.atomic, .completeFileProtectionUntilFirstUserAuthentication])
   }
 
   static func items(_ kind: String) -> [[String: String]] {
-    let catalog = UserDefaults.standard.dictionary(forKey: key) as? [String: [[String: String]]]
-    return catalog?[kind] ?? []
+    guard let data = try? Data(contentsOf: file),
+          let catalog = try? JSONDecoder().decode([String: [[String: String]]].self, from: data)
+    else { return [] }
+    return catalog[kind] ?? []
   }
 
   static func run(_ command: [String: Any]) async throws {
