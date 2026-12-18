@@ -1,4 +1,7 @@
 <resources>
+    <string name="app_name" translatable="false">Walone</string>
+    <string name="widget_default_time" translatable="false">25:00</string>
+    <string name="widget_reset_symbol" translatable="false">↺</string>
     <string name="widget_focus">Focus</string>
     <string name="widget_break">Break</string>
     <string name="widget_watch">Stopwatch</string>

@@ -8,6 +8,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import androidx.core.graphics.createBitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
@@ -76,7 +77,7 @@ class StatisticsWidget : AppWidgetProvider() {
 
         // A single bitmap keeps the RemoteViews payload independent of screen density.
         private fun calendar(today: LocalDate, cells: String, shift: Int): Bitmap {
-            val image = Bitmap.createBitmap(420, 288, Bitmap.Config.ARGB_8888)
+            val image = createBitmap(420, 288)
             val canvas = Canvas(image)
             val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 textAlign = Paint.Align.CENTER

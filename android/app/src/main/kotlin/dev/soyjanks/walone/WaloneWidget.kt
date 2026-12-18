@@ -14,6 +14,7 @@ import android.view.View
 import android.widget.RemoteViews
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
+import androidx.core.content.edit
 import org.json.JSONObject
 
 class WaloneWidget : AppWidgetProvider() {
@@ -38,25 +39,25 @@ class WaloneWidget : AppWidgetProvider() {
                 when (call.method) {
                     "focus" -> {
                         val focus = JSONObject(call.arguments as Map<*, *>)
-                        prefs.edit().putString("focus", focus.toString()).apply()
+                        prefs.edit { putString("focus", focus.toString()) }
                         FocusWidget.render(context)
                         result.success(null)
                     }
                     "statistics" -> {
                         val stats = JSONObject(call.arguments as Map<*, *>)
-                        prefs.edit().putString("statistics", stats.toString()).apply()
+                        prefs.edit { putString("statistics", stats.toString()) }
                         StatisticsWidget.render(context)
                         result.success(null)
                     }
                     "favorites" -> {
                         val items = JSONObject(call.arguments as Map<*, *>).getJSONArray("items")
-                        prefs.edit().putString("favorites", items.toString()).apply()
+                        prefs.edit { putString("favorites", items.toString()) }
                         FavoritesWidget.render(context)
                         result.success(null)
                     }
                     "publish" -> {
                         val state = JSONObject(call.arguments as Map<*, *>)
-                        prefs.edit().putString("state", state.toString()).apply()
+                        prefs.edit { putString("state", state.toString()) }
                         channel = bridge
                         TimerControls.update(context, TimerSnapshot(state))
                         render(context)
@@ -68,7 +69,7 @@ class WaloneWidget : AppWidgetProvider() {
                     "clear" -> {
                         channel = null
                         pending = null
-                        prefs.edit().clear().apply()
+                        prefs.edit { clear() }
                         FocusWidget.render(context)
                         StatisticsWidget.render(context)
                         FavoritesWidget.render(context)
@@ -127,6 +128,7 @@ class WaloneWidget : AppWidgetProvider() {
                 context, 0, Intent(context, MainActivity::class.java), FLAGS))
             val title = listOf(s.optString("title", "Walone"), s.optString("artist"))
                 .filter { it.isNotBlank() }.joinToString(" · ")
+            views.setTextViewCompoundDrawablesRelative(R.id.widget_title, R.drawable.ic_playback, 0, 0, 0)
             views.setTextViewText(R.id.widget_title, title)
             views.setTextViewText(R.id.widget_mode, context.getString(timer.title))
             show(R.id.widget_clock, ticking)

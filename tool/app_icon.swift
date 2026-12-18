@@ -10,7 +10,7 @@ func rounded(_ rect: NSRect, radius: CGFloat) -> NSBezierPath {
     NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius)
 }
 
-func render(size: Int, opaque: Bool = false) -> Data {
+func render(size: Int, opaque: Bool = false, shadowScale: CGFloat = 1) -> Data {
     let bitmap = NSBitmapImageRep(bitmapDataPlanes: nil, pixelsWide: size, pixelsHigh: size,
                                   bitsPerSample: 8, samplesPerPixel: 4, hasAlpha: true,
                                   isPlanar: false, colorSpaceName: .deviceRGB, bytesPerRow: 0, bitsPerPixel: 0)!
@@ -28,8 +28,8 @@ func render(size: Int, opaque: Bool = false) -> Data {
     NSGraphicsContext.saveGraphicsState()
     let shadow = NSShadow()
     shadow.shadowColor = NSColor.black.withAlphaComponent(0.18)
-    shadow.shadowOffset = NSSize(width: 0, height: -12)
-    shadow.shadowBlurRadius = 20
+    shadow.shadowOffset = NSSize(width: 0, height: -12 * shadowScale)
+    shadow.shadowBlurRadius = 20 * shadowScale
     shadow.set()
     color(0.79, 0.77, 0.72).setFill()
     body.fill()
@@ -84,7 +84,8 @@ if CommandLine.arguments[1] == "--mobile" {
     }
     for (density, size) in [("mdpi", 48), ("hdpi", 72), ("xhdpi", 96), ("xxhdpi", 144), ("xxxhdpi", 192)] {
         let path = "android/app/src/main/res/mipmap-\(density)/ic_launcher.png"
-        try render(size: size).write(to: URL(fileURLWithPath: path))
+        // NSShadow uses device coordinates even with a scaled drawing transform.
+        try render(size: size, shadowScale: CGFloat(size) / 1024).write(to: URL(fileURLWithPath: path))
     }
     exit(0)
 }

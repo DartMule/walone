@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
 import android.os.Build
+import android.os.StatFs
 import android.provider.Settings
 import android.content.pm.PackageManager
 import android.net.wifi.WifiManager
@@ -149,7 +150,10 @@ class MainActivity : AudioServiceActivity() {
                     result.notImplemented()
                 } else {
                     val directory = File(path)
-                    result.success(if (directory.isDirectory) directory.usableSpace else null)
+                    // Не рассчитываем на вытеснение чужих кешей при докачке.
+                    result.success(if (directory.isDirectory) {
+                        runCatching { StatFs(directory.path).availableBytes }.getOrNull()
+                    } else null)
                 }
             }
     }

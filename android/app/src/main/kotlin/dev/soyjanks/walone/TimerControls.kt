@@ -13,6 +13,7 @@ import android.service.quicksettings.Tile
 import android.service.quicksettings.TileService
 import androidx.core.service.quicksettings.PendingIntentActivityWrapper
 import androidx.core.service.quicksettings.TileServiceCompat
+import androidx.core.content.edit
 import org.json.JSONObject
 
 // Одна модель для виджета, шторки и быстрых настроек. Отсчёт ведёт Android.
@@ -68,7 +69,7 @@ internal object TimerControls {
 
     fun enable(context: Context, enabled: Boolean) {
         context.getSharedPreferences("controls", Context.MODE_PRIVATE)
-            .edit().putBoolean("notify", enabled).apply()
+            .edit { putBoolean("notify", enabled) }
         update(context, last, force = true)
     }
 
