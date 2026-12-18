@@ -10,8 +10,8 @@
 | Анализ Flutter и тесты из `test/` | Замечаний нет, 419 тестов прошли, 7 опциональных пропущены |
 | iPhone 16 Pro, симулятор iOS 18.6 | 4 интеграционных теста прошли, включая проверку фонового воспроизведения |
 | Pixel 9 Pro, эмулятор API 35 | 4 интеграционных теста прошли после исправления ожидания кнопки пульта |
-| Android release | APK для API 29+, target 36. Выравнивание ZIP 16 КБ проверено. Подпись отсутствует |
-| Android Lint после исправления плитки | 0 ошибок, 22 предупреждения. Проверить экспорт MediaBrowserService и ограничения переноса данных при восстановлении на Android 12+ |
+| Android release | APK для API 29+, target 36. Выравнивание ZIP 16 КБ проверено. Подпись и запуск проверены отдельно ниже |
+| Android Lint, debug и release | 0 ошибок и 0 предупреждений. В release APK проверены ограничения медиасервиса и правила резервного копирования |
 | iOS release из отдельного снимка | Минимум iOS 17. Версии приложения и двух расширений совпали. В Runner есть 4 команды и отсутствует IntegrationTestPlugin |
 
 Тест сопряжения соединял два профиля на одном устройстве. В обоих пакетах
@@ -31,8 +31,19 @@ fvm flutter test --concurrency=1
 for suite in profile_storage mobile_playback pairing; do
   fvm flutter test --concurrency=1 -d "${DEVICE_ID:?}" "integration_test/${suite}_test.dart" || break
 done
+fvm flutter build apk --debug
+android/gradlew -p android :app:lintDebug
 fvm flutter build apk --release
 android/gradlew -p android :app:lintRelease
+python3 tool/check_mobile_privacy.py
+```
+
+Для Gradle используйте JDK 21. Если локальный лимит JVM в 3 ГБ приводит
+к нехватке памяти при оптимизации R8, на этом Mac проверен разовый запуск
+без изменения глобальных настроек.
+
+```sh
+GRADLE_OPTS="-Dorg.gradle.jvmargs='-Xmx4608m -XX:MaxMetaspaceSize=768m -XX:ActiveProcessorCount=4 -Dfile.encoding=UTF-8' -Dorg.gradle.daemon=false" fvm flutter build apk --release
 ```
 
 Для release оставьте включённой штатную генерацию платформенных файлов.
@@ -41,31 +52,119 @@ android/gradlew -p android :app:lintRelease
 Отдельно проверьте [переход в фон](mobile-architecture.md#плеер-и-таймер-сна)
 с `WALONE_TEST_BACKGROUND`.
 
-### Контрольная сборка iOS на macOS
+### Хранение данных и разрешения
 
-В этом SDK генератор iOS подключает нативные плагины из `dev_dependencies`
-даже в release. Для проверки используйте отдельный снимок зафиксированной
-версии без зависимости `integration_test`. Незакоммиченные правки в него
-не попадут. Запускайте из корня проекта в zsh.
+[Проверка](../tool/check_mobile_privacy.py) читает объединённый манифест
+Android release, исходные правила копирования, Info.plist и entitlements
+каждой цели iOS. После обновления зависимостей сначала пересоберите APK.
+Сопоставьте права в подписанном архиве iOS с исходниками отдельно.
 
-```sh
-(
-  set -eo pipefail
-  stage=$(mktemp -d /private/tmp/walone-ios.XXXXXX)
-  echo "$stage"
-  git archive HEAD .fvmrc .metadata pubspec.yaml pubspec.lock ios lib assets | tar -x -C "$stage"
-  cd "$stage"
-  sed -i '' '/^  integration_test:$/,+1d' pubspec.yaml
-  fvm flutter build ios --release --no-codesign
-  strings build/ios/iphoneos/Runner.app/Runner > "$stage/runner-strings.txt"
-  if grep -E 'IntegrationTestPlugin|plugins.flutter.io/integration_test' "$stage/runner-strings.txt"; then
-    exit 1
-  fi
-)
+| Доступ | Назначение и проверка |
+| --- | --- |
+| Камера | Сканирование QR. При отказе доступен ручной ввод приглашения |
+| Локальная сеть, сетевое состояние, Wi-Fi и multicast | Прямой обмен и обнаружение через Bonjour. На iOS объявлен `_walone._tcp`. Проверить воспроизведение без сети |
+| Геопозиция при использовании | Чтение SSID при настройке списка сетей. При отказе ограниченный обмен не должен запускаться в неизвестной сети |
+| Аудиосервис, Wake Lock, уведомления | Фоновый звук и управление таймером. Проверить воспроизведение с запрещёнными уведомлениями и после блокировки экрана |
+| Системный выбор файлов и меню «Поделиться» | Проверить одиночный и групповой импорт. Доступ ко всему накопителю, фоновая геопозиция и микрофон не запрашиваются |
+
+На Android подключение к AudioService и отправка команд MediaButtonReceiver
+из других приложений ограничены [MEDIA_CONTENT_CONTROL](https://developer.android.com/reference/android/Manifest.permission#MEDIA_CONTENT_CONTROL).
+Walone не запрашивает это право для себя. Проверить гарнитуру, экран блокировки
+и возобновление после завершения процесса. При переносе на чистый телефон
+проверить [правила Android](https://developer.android.com/identity/data/autobackup)
+для облачной копии и прямого переноса. Ключи и доверие не должны клонироваться.
+
+На iOS ключи используют [WhenUnlockedThisDeviceOnly](https://developer.apple.com/documentation/security/ksecattraccessiblewhenunlockedthisdeviceonly).
+Проверить поведение после восстановления системной копии на другом iPhone,
+где файлы профиля могут оказаться без ключей. Для входящих файлов, снимков
+виджетов и каталога Siri используется [исключение из копии](https://developer.apple.com/documentation/foundation/urlresourcevalues/isexcludedfrombackup).
+При смене профиля проверить отсутствие старых названий в виджетах и «Командах».
+Ранее восстановленные наборы данных могут оставаться в каталоге приложения,
+как описано в [правилах хранения](privacy.md#хранение-на-телефоне).
+
+### Подпись Android на macOS
+
+Первый локальный подписанный APK `0.1.13+17` прошёл проверку apksigner
+(схема v3, один подписант), проверку SHA-256 и чистую установку с холодным
+запуском на эмуляторе API 35. Публикация и обновление поверх старого
+подписанного выпуска не проверялись.
+
+Публичный отпечаток SHA-256 сертификата Walone для сверки при обновлении
+
+```text
+bf0f7d46e5a1d4d92f3c22ef336cd862aab4dda79a4587a1c1e9938b1f3c6cfb
 ```
 
-Последняя команда не должна вывести совпадений. При подготовке подписанного
-архива повторите проверку для бинарника Runner внутри архива.
+После сборки APK запускайте [скрипт подписи](../tool/sign_android.py)
+из корня проекта с Python 3.11+ и JDK 21. По умолчанию он ищет Android
+Build Tools 36.0.0 в SDK под `ANDROID_HOME` или `~/Library/Android/sdk`.
+Для другой версии укажите каталог через `--tools`.
+
+```sh
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
+python3 tool/sign_android.py --keystore "$HOME/.android/walone/walone-release.p12" \
+  --alias walone-release --keychain \
+  --cert-sha256 bf0f7d46e5a1d4d92f3c22ef336cd862aab4dda79a4587a1c1e9938b1f3c6cfb
+```
+
+Храните резервные копии ключа и пароля раздельно. На машине сборки
+`--keychain` читает запись Связки ключей с именем сервиса
+`dev.soyjanks.walone.android.signing` и учётной записью `walone-release`.
+Без этого флага пароль запрашивает apksigner.
+
+Скрипт проверяет идентификатор и версию APK из `build/app/outputs/apk/release`,
+подпись, отпечаток сертификата и выравнивание. Файлы APK и SHA-256 появляются
+в `dist/android` после проверок. Скрипт отказывается перезаписывать выпуск
+с тем же номером. Для GitHub Releases и RuStore используйте один ключ.
+
+### Архив и экспорт iOS на macOS
+
+18 декабря 2026 года локально проверена подписанная сборка `0.1.13+17`
+команды `H8U6D688WD`. У Runner, WaloneWidgets и WaloneShare проверены
+подписи Apple Distribution в IPA, профили с `beta-reports-active` и группа
+`group.dev.soyjanks.walone`. Все три профиля действуют до 20 марта 2027 года.
+У Runner также проверено право Access Wi-Fi Information. Подтверждено
+совпадение UUID бинарников с dSYM в архиве. В App Store Connect сборку
+не загружали.
+
+[Скрипт архивации](../tool/ios_archive.py) берёт текущие исходники, включая
+незакоммиченные правки и новые файлы вне исключений Git. Проверьте рабочее
+дерево перед выпуском. В отдельной временной копии удаляется зависимость
+`integration_test`, поскольку Flutter 3.47.4 регистрирует нативные тестовые
+плагины на iOS даже в release. Для локальной проверки без подписи выполните
+
+```sh
+python3 tool/ios_archive.py --unsigned
+```
+
+Для подписи существующими профилями укажите Team ID Apple Developer.
+
+```sh
+python3 tool/ios_archive.py --team "$WALONE_TEAM_ID"
+```
+
+Только для разрешённого обновления профилей добавьте
+`--allow-provisioning-updates`. Этот флаг разрешает Xcode изменения в Apple
+Developer. Для приложения и обоих расширений проверяются версия и bundle ID,
+а при подписи также права общей группы и доступ к Wi-Fi у Runner. Архив
+сохраняется в отдельной папке `dist/ios`. Загрузку в App Store Connect
+скрипт не выполняет.
+
+Если Xcode создал профили с пустым списком групп, откройте
+`ios/Runner.xcworkspace` и проверьте Signing & Capabilities каждой цели.
+Дождитесь обновления профилей с выбранной общей группой перед повторной
+архивацией. Сохраните путь к подписанному `.xcarchive` из вывода скрипта
+в переменной `ARCHIVE`. Для экспорта без загрузки выполните
+
+```sh
+python3 tool/ios_archive.py --team "$WALONE_TEAM_ID" --export-archive "$ARCHIVE"
+```
+
+Для обновления профилей распространения при экспорте также доступен
+`--allow-provisioning-updates`. Скрипт использует метод `app-store-connect`
+с назначением `export`, сохраняет номер сборки и проверяет подписи и права
+в распакованном IPA перед сохранением файла рядом с архивом. До отправки
+в TestFlight отдельно проверьте архив через Xcode Organizer.
 
 ## Перед раздачей тестировщикам
 
