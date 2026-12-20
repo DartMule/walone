@@ -9,8 +9,10 @@ import '../data/pair_invite.dart';
 import '../data/paired_devices.dart';
 import '../data/pairing_session.dart';
 import '../data/statistics_service.dart';
+import 'first_sync.dart';
 import 'scan_invitation.dart';
 import 'statistics_panel.dart';
+import 'setup_widgets.dart';
 
 class DevicesPage extends StatefulWidget {
   const DevicesPage({
@@ -18,10 +20,11 @@ class DevicesPage extends StatefulWidget {
     required this.devices,
     required this.russian,
     required this.sync,
+    this.setup = false,
   });
   final PairedDevices devices;
   final StatisticsService sync;
-  final bool russian;
+  final bool russian, setup;
 
   @override
   State<DevicesPage> createState() => _DevicesPageState();
@@ -32,7 +35,7 @@ class _DevicesPageState extends State<DevicesPage> {
   bool loaded = false;
   PairingSession? session;
   PairInvite? invite;
-  LocalProfile? candidate;
+  LocalProfile? candidate, paired;
   String? code, status;
   Completer<bool>? decision;
   Timer? timer;
@@ -77,7 +80,7 @@ class _DevicesPageState extends State<DevicesPage> {
     try {
       if (text != null) {
         final parsed = PairInvite.parse(text);
-        await active.join(parsed, confirm);
+        paired = await active.join(parsed, confirm);
       } else {
         final addresses = await lanAddresses();
         if (!mounted || session != active) return;
@@ -100,7 +103,7 @@ class _DevicesPageState extends State<DevicesPage> {
                 ),
               );
         if (address == null || !mounted || session != active) return;
-        await active.host(address, (qr) {
+        paired = await active.host(address, (qr) {
           if (!mounted) return;
           setState(() => invite = qr);
           timer = Timer.periodic(const Duration(seconds: 1), (_) {
@@ -140,6 +143,7 @@ class _DevicesPageState extends State<DevicesPage> {
     } finally {
       timer?.cancel();
       active.close();
+      if (mounted) await widget.sync.refresh();
       if (mounted) {
         setState(() {
           session = null;
@@ -148,7 +152,6 @@ class _DevicesPageState extends State<DevicesPage> {
           decision = null;
           code = null;
         });
-        await _refresh();
       }
     }
   }
@@ -252,81 +255,238 @@ class _DevicesPageState extends State<DevicesPage> {
 
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final peer = candidate;
     final qr = invite;
-    final title = t('Мои устройства', 'My devices');
+    final canScan = Platform.isIOS || Platform.isAndroid || Platform.isMacOS;
+    final scanFirst = widget.setup && canScan;
+    final scanLabel = t('Сканировать QR-код', 'Scan QR code');
+    final showLabel = t('Показать QR-код', 'Show QR code');
+    if (paired case final device? when widget.setup && !busy) {
+      return FirstSync(
+        sync: widget.sync,
+        peer: device,
+        russian: widget.russian,
+      );
+    }
+    final title = widget.setup
+        ? t('Подключение', 'Device setup')
+        : t('Мои устройства', 'My devices');
     return Scaffold(
-      appBar: AppBar(title: Text(title)),
+      appBar: AppBar(titleSpacing: widget.setup ? 8 : null, title: Text(title)),
       body: SafeArea(
         child: Align(
           alignment: Alignment.topCenter,
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
             child: ListView(
+              key: ValueKey((peer != null, qr != null, busy)),
               padding: const EdgeInsets.all(20),
               children: [
+                if (widget.setup)
+                  SetupHeader(
+                    step: peer == null ? 1 : 2,
+                    icon: peer != null
+                        ? Icons.verified_user_outlined
+                        : qr == null
+                        ? Icons.devices_rounded
+                        : Icons.qr_code,
+                    title: peer != null
+                        ? t('2 из 3 · Сверьте код', '2 of 3 · Verify code')
+                        : qr == null
+                        ? t('1 из 3 · QR-код', '1 of 3 · QR code')
+                        : t('1 из 3 · Ваш QR-код', '1 of 3 · Your QR code'),
+                  ),
                 if (status != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
-                    child: Text(status!),
+                    child: widget.setup
+                        ? SetupNote(
+                            status!,
+                            icon: Icons.error_outline,
+                            error: true,
+                          )
+                        : Text(status!),
                   ),
                 if (!busy && loaded) ...[
-                  Text(
-                    t(
-                      'Откройте Walone на обоих устройствах в одной сети Wi-Fi. Сопряжение не переносит музыку и статистику.',
-                      'Open Walone on both devices on the same Wi-Fi. Pairing does not transfer music or statistics.',
+                  if (widget.setup)
+                    SetupPanel(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            t('Одна сеть Wi-Fi', 'Use the same Wi-Fi'),
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 6),
+                          SetupNote(
+                            t(
+                              'Подключите оба устройства к одной сети и откройте Walone.',
+                              'Connect both devices to the same network and open Walone.',
+                            ),
+                            icon: Icons.wifi_rounded,
+                          ),
+                          const Divider(height: 32),
+                          Text(
+                            t(
+                              'Где найти QR-код на Mac',
+                              'Find the QR code on Mac',
+                            ),
+                            style: theme.textTheme.titleMedium,
+                          ),
+                          const SizedBox(height: 8),
+                          SetupNote(
+                            t(
+                              'В настройках нажмите значок профиля. Если профиля нет, создайте его.',
+                              'In Settings, tap the profile icon. Create a profile if needed.',
+                            ),
+                            icon: Icons.account_circle_outlined,
+                          ),
+                          const SizedBox(height: 12),
+                          SetupNote(
+                            t(
+                              'Выберите «Мои устройства» → «Показать QR-код».',
+                              'Choose My devices → Show QR code.',
+                            ),
+                            icon: Icons.qr_code_rounded,
+                          ),
+                        ],
+                      ),
+                    )
+                  else ...[
+                    Text(
+                      t(
+                        'Откройте Walone на обоих устройствах в одной сети Wi-Fi. Сопряжение не переносит музыку и статистику.',
+                        'Open Walone on both devices on the same Wi-Fi. Pairing does not transfer music or statistics.',
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 8),
-                  Text(
-                    "${t('Это устройство', 'This device')} · ${widget.devices.owner.deviceId.substring(0, 12)}…",
-                    style: Theme.of(context).textTheme.bodySmall,
-                  ),
-                  const SizedBox(height: 18),
+                    const SizedBox(height: 8),
+                    Text(
+                      "${t('Это устройство', 'This device')} · ${widget.devices.owner.deviceId.substring(0, 12)}…",
+                      style: Theme.of(context).textTheme.bodySmall,
+                    ),
+                  ],
+                  const SizedBox(height: 20),
                   FilledButton.icon(
-                    onPressed: () => _start(),
-                    icon: const Icon(Icons.qr_code),
-                    label: Text(t('Показать QR-код', 'Show QR code')),
+                    style: widget.setup ? setupButtonStyle(context) : null,
+                    onPressed: scanFirst ? _scan : () => _start(),
+                    icon: Icon(
+                      scanFirst ? Icons.qr_code_scanner : Icons.qr_code,
+                    ),
+                    label: Text(scanFirst ? scanLabel : showLabel),
                   ),
-                  if (Platform.isIOS || Platform.isAndroid || Platform.isMacOS)
+                  if (canScan && widget.setup) const SizedBox(height: 10),
+                  if (canScan)
                     OutlinedButton.icon(
-                      onPressed: _scan,
-                      icon: const Icon(Icons.qr_code_scanner),
-                      label: Text(t('Сканировать QR-код', 'Scan QR code')),
+                      style: widget.setup
+                          ? setupButtonStyle(context).copyWith(
+                              backgroundColor: WidgetStatePropertyAll(
+                                colors.surface,
+                              ),
+                              foregroundColor: WidgetStatePropertyAll(
+                                colors.primary,
+                              ),
+                            )
+                          : null,
+                      onPressed: scanFirst ? () => _start() : _scan,
+                      icon: Icon(
+                        scanFirst ? Icons.qr_code : Icons.qr_code_scanner,
+                      ),
+                      label: Text(scanFirst ? showLabel : scanLabel),
                     ),
                   TextButton(
+                    style: widget.setup
+                        ? TextButton.styleFrom(minimumSize: const Size(0, 48))
+                        : null,
                     onPressed: _paste,
                     child: Text(t('Вставить приглашение', 'Paste invitation')),
                   ),
-                  const Divider(),
-                  StatisticsPanel(
-                    sync: widget.sync,
-                    owner: widget.devices.owner,
-                    russian: widget.russian,
-                    remove: _remove,
-                  ),
+                  if (!widget.setup) const Divider(),
+                  if (widget.setup && widget.sync.links.isNotEmpty) ...[
+                    const SizedBox(height: 16),
+                    Text(
+                      t('Мои устройства', 'My devices'),
+                      style: theme.textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
+                  if (widget.setup)
+                    for (final link in widget.sync.links)
+                      Card(
+                        elevation: 0,
+                        color: colors.surface,
+                        margin: const EdgeInsets.only(bottom: 8),
+                        child: ListTile(
+                          leading: Icon(Icons.sync, color: colors.primary),
+                          trailing: const Icon(Icons.chevron_right),
+                          title: Wrap(
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            spacing: 10,
+                            children: [
+                              Text(
+                                link.peer.name,
+                                style: theme.textTheme.titleMedium,
+                              ),
+                              Text(
+                                '${link.peer.deviceId.substring(0, 12)}…',
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                          ),
+                          subtitle: Text(
+                            t('Продолжить синхронизацию', 'Continue sync'),
+                            style: theme.textTheme.bodyMedium?.copyWith(
+                              color: colors.primary,
+                            ),
+                          ),
+                          onTap: () => setState(() => paired = link.peer),
+                        ),
+                      )
+                  else
+                    StatisticsPanel(
+                      sync: widget.sync,
+                      owner: widget.devices.owner,
+                      russian: widget.russian,
+                      remove: _remove,
+                    ),
                 ] else if (peer != null) ...[
                   Text(
                     '${widget.devices.owner.name} ↔ ${peer.name}',
                     textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.titleLarge,
+                    style: theme.textTheme.titleMedium,
                   ),
                   Text(
                     '${peer.deviceId.substring(0, 12)}…',
                     textAlign: TextAlign.center,
                   ),
                   if (peer.id != widget.devices.owner.id)
-                    Text(
-                      t(
-                        'Разные профили. Их данные останутся раздельными.',
-                        'Different profiles. Their data will stay separate.',
+                    Padding(
+                      padding: const EdgeInsets.only(top: 16),
+                      child: SetupNote(
+                        t(
+                          'Профили разные. Обмен музыкой и статистикой можно разрешить после сопряжения.',
+                          'Different profiles. You can allow music and statistics sharing after pairing.',
+                        ),
+                        icon: Icons.info_outline,
                       ),
                     ),
                   const SizedBox(height: 16),
-                  Text(
-                    code!,
-                    textAlign: TextAlign.center,
-                    style: Theme.of(context).textTheme.displayMedium,
+                  SetupPanel(
+                    child: Center(
+                      child: FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: Text(
+                          code!,
+                          style: theme.textTheme.displayMedium?.copyWith(
+                            letterSpacing: 6,
+                            color: colors.primary,
+                            fontWeight: FontWeight.w600,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                          ),
+                        ),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 16),
                   Text(
@@ -335,8 +495,10 @@ class _DevicesPageState extends State<DevicesPage> {
                       'Confirm only if all six digits match on both screens.',
                     ),
                   ),
+                  const SizedBox(height: 20),
                   if (!decision!.isCompleted)
                     FilledButton(
+                      style: setupButtonStyle(context),
                       onPressed: () => setState(() => decision!.complete(true)),
                       child: Text(t('Коды совпадают', 'Codes match')),
                     )
@@ -349,24 +511,36 @@ class _DevicesPageState extends State<DevicesPage> {
                     ),
                 ] else if (qr != null) ...[
                   Center(
-                    child: RepaintBoundary(
-                      child: QrImageView(
-                        data: qr.text,
-                        size: 280,
-                        padding: const EdgeInsets.all(20),
-                        backgroundColor: Colors.white,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(16),
+                      child: RepaintBoundary(
+                        child: QrImageView(
+                          data: qr.text,
+                          size: (MediaQuery.sizeOf(context).width - 48).clamp(
+                            120,
+                            280,
+                          ),
+                          padding: const EdgeInsets.all(20),
+                          backgroundColor: Colors.white,
+                        ),
                       ),
                     ),
                   ),
+                  const SizedBox(height: 16),
                   Text(
                     '${t('Осталось секунд', 'Seconds left')} ${((qr.expires - DateTime.now().millisecondsSinceEpoch) / 1000).ceil().clamp(0, 120)}',
                     textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium?.copyWith(
+                      color: colors.primary,
+                    ),
                   ),
-                  Text(
+                  const SizedBox(height: 16),
+                  SetupNote(
                     t(
                       'Сканируйте код со своего устройства. Не передавайте приглашение другим людям.',
                       'Scan with your own device. Keep this invitation private.',
                     ),
+                    icon: Icons.lock_outline,
                   ),
                   ExpansionTile(
                     title: Text(t('Без камеры', 'Without a camera')),

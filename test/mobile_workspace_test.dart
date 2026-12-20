@@ -8,6 +8,8 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/core/design_system.dart';
 import 'package:walone/features/atmosphere/domain/atmosphere.dart';
 import 'package:walone/features/music/domain/music.dart';
+import 'package:walone/features/profile/data/profile_backups.dart';
+import 'package:walone/features/profile/presentation/profile_page.dart';
 import 'package:walone/mobile_workspace.dart';
 import 'package:walone/playback_session.dart';
 
@@ -99,6 +101,12 @@ void main() {
     await tester.pumpWidget(
       MultiBlocProvider(
         providers: [
+          RepositoryProvider<ProfileAccess>.value(
+            value: (
+              backups: ProfileBackups(root, session),
+              reload: () async {},
+            ),
+          ),
           BlocProvider.value(value: session.music),
           BlocProvider.value(value: session.atmosphere),
           BlocProvider.value(value: session.timer),
@@ -116,6 +124,23 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.tap(find.text('Подключить устройство'));
+    await tester.pump();
+    await tester.runAsync(() async {
+      for (
+        var i = 0;
+        i < 50 && find.text('Создать профиль').evaluate().isEmpty;
+        i++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 10));
+        await tester.pump();
+      }
+    });
+    await tester.pumpAndSettle();
+    expect(find.text('Создать профиль'), findsOneWidget);
+    expect(find.text('Восстановить из файла'), findsNothing);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
     await tester.runAsync(() async {
       await session.music.initialize();
       final file = await File('${root.path}/Sunrise.wav').writeAsString('120');

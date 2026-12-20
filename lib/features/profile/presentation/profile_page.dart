@@ -9,6 +9,7 @@ import 'package:path/path.dart' as p;
 import '../../music/presentation/music_trash.dart';
 import '../../pairing/data/paired_devices.dart';
 import '../../pairing/presentation/devices_page.dart';
+import '../../pairing/presentation/setup_widgets.dart';
 import '../data/backup_file.dart';
 import '../data/profile_backups.dart';
 import '../data/profile_store.dart';
@@ -43,8 +44,27 @@ class ProfileButton extends StatelessWidget {
   }
 }
 
+void openDeviceSetup(
+  BuildContext context,
+  ProfileBackups backups,
+  bool russian,
+) {
+  Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (_) =>
+          _ProfilePage(backups: backups, russian: russian, setup: true),
+    ),
+  );
+}
+
 class _ProfilePage extends StatefulWidget {
-  const _ProfilePage({required this.backups, required this.russian});
+  const _ProfilePage({
+    required this.backups,
+    required this.russian,
+    this.setup = false,
+  });
+  final bool setup;
   final ProfileBackups backups;
   final bool russian;
   @override
@@ -296,10 +316,29 @@ class _ProfilePageState extends State<_ProfilePage> {
   }
 
   @override
-  Widget build(BuildContext context) => PopScope(
+  Widget build(BuildContext context) {
+    if (widget.setup && profile != null && !busy) {
+      return DevicesPage(
+        devices: PairedDevices(backups.profile, profile!),
+        sync: backups.session.sync,
+        russian: widget.russian,
+        setup: true,
+      );
+    }
+    return _form(context);
+  }
+
+  Widget _form(BuildContext context) => PopScope(
     canPop: !busy,
     child: Scaffold(
-      appBar: AppBar(title: Text(t('Профиль и копии', 'Profile and backups'))),
+      appBar: AppBar(
+        titleSpacing: widget.setup ? 8 : null,
+        title: Text(
+          widget.setup
+              ? t('Подключение', 'Device setup')
+              : t('Профиль и копии', 'Profile and backups'),
+        ),
+      ),
       body: SafeArea(
         child: Align(
           alignment: Alignment.topCenter,
@@ -313,6 +352,11 @@ class _ProfilePageState extends State<_ProfilePage> {
                   Padding(
                     padding: const EdgeInsets.symmetric(vertical: 12),
                     child: Text(message!),
+                  ),
+                if (widget.setup && loaded)
+                  SetupHeader(
+                    title: t('Создайте профиль', 'Create your profile'),
+                    icon: Icons.person_add_alt_1_rounded,
                   ),
                 if (loaded) ...[
                   Text(
@@ -328,7 +372,15 @@ class _ProfilePageState extends State<_ProfilePage> {
                     maxLength: 80,
                     decoration: InputDecoration(labelText: t('Имя', 'Name')),
                   ),
+                  if (widget.setup) ...[
+                    Text(
+                      t('Значок профиля', 'Profile icon'),
+                      style: Theme.of(context).textTheme.titleMedium,
+                    ),
+                    const SizedBox(height: 8),
+                  ],
                   Wrap(
+                    runSpacing: widget.setup ? 6 : 0,
                     spacing: 6,
                     children: [
                       for (final icon in LocalProfile.avatars)
@@ -342,8 +394,9 @@ class _ProfilePageState extends State<_ProfilePage> {
                         ),
                     ],
                   ),
-                  const SizedBox(height: 12),
+                  SizedBox(height: widget.setup ? 24 : 12),
                   FilledButton(
+                    style: widget.setup ? setupButtonStyle(context) : null,
                     onPressed: busy ? null : () => _run(_save),
                     child: Text(
                       profile == null
@@ -352,7 +405,7 @@ class _ProfilePageState extends State<_ProfilePage> {
                     ),
                   ),
                 ],
-                if (loaded)
+                if (!widget.setup && loaded)
                   ListTile(
                     leading: const Icon(Icons.delete_outline),
                     title: Text(t('Корзина медиатеки', 'Music trash')),
@@ -368,7 +421,7 @@ class _ProfilePageState extends State<_ProfilePage> {
                             ),
                           ),
                   ),
-                if (profile case final current?) ...[
+                if (profile case final current? when !widget.setup) ...[
                   ListTile(
                     leading: const Icon(Icons.devices),
                     title: Text(t('Мои устройства', 'My devices')),
@@ -433,21 +486,24 @@ class _ProfilePageState extends State<_ProfilePage> {
                           ),
                   ),
                 ],
-                const Divider(),
-                ListTile(
-                  leading: const Icon(Icons.restore),
-                  title: Text(t('Восстановить из файла', 'Restore from file')),
-                  onTap: busy
-                      ? null
-                      : () => _run(
-                          _restore,
-                          error: t(
-                            'Восстановление не удалось. Проверьте ключ, файл и свободное место.',
-                            'Restore failed. Check the key, file and free space.',
+                if (!widget.setup) const Divider(),
+                if (!widget.setup)
+                  ListTile(
+                    leading: const Icon(Icons.restore),
+                    title: Text(
+                      t('Восстановить из файла', 'Restore from file'),
+                    ),
+                    onTap: busy
+                        ? null
+                        : () => _run(
+                            _restore,
+                            error: t(
+                              'Восстановление не удалось. Проверьте ключ, файл и свободное место.',
+                              'Restore failed. Check the key, file and free space.',
+                            ),
                           ),
-                        ),
-                ),
-                if (previous)
+                  ),
+                if (!widget.setup && previous)
                   ListTile(
                     leading: const Icon(Icons.undo),
                     title: Text(

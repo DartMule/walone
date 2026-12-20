@@ -240,6 +240,8 @@ class _Home extends StatelessWidget {
   final VoidCallback onMusic;
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
     final stats = context.watch<StatisticsCubit>().state;
     final today = stats.daysByKey[dayKey(stats.now)];
     final tracks = context.select(
@@ -251,7 +253,7 @@ class _Home extends StatelessWidget {
       children: [
         Text(
           context.text('Сегодня', 'Today'),
-          style: Theme.of(context).textTheme.headlineSmall,
+          style: theme.textTheme.headlineSmall,
         ),
         if (stats.error case final error?) Text(error),
         Card(
@@ -271,6 +273,42 @@ class _Home extends StatelessWidget {
             ],
           ),
         ),
+        if (context.read<ProfileAccess?>() case final access?)
+          Card(
+            elevation: 0,
+            margin: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            color: colors.primaryContainer,
+            clipBehavior: Clip.antiAlias,
+            child: ListTile(
+              contentPadding: const EdgeInsets.symmetric(
+                horizontal: 16,
+                vertical: 6,
+              ),
+              leading: Icon(
+                Icons.devices_rounded,
+                size: 26,
+                color: colors.primary,
+              ),
+              title: Text(
+                context.text('Подключить устройство', 'Connect a device'),
+                style: theme.textTheme.titleMedium?.copyWith(
+                  color: colors.onPrimaryContainer,
+                ),
+              ),
+              subtitle: Text(
+                context.text(
+                  'Музыка и статистика по Wi-Fi',
+                  'Music and statistics over Wi-Fi',
+                ),
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: colors.onPrimaryContainer,
+                ),
+              ),
+              trailing: Icon(Icons.chevron_right, color: colors.primary),
+              onTap: () =>
+                  openDeviceSetup(context, access.backups, context.russian),
+            ),
+          ),
         Card(
           child: ListTile(
             leading: const Icon(Icons.library_music_outlined),
