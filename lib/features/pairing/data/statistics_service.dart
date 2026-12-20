@@ -28,6 +28,8 @@ enum ExchangeState {
   uncertain,
 }
 
+enum SyncOutcome { complete, partial, cancelled, failed, uncertain }
+
 class StatisticsService extends ChangeNotifier {
   StatisticsService(this.store, this.statistics, {this.music, this.player});
   final RemotePlayer? player;
@@ -359,21 +361,21 @@ class StatisticsService extends ChangeNotifier {
     unawaited(_run((exchange) => exchange.accept(raw)));
   }
 
-  Future<void> synchronize(
+  Future<SyncOutcome> synchronize(
     DeviceLink link, {
     bool library = false,
     bool auto = false,
   }) async {
-    if (auto && !automatic(link)) return;
+    if (auto && !automatic(link)) return SyncOutcome.failed;
     final ip = InternetAddress.tryParse(endpoint(link) ?? '');
     if (ip == null ||
         !isPrivateLan(ip) ||
         (library ? !link.music : !allowed(link)) ||
         busy ||
         _closed) {
-      return;
+      return SyncOutcome.failed;
     }
-    await _run(
+    return _run(
       (exchange) => exchange.connect(
         link.peer.deviceId,
         ip,
@@ -384,7 +386,9 @@ class StatisticsService extends ChangeNotifier {
     );
   }
 
-  Future<void> _run(Future<void> Function(StatisticsConnection) start) async {
+  Future<SyncOutcome> _run(
+    Future<void> Function(StatisticsConnection) start,
+  ) async {
     newRevocations = resumed = sent = received = total = legacyDays = missing =
         missingBytes = 0;
     recordsSent = recordsReceived = 0;
@@ -423,12 +427,22 @@ class StatisticsService extends ChangeNotifier {
       state = connection.unchanged
           ? ExchangeState.unchanged
           : ExchangeState.done;
+      return missing > 0 ||
+              peerDeferred > 0 ||
+              (space?.deferred.isNotEmpty ?? false)
+          ? SyncOutcome.partial
+          : SyncOutcome.complete;
     } catch (_) {
       state = connection.committed
           ? ExchangeState.uncertain
           : _cancelled
           ? ExchangeState.cancelled
           : ExchangeState.failed;
+      return switch (state) {
+        ExchangeState.uncertain => SyncOutcome.uncertain,
+        ExchangeState.cancelled => SyncOutcome.cancelled,
+        _ => SyncOutcome.failed,
+      };
     } finally {
       final peer = connection.authenticatedPeer;
       if (peer != null) {
