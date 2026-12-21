@@ -6,6 +6,7 @@ import 'package:drift/native.dart';
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/storage.dart';
 import '../domain/activity.dart';
 
 part 'statistics_database.g.dart';
@@ -189,6 +190,7 @@ class StatisticsDatabase extends _$StatisticsDatabase {
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
+      if (from > to) throw const NewerDatabaseException('Статистика');
       if (from < 2) {
         await migrator.addColumn(activityDays, activityDays.focusMs);
         await migrator.addColumn(activityDays, activityDays.pomodoroMs);

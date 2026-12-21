@@ -67,6 +67,7 @@ class MusicRepository {
       }
       library = await database.initializeLibrary(initial);
     } catch (error) {
+      if (_database?.versionError case final versionError?) throw versionError;
       throw StateError(
         'Не удалось открыть или перенести медиатеку. '
         'Исходные файлы сохранены: ${directory.path}. $error',

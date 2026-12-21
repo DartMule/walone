@@ -7,6 +7,7 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:sqlite3/sqlite3.dart' as sqlite;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/storage.dart';
 import '../domain/library_replica.dart';
 import '../domain/music.dart';
 
@@ -139,11 +140,20 @@ class MusicDatabase extends _$MusicDatabase {
     ),
   );
 
+  // Drift оборачивает ошибки миграции при передаче из фонового изолята.
+  NewerDatabaseException? _versionError;
+  NewerDatabaseException? get versionError => _versionError;
+
   @override
   int get schemaVersion => 2;
   @override
   MigrationStrategy get migration => MigrationStrategy(
     onUpgrade: (migrator, from, to) async {
+      if (from > to) {
+        const error = NewerDatabaseException('Медиатека');
+        _versionError = error;
+        throw error;
+      }
       if (from < 2) await migrator.createTable(libraryReplicas);
     },
     beforeOpen: (_) async {

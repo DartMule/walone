@@ -165,6 +165,7 @@ class MusicCubit extends Cubit<MusicState> {
   int _volumeRevision = 0;
   String? _error;
   String? _storageError;
+  String? get storageError => _storageError;
   List<String> _remaining = [];
   List<String> _history = [];
   void Function()? onUserPlay;

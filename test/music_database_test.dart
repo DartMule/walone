@@ -77,6 +77,36 @@ void main() {
   });
 
   test(
+    'Более новая медиатека остаётся без изменений до обновления Walone',
+    () async {
+      final initial = repository();
+      await initial.initialize();
+      await initial.commit(fixture());
+      await initial.close();
+      final file = File(p.join(root.path, 'library.sqlite'));
+      final future = sqlite3.open(file.path);
+      future.userVersion = future.userVersion + 1;
+      future.close();
+      final bytes = await file.readAsBytes();
+      final older = repository();
+      await expectLater(
+        older.initialize(),
+        throwsA(
+          predicate<Object>(
+            (error) =>
+                error.toString().startsWith(
+                  'Медиатека создана в более новой версии Walone',
+                ) &&
+                error.toString().contains('Обновите Walone'),
+          ),
+        ),
+      );
+      await older.close();
+      expect(await file.readAsBytes(), bytes);
+    },
+  );
+
+  test(
     'Переход с v1 на v2 сохраняет каталог, настройки и проверяемую копию',
     () async {
       final initial = repository();

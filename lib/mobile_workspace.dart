@@ -418,6 +418,12 @@ class _Library extends StatelessWidget {
     final (library, busy, error) = context.select(
       (MusicCubit c) => (c.state.library, c.state.importing, c.state.error),
     );
+    if (music.storageError case final message?) {
+      return SingleChildScrollView(
+        padding: const EdgeInsets.all(20),
+        child: SelectableText(message),
+      );
+    }
     final selected = library.trackID;
     final saved = library.isSavedPlaylist(library.selectedID);
     final playlist = saved ? library.selectedID! : allMusicID;

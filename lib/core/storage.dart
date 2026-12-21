@@ -5,6 +5,16 @@ import 'package:path/path.dart' as p;
 import 'package:path_provider/path_provider.dart';
 import 'package:uuid/uuid.dart';
 
+class NewerDatabaseException implements Exception {
+  const NewerDatabaseException(this.data);
+  final String data;
+
+  @override
+  String toString() =>
+      '$data создана в более новой версии Walone. '
+      'Обновите Walone и откройте приложение снова. Данные не изменены.';
+}
+
 class JsonStore {
   JsonStore(this.file);
   final File file;

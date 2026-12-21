@@ -29,6 +29,30 @@ void main() {
     return db.history();
   }
 
+  test('Более новая статистика не перезаписывается', () async {
+    final folder = await Directory.systemTemp.createTemp('walone-future-');
+    addTearDown(() => folder.delete(recursive: true));
+    final file = File('${folder.path}/statistics.sqlite');
+    final initial = StatisticsDatabase.open(file);
+    await initial.preferences();
+    await initial.close();
+    final future = sqlite3.open(file.path);
+    future.userVersion = future.userVersion + 1;
+    future.close();
+    final bytes = await file.readAsBytes();
+    final db = StatisticsDatabase.open(file);
+    await expectLater(
+      db.preferences(),
+      throwsA(
+        predicate<Object>(
+          (error) => error.toString().contains('Обновите Walone'),
+        ),
+      ),
+    );
+    await db.close();
+    expect(await file.readAsBytes(), bytes);
+  });
+
   test('Файловая миграция проверяет копию v3, очистка удаляет её', () async {
     final folder = await Directory.systemTemp.createTemp('walone-history-');
     addTearDown(() => folder.delete(recursive: true));

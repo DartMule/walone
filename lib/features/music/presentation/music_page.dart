@@ -199,6 +199,12 @@ class MusicPageState extends State<MusicPage> {
       buildWhen: _musicContentChanged,
       builder: (context, state) {
         final cubit = context.read<MusicCubit>();
+        if (cubit.storageError case final message?) {
+          return SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: SelectableText(message),
+          );
+        }
         final importer = context.read<ImportCubit>();
         final library = state.library;
         final playlist =
