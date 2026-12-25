@@ -497,6 +497,105 @@ void main() {
     expect(library.playlists.single.trackIDs, [own.id]);
   });
 
+  for (final sameFile in [true, false]) {
+    test(
+      'Скачивание из подборки исполнителя: файл ${sameFile ? 'без него' : 'новый'}',
+      () async {
+        if (sameFile) {
+          final file = await File(p.join(root.path, 'my.m4a'))
+              .writeAsString('10');
+          await music.accept([
+            await repository.prepareFile(file.path),
+          ], playlistID: allMusicID);
+        }
+        final importer = await importCsv();
+        final track = repository.library.tracks.singleWhere((t) => t.online);
+        final artist = artistMusicID('Автор');
+        repository.online.loader = (_, target, _) => target.writeAsString('10');
+        await music.select(artist);
+        await music.play(trackID: track.id, playlistID: artist);
+        await until((s) => s.playing);
+        await importer.downloadOnline({track.id});
+        expect(importer.state.error, isNull);
+        final library = repository.library;
+        expect(library.tracks.single.online, isFalse);
+        expect(library.trackID, library.tracks.single.id);
+        // Файл без исполнителя в подборку не входит, она исчезает.
+        final view = sameFile ? allMusicID : artist;
+        expect(library.playingID, view);
+        expect(library.selectedID, view);
+        expect(music.state.playing, isTrue);
+        final reopened = MusicRepository(repository.directory);
+        await reopened.initialize();
+        expect(reopened.library.trackID, library.trackID);
+        await reopened.close();
+        await importer.close();
+      },
+    );
+  }
+
+  for (final found in [true, false]) {
+    test(
+      'Импорт Spotify загружает запись без файла: ${found ? 'нашлась' : 'не нашлась'}',
+      () async {
+        final lost = MusicTrack(
+          id: 'f' * 64,
+          title: 'Песня',
+          filename: '${'f' * 64}.m4a',
+          duration: 10,
+          sourceID: 'spotify:$spotifyID',
+          artists: ['Автор'],
+        );
+        await music.accept([lost], playlistID: allMusicID);
+        final worker = SearchProcess(
+          soundcloud: [
+            if (found)
+              {
+                'id': '100',
+                'title': 'Песня',
+                'uploader': 'Автор',
+                'duration': 10,
+              },
+          ],
+        );
+        final importer = ImportCubit(
+          music,
+          FakeVkSession(root),
+          toolFinder: (name) async => name,
+          workerFactory: () => worker,
+          spotifyPlaylistLoader: (_, _, _, _) async => [
+            {
+              'song_id': spotifyID,
+              'name': 'Песня',
+              'artist': 'Автор',
+              'duration': 10,
+              'list_name': 'Список',
+            },
+          ],
+        );
+        await importer.remote(
+          ImportProvider.spotify,
+          'https://open.spotify.com/playlist/1234567890123456789012',
+        );
+        expect(worker.searches, isNotEmpty);
+        final library = repository.library;
+        if (found) {
+          expect(importer.state.error, isNull);
+          expect(importer.state.status, contains('добавлено 1'));
+          final id = library.playlists.single.trackIDs.single;
+          final saved = library.track(id)!;
+          expect(await File(repository.pathFor(saved)).exists(), isTrue);
+          expect(saved.sourceID, 'spotify:$spotifyID');
+        } else {
+          expect(importer.state.error, isNotNull);
+          expect(library.playlists, isEmpty);
+          expect(library.tracks.single.id, lost.id);
+        }
+        await importer.close();
+      },
+    );
+  }
+
   test('Подменённый ответ с чужим ID не загружается', () async {
     final importer = ImportCubit(
       music,

@@ -649,6 +649,20 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> _commitAccepted(MusicLibrary next) async {
     final previous = repository.library.trackID;
+    // После замены онлайн-трека файлом подборка исполнителя может опустеть
+    // или больше не содержать играющий трек.
+    final selected = next.selectedID;
+    if (selected != null &&
+        !next.isSavedPlaylist(selected) &&
+        (next.playlist(selected)?.trackIDs.isEmpty ?? true)) {
+      next = next.copyWith(selectedID: allMusicID);
+    }
+    final playing = next.playlist(next.playingID);
+    if (next.playingID != null && playing == null ||
+        next.trackID != null &&
+            !(playing?.trackIDs.contains(next.trackID) ?? false)) {
+      next = next.copyWith(playingID: allMusicID);
+    }
     await repository.commit(next);
     if (_fetching == null ||
         _fetching != previous ||

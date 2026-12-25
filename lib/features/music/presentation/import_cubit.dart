@@ -859,9 +859,7 @@ class ImportCubit extends Cubit<ImportState> {
             );
             final sourceID =
                 'youtube:${link.id}:${section.start}:${section.end}';
-            final existing = music.repository.library.tracks
-                .where((t) => t.sourceID == sourceID)
-                .firstOrNull;
+            final existing = await _savedTrack(sourceID);
             if (existing != null) {
               prepared.add(
                 existing.artists.isEmpty &&
@@ -921,6 +919,18 @@ class ImportCubit extends Cubit<ImportState> {
         ffmpeg,
       );
     });
+  }
+
+  /// Ранее импортированный трек. Запись без файла не подходит: после частичного
+  /// восстановления аудио нужно загрузить заново.
+  Future<MusicTrack?> _savedTrack(String sourceID) async {
+    for (final track in music.repository.library.tracks) {
+      if (track.sourceID == sourceID &&
+          await File(music.repository.pathFor(track)).exists()) {
+        return track;
+      }
+    }
+    return null;
   }
 
   /// Общая проверка записи перед загрузкой: та самая, полная и нужная песня.
@@ -987,9 +997,7 @@ class ImportCubit extends Cubit<ImportState> {
           : '${youtube ? 'youtube' : 'soundcloud'}:$id';
       MusicTrack? prepared;
       try {
-        prepared = music.repository.library.tracks
-            .where((t) => t.sourceID == sourceID)
-            .firstOrNull;
+        prepared = await _savedTrack(sourceID);
         if (prepared == null) {
           var useInitialMetadata =
               !link.playlist && row['spotifyID'] is! String;
@@ -1471,9 +1479,7 @@ class ImportCubit extends Cubit<ImportState> {
         skipped++;
         continue;
       }
-      final existing = music.repository.library.tracks
-          .where((t) => t.sourceID == 'spotify:${song['song_id']}')
-          .firstOrNull;
+      final existing = await _savedTrack('spotify:${song['song_id']}');
       if (existing != null) {
         await music.accept(
           [existing],
@@ -1595,11 +1601,8 @@ class ImportCubit extends Cubit<ImportState> {
     worker.check();
     if (!link.playlist) {
       final library = music.repository.library;
-      final existing = library.tracks
-          .where((t) => t.sourceID == 'vk:${link.owner}_${link.id}')
-          .firstOrNull;
-      if (existing != null &&
-          await File(music.repository.pathFor(existing)).exists()) {
+      final existing = await _savedTrack('vk:${link.owner}_${link.id}');
+      if (existing != null) {
         worker.check();
         if (library.playlist(destination)?.trackIDs.contains(existing.id) ==
             true) {
@@ -1650,9 +1653,7 @@ class ImportCubit extends Cubit<ImportState> {
       var failure = 'не удалось загрузить запись';
       try {
         if (link.playlist) {
-          prepared = music.repository.library.tracks
-              .where((t) => t.sourceID == sourceID)
-              .firstOrNull;
+          prepared = await _savedTrack(sourceID);
         }
         if (prepared == null) {
           folder = await root.createTemp('vk-');
