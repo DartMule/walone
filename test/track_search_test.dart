@@ -6,11 +6,13 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/data/online_audio.dart';
 import 'package:walone/features/music/data/track_search.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/import_cubit.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/music/presentation/music_page.dart';
+import 'package:walone/features/music/presentation/online_results.dart';
 
 import 'media_fakes.dart';
 
@@ -199,4 +201,119 @@ void main() {
       await root.delete(recursive: true);
     });
   });
+
+  testWidgets('Прослушивание не меняет медиатеку и уступает плееру', (
+    tester,
+  ) async {
+    late Directory root;
+    late MusicCubit music;
+    final outputs = <FakeAudio>[];
+    final own = MusicTrack.online(
+      key: 'spotify:own',
+      title: 'Своя',
+      artists: ['Автор'],
+      duration: 10,
+    );
+    final found = [
+      for (final title in ['Первая', 'Вторая', 'Нет записи'])
+        MusicTrack.online(
+          key: 'youtube:$title',
+          title: title,
+          artists: ['Автор'],
+          duration: 10,
+        ),
+    ];
+    // Файлы пишутся в реальном времени, кадры идут в тестовом.
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 5)),
+        );
+      }
+      await tester.pump();
+      expect(done(), isTrue);
+    }
+
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('walone-preview-test-');
+      music = MusicCubit(
+        MusicRepository(
+          root,
+          audioFactory: () {
+            final output = FakeAudio();
+            outputs.add(output);
+            return output;
+          },
+        ),
+      );
+      await music.initialize();
+      music.repository.online.loader = (track, target, _) async {
+        if (track.title == 'Нет записи') throw OnlineUnavailable('Не найдено');
+        await target.writeAsString('10');
+      };
+      await music.accept([own], playlistID: allMusicID);
+      await music.play(trackID: own.id, playlistID: allMusicID);
+      if (!music.state.playing) {
+        await music.stream
+            .firstWhere((s) => s.playing)
+            .timeout(const Duration(seconds: 5));
+      }
+    });
+    final results = Future.value(found);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              OnlineResults(
+                results: results,
+                music: music,
+                library: music.repository.library,
+                playlist: music.repository.library.playlist(allMusicID)!,
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    FakeAudio? playing() =>
+        outputs.where((o) => o.playing && !o.disposed).singleOrNull;
+    String? source() => playing()?.source;
+    String path(MusicTrack track) => music.repository.online.file(track).path;
+
+    await tester.tap(find.byTooltip('Послушать «Первая»'));
+    await until(() => source() == path(found[0]));
+    expect(music.state.playing, isFalse);
+    expect(music.repository.library.tracks, [own]);
+    expect(music.repository.library.trackID, own.id);
+
+    await tester.tap(find.byTooltip('Послушать «Вторая»'));
+    await until(() => source() == path(found[1]) || playing() == null);
+    await until(() => outputs.last.source == path(found[1]));
+    expect(
+      outputs.firstWhere((o) => o.source == path(found[0])).disposed,
+      isTrue,
+    );
+
+    await tester.tap(find.byTooltip('Послушать «Нет записи»'));
+    await until(() => find.text('Не найдено').evaluate().isNotEmpty);
+    expect(find.byTooltip('Остановить прослушивание'), findsNothing);
+
+    await tester.tap(find.byTooltip('Послушать «Первая»'));
+    await until(
+      () => outputs.last.source == path(found[0]) && outputs.last.playing,
+    );
+    final preview = outputs.last;
+    await tester.runAsync(music.play);
+    await until(() => preview.disposed);
+    expect(find.byTooltip('Остановить прослушивание'), findsNothing);
+    expect(music.state.playing, isTrue);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      await music.close();
+      await root.delete(recursive: true);
+    });
+  }, timeout: const Timeout(Duration(seconds: 30)));
 }

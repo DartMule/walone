@@ -69,10 +69,12 @@ class OnlineAudio {
     });
   }
 
+  void cancel(String id) => _active.remove(id)?.worker.cancel();
+
   /// Быстрое переключение треков не должно копить фоновые загрузки.
   void keepOnly(Set<String> ids) {
     for (final id in _active.keys.where((id) => !ids.contains(id)).toList()) {
-      _active.remove(id)!.worker.cancel();
+      cancel(id);
     }
   }
 
