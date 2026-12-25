@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/storage.dart';
+import '../domain/import.dart';
 import '../domain/music.dart';
 import 'music_process.dart';
 
@@ -17,25 +18,79 @@ class OnlineUnavailable extends StateError {
   OnlineUnavailable(super.message);
 }
 
+/// Где искать звук онлайн-трека.
+enum AudioSource {
+  soundcloud('SoundCloud'),
+  vk('VK'),
+  youtube('YouTube');
+
+  const AudioSource(this.label);
+  final String label;
+}
+
 /// Временный кэш онлайн-треков. Не входит в медиатеку, архивы и обмен.
 class OnlineAudio {
   OnlineAudio(this.directory, {this.limit = 1024 * 1024 * 1024});
   final Directory directory;
   int limit;
 
+  /// Порядок поиска; выключенные [off] пропускаются, но место сохраняют.
+  List<AudioSource> order = AudioSource.values;
+  Set<AudioSource> off = const {};
+
+  /// Браузер, из которого берётся вход в YouTube.
+  String? browser;
+
   /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
   Future<void> setLimit(int value) async {
-    await JsonStore(_settings).write({'limit': value});
+    await _save(limit: value);
     limit = value;
     await prune();
   }
 
+  Future<void> setSources({
+    List<AudioSource>? order,
+    Set<AudioSource>? off,
+    String? Function()? browser,
+  }) async {
+    order ??= this.order;
+    off ??= this.off;
+    final login = browser == null ? this.browser : browser();
+    await _save(order: order, off: off, browser: login);
+    this.order = order;
+    this.off = off;
+    this.browser = login;
+    // Ненайденное раньше может найтись в другом источнике.
+    missing.value = const {};
+  }
+
+  Future<void> _save({
+    int? limit,
+    List<AudioSource>? order,
+    Set<AudioSource>? off,
+    String? browser,
+  }) => JsonStore(_settings).write({
+    'limit': limit ?? this.limit,
+    'sources': [for (final source in order ?? this.order) source.name],
+    'off': [for (final source in off ?? this.off) source.name],
+    // Пустой [browser] вместе с [order] означает выход.
+    'browser': order == null ? this.browser : browser,
+  });
+
   /// Лежит рядом с кэшем: внутри его удалила бы очистка.
   File get _settings => File('${directory.path}.json');
 
-  Future<void> loadLimit() async {
-    final saved = (await JsonStore(_settings).read())?['limit'];
-    if (saved is int && saved > 0) limit = saved;
+  Future<void> loadSettings() async {
+    final saved = await JsonStore(_settings).read();
+    if (saved?['limit'] case final int value when value > 0) limit = value;
+    Set<AudioSource> sources(Object? names) => {
+      for (final name in names is List ? names : const [])
+        ?AudioSource.values.asNameMap()[name],
+    };
+    order = {...sources(saved?['sources']), ...AudioSource.values}.toList();
+    off = sources(saved?['off']);
+    final login = saved?['browser'];
+    browser = youtubeBrowsers.containsKey(login) ? login as String : null;
   }
 
   /// На компьютере это импорт, на телефоне `SoundcloudAudio`.

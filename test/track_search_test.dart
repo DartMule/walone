@@ -167,14 +167,18 @@ void main() {
         ],
         child: MaterialApp(
           home: MusicPage(
-            search: (query) async {
+            search: (query) {
               queries.add(query);
-              if (query == 'сбой') throw const SocketException('нет сети');
-              return TrackSearch.parse(
-                jsonEncode({
-                  'results': [row(1, 'Песня'), row(2, 'Новая')],
-                }),
-              );
+              Future<List<MusicTrack>> find() async {
+                if (query == 'сбой') throw const SocketException('нет сети');
+                return TrackSearch.parse(
+                  jsonEncode({
+                    'results': [row(1, 'Песня'), row(2, 'Новая')],
+                  }),
+                );
+              }
+
+              return {'Каталог': find()};
             },
           ),
         ),
@@ -211,7 +215,7 @@ void main() {
     expect(queries, ['запрос']);
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
-    expect(find.textContaining('Каталог не ответил'), findsOneWidget);
+    expect(find.textContaining('Не ответил'), findsOneWidget);
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
     expect(find.byType(MusicTrackTile), findsNWidgets(2));
@@ -248,7 +252,9 @@ void main() {
       await music.savePlaylist('Список');
     });
     final list = music.repository.library.playlists.single.id;
-    final results = Future.value([found]);
+    final results = {
+      'Каталог': Future.value([found]),
+    };
     for (final target in [list, allMusicID]) {
       await tester.pumpWidget(
         MaterialApp(
@@ -352,7 +358,7 @@ void main() {
             .timeout(const Duration(seconds: 5));
       }
     });
-    final results = Future.value(found);
+    final results = {'Каталог': Future.value(found)};
     await tester.pumpWidget(
       MaterialApp(
         home: Scaffold(

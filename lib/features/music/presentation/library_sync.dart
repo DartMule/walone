@@ -511,6 +511,7 @@ class VkSync extends LibrarySync {
   VkSync(super.importer, VkLibrary super.session, super.store, this.player) {
     importer.vkAudio = _audio;
     importer.vkSignOut = signOut;
+    importer.vkSearch = _search;
   }
   final VkLibrary player;
 
@@ -521,6 +522,13 @@ class VkSync extends LibrarySync {
         ? null
         : player.audio(id, lists.map((l) => l.uri), check: check);
   }
+
+  Future<List<Map<String, dynamic>>> _search(
+    String query,
+    void Function() check,
+  ) => state.connected
+      ? player.search(query, check: check)
+      : throw const LoginRequired('VK');
 
   /// Вход общий с импортом по ссылке: окно импорта закрывается тоже.
   @override

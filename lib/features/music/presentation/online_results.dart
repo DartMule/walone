@@ -7,11 +7,12 @@ import '../../../core/audio.dart';
 import '../../../core/widgets.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
+import '../data/web_library.dart' show LoginRequired;
 import '../domain/music.dart';
 import 'music_cubit.dart';
 import 'track_cover.dart';
 
-/// Найденные в каталоге треки: их можно послушать и добавить в [playlist].
+/// Найденные треки по сервисам: их можно послушать и добавить в [playlist].
 class OnlineResults extends StatefulWidget {
   const OnlineResults({
     super.key,
@@ -22,7 +23,7 @@ class OnlineResults extends StatefulWidget {
     this.replacing,
     this.onReplaced,
   });
-  final Future<List<MusicTrack>>? results;
+  final Map<String, Future<List<MusicTrack>>> results;
   final MusicCubit music;
   final MusicLibrary library;
   final MusicPlaylist playlist;
@@ -47,12 +48,19 @@ class _OnlineResultsState extends State<OnlineResults> {
   int _revision = 0;
   Set<String> _lost = const {};
 
+  /// Сервисы, где показаны все находки, а не первые [_short].
+  final _expanded = <String>{};
+  static const _short = 5;
+
   OnlineAudio get _online => widget.music.repository.online;
 
   @override
   void didUpdateWidget(OnlineResults old) {
     super.didUpdateWidget(old);
-    if (old.results != widget.results) _stop();
+    if (old.results != widget.results) {
+      _stop();
+      _expanded.clear();
+    }
     if (!listEquals(old.library.tracks, widget.library.tracks)) _checkFiles();
   }
 
@@ -178,39 +186,75 @@ class _OnlineResultsState extends State<OnlineResults> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: widget.results,
-    builder: (context, result) {
-      Widget message(Widget child) => SliverToBoxAdapter(
-        child: Padding(padding: const EdgeInsets.all(24), child: child),
-      );
-      if (result.connectionState != ConnectionState.done) {
-        return message(const Center(child: CircularProgressIndicator()));
-      }
-      if (result.hasError) {
-        return message(
-          const Text(
-            'Каталог не ответил. Проверьте интернет и нажмите Enter в строке поиска.',
-          ),
-        );
-      }
-      final tracks = result.data ?? const [];
-      if (tracks.isEmpty) {
-        return message(
-          const Text(
-            'Ничего не нашлось. Попробуйте другое написание или «Добавить», затем «Импорт по ссылке».',
-          ),
-        );
-      }
-      return SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        sliver: SliverList.builder(
-          itemCount: tracks.length,
-          itemBuilder: (_, index) => _row(context, tracks[index]),
+  Widget build(BuildContext context) => SliverMainAxisGroup(
+    slivers: [
+      for (final MapEntry(key: name, value: results) in widget.results.entries)
+        FutureBuilder(
+          key: ValueKey(name),
+          future: results,
+          builder: (context, result) => _section(context, name, result),
         ),
-      );
-    },
+    ],
   );
+
+  Widget _section(
+    BuildContext context,
+    String name,
+    AsyncSnapshot<List<MusicTrack>> result,
+  ) {
+    final theme = Theme.of(context);
+    final waiting = result.connectionState != ConnectionState.done;
+    final tracks = waiting ? const <MusicTrack>[] : result.data ?? const [];
+    final all = _expanded.contains(name) || widget.results.length == 1;
+    final shown = all ? tracks : tracks.take(_short).toList();
+    final note = waiting
+        ? null
+        : switch (result.error) {
+            null => tracks.isEmpty ? 'Ничего не нашлось' : null,
+            LoginRequired() =>
+              'Чтобы искать здесь, войдите в $name в настройках.',
+            _ =>
+              'Не ответил. Проверьте интернет и нажмите Enter в строке поиска.',
+          };
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      sliver: SliverList.builder(
+        itemCount: shown.length + 1,
+        itemBuilder: (_, index) => index > 0
+            ? _row(context, shown[index - 1])
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36),
+                  child: Row(
+                    children: [
+                      Text(name, style: theme.textTheme.titleSmall),
+                      const SizedBox(width: 12),
+                      if (waiting)
+                        const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      Expanded(
+                        child: Text(
+                          note ?? '',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (shown.length < tracks.length)
+                        TextButton(
+                          onPressed: () => setState(() => _expanded.add(name)),
+                          child: Text('Показать все: ${tracks.length}'),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
 
   Widget _row(BuildContext context, MusicTrack found) {
     final library = widget.library;

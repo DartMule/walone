@@ -17,6 +17,27 @@ class SoundcloudAudio {
   SoundcloudAudio({this._client = HttpClient.new});
   final HttpClient Function() _client;
 
+  /// Записи SoundCloud, которые можно сыграть: без отрывков и защищённых.
+  Future<List<MusicTrack>> search(String query) async {
+    final client = _client()
+      ..connectionTimeout = const Duration(seconds: 10)
+      ..userAgent = 'Mozilla/5.0';
+    try {
+      final found = await _api(client, MusicProcess(), '/search/tracks', {
+        'q': query,
+        'limit': '30',
+      });
+      return [
+        for (final row in soundcloudRows(found))
+          if (row['is_preview'] != true &&
+              soundcloudFormats(row['media']).isNotEmpty)
+            ?foundTrack('soundcloud', row),
+      ];
+    } finally {
+      client.close(force: true);
+    }
+  }
+
   Future<void> load(MusicTrack track, File target, MusicProcess worker) async {
     final client = _client()
       ..connectionTimeout = const Duration(seconds: 10)
@@ -33,7 +54,11 @@ class SoundcloudAudio {
         'q': '${track.artists.join(' ')} ${searchTitle(track.title)}'.trim(),
         'limit': '20',
       });
-      final matches = rankedSpotifyMatches(song, soundcloudRows(found));
+      final matches = ownFirst(
+        track,
+        'soundcloud',
+        rankedSpotifyMatches(song, soundcloudRows(found)),
+      );
       // Защищённые записи не должны занимать попытки у открытых копий.
       final open = matches.where(
         (m) => soundcloudFormats(m['media']).isNotEmpty,
@@ -227,6 +252,7 @@ List<Map<String, dynamic>> soundcloudRows(Object? response) => [
         'full_duration': final num duration,
       })
         {
+          'id': row['id'],
           'title': title,
           'uploader': switch (row['user']) {
             {'username': final String name} => name,
@@ -243,6 +269,40 @@ List<Map<String, dynamic>> soundcloudRows(Object? response) => [
           'authorization': row['track_authorization'],
         },
 ];
+
+/// Найденная запись как онлайн-трек. Ключ ведёт именно к этой записи.
+MusicTrack? foundTrack(String service, Map<String, dynamic> row) {
+  final id = '${row['id']}';
+  final duration = row['duration'];
+  final details = trackDetails(row);
+  final uploader = '${row['uploader'] ?? ''}'.trim();
+  if (!RegExp(r'^-?\d+(_\d+)?$').hasMatch(id) ||
+      duration is! num ||
+      !duration.isFinite ||
+      duration <= 0 ||
+      details.title.isEmpty) {
+    return null;
+  }
+  return MusicTrack.online(
+    key: '$service:$id',
+    title: details.title,
+    artists: details.artists.isEmpty && uploader.isNotEmpty
+        ? [uploader]
+        : details.artists,
+    duration: duration.toDouble(),
+  );
+}
+
+/// Запись, которую выбрали в поиске, пробуется раньше похожих.
+List<Map<String, dynamic>> ownFirst(
+  MusicTrack track,
+  String service,
+  List<Map<String, dynamic>> matches,
+) {
+  bool own(Map<String, dynamic> row) =>
+      track.sourceID == 'online:$service:${row['id']}';
+  return [...matches.where(own), ...matches.where((m) => !own(m))];
+}
 
 /// Открытые форматы: сначала MP3 одним файлом, затем части. Защищённые
 /// потоки и отрывки пропускаются.

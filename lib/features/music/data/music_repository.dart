@@ -45,7 +45,7 @@ class MusicRepository {
     await PartialAudio(directory).prune();
     await PartialAudio.playlists(directory).prune();
     try {
-      await online.loadLimit();
+      await online.loadSettings();
     } catch (_) {
       // Повреждённая настройка кэша не мешает открыть медиатеку.
     }

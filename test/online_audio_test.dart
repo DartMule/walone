@@ -10,6 +10,9 @@ import 'package:path/path.dart' as p;
 import 'package:walone/features/music/data/music_process.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/data/online_audio.dart';
+import 'package:walone/features/music/data/soundcloud_audio.dart';
+import 'package:walone/features/music/data/web_library.dart';
+import 'package:walone/features/music/presentation/online_sources.dart';
 import 'package:walone/features/music/data/playlist_offer.dart';
 import 'package:walone/features/music/data/track_search.dart';
 import 'package:walone/features/music/domain/import.dart';
@@ -743,6 +746,124 @@ void main() {
     });
   }
 
+  test('Источники перебираются по порядку, выключенные пропускаются', () async {
+    final asked = <String>[];
+    final vkRows = [
+      for (final (id, title) in [('1_1', 'Песня'), ('1_2', 'Песня')])
+        {
+          'id': id,
+          'title': title,
+          'artist': 'Автор',
+          'duration': 200,
+          'url': 'https://example.com/$id.mp3',
+        },
+    ];
+    final importer =
+        ImportCubit(
+            music,
+            FakeVkSession(root),
+            toolFinder: (name) async => name,
+          )
+          ..vkSearch = (query, _) async {
+            asked.add(query);
+            return vkRows;
+          };
+    final cache = repository.online;
+    SearchProcess process() => SearchProcess(
+      soundcloud: [
+        {'id': '100', 'title': 'Песня', 'uploader': 'Автор', 'duration': 200},
+      ],
+    );
+    final target = File(p.join(root.path, 'target.m4a'));
+    final song = online('song', title: 'Песня', duration: 200);
+
+    await cache.setSources(
+      order: [AudioSource.vk, AudioSource.youtube, AudioSource.soundcloud],
+    );
+    var worker = process();
+    await importer.loadOnline(song, target, worker);
+    expect(asked, ['Автор Песня']);
+    expect(worker.searches, isEmpty);
+
+    // Запись, выбранная в VK, берётся по своему ID раньше похожих.
+    final chosen = foundTrack('vk', vkRows.last)!;
+    expect(chosen.sourceID, 'online:vk:1_2');
+    expect(ownFirst(chosen, 'vk', vkRows).map((row) => row['id']), [
+      '1_2',
+      '1_1',
+    ]);
+
+    await cache.setSources(off: {AudioSource.vk, AudioSource.youtube});
+    worker = process();
+    await importer.loadOnline(song, target, worker);
+    expect(asked, hasLength(1));
+    expect(worker.searches.single, startsWith('scsearch'));
+
+    // Причина названа для каждого источника.
+    await cache.setSources(off: {AudioSource.youtube});
+    importer.vkSearch = (_, _) => throw const LoginRequired('VK');
+    await expectLater(
+      importer.loadOnline(song, target, SearchProcess()),
+      throwsA(
+        isA<OnlineUnavailable>().having(
+          (e) => e.message,
+          'message',
+          contains('VK — нужен вход, SoundCloud — записи нет'),
+        ),
+      ),
+    );
+
+    // Лимит кэша и источники лежат в одном файле и не затирают друг друга.
+    await cache.setSources(browser: () => 'firefox');
+    await cache.setLimit(5);
+    final reopened = OnlineAudio(cache.directory);
+    await reopened.loadSettings();
+    expect(reopened.limit, 5);
+    expect(reopened.order, cache.order);
+    expect(reopened.order.first, AudioSource.vk);
+    expect(reopened.off, {AudioSource.youtube});
+    expect(reopened.browser, 'firefox');
+    await cache.setSources(browser: () => null);
+    await reopened.loadSettings();
+    expect(reopened.browser, isNull);
+    await importer.close();
+  });
+
+  testWidgets('Карточка источников меняет порядок и не выключает последний', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(
+          value: music,
+          child: const Scaffold(
+            body: SingleChildScrollView(child: OnlineSourcesSettings()),
+          ),
+        ),
+      ),
+    );
+    final cache = repository.online;
+    Future<void> act(Finder target) async {
+      await tester.ensureVisible(target);
+      await tester.tap(target);
+      for (var i = 0; i < 30; i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pumpAndSettle();
+      }
+    }
+
+    await act(find.byTooltip('VK: искать раньше'));
+    expect(cache.order.first, AudioSource.vk);
+    await act(find.byType(Switch).at(0));
+    await act(find.byType(Switch).at(1));
+    expect(cache.off, {AudioSource.vk, AudioSource.soundcloud});
+    expect(tester.widget<Switch>(find.byType(Switch).at(2)).onChanged, isNull);
+    expect(find.text('Вход в YouTube'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   test('Поиск без совпадений сообщает о недоступности', () async {
     final importer = ImportCubit(
       music,
@@ -1231,7 +1352,7 @@ void main() {
     await repository.online.setLimit(2);
     expect(await repository.usage(), (cache: 2, saved: 4));
     final reopened = OnlineAudio(repository.online.directory);
-    await reopened.loadLimit();
+    await reopened.loadSettings();
     expect(reopened.limit, 2);
   });
 

@@ -762,11 +762,9 @@ class _Player extends StatelessWidget {
                         overflow: TextOverflow.ellipsis,
                         style: Theme.of(context).textTheme.titleMedium,
                       ),
-                      if (loading || track.artist.isNotEmpty)
+                      if (track.artist.isNotEmpty)
                         Text(
-                          loading
-                              ? context.text('Загружаем…', 'Loading…')
-                              : track.artist,
+                          track.artist,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: Theme.of(context).textTheme.bodySmall,

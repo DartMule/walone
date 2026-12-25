@@ -339,15 +339,52 @@ class VkLibrary extends WebLibrary {
     String id,
     Iterable<String> lists, {
     void Function()? check,
-  }) {
-    // Текущий и следующий треки ищутся в одном окне: по очереди.
+  }) => _queue(() => _audio(id, lists), check);
+
+  /// Записи VK по запросу: `title`, `artist`, `duration` и `url`.
+  Future<List<Map<String, dynamic>>> search(
+    String query, {
+    void Function()? check,
+  }) async {
+    final found = await _queue(
+      () => read('window.$api.search(${jsonEncode(query)})'),
+      check,
+    );
+    return [
+      for (final row in WebLibrary.rows(found ?? const []))
+        if (_address(row['url']) != null) row,
+    ];
+  }
+
+  // Текущий и следующий треки ищутся в одном окне: по очереди.
+  Future<T?> _queue<T>(Future<T?> Function() action, void Function()? check) {
     final shut = _shut;
-    final result = _last.then((_) {
+    final result = _last.then((_) async {
       check?.call();
-      return _shut == shut ? _audio(id, lists, shut) : null;
+      if (_shut != shut) return null;
+      // Данные записей на странице со временем устаревают.
+      if (!isOpen ||
+          DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
+        await start();
+        if (_shut != shut) return null;
+        _opened = DateTime.now();
+      }
+      _idle?.cancel();
+      _idle = Timer(const Duration(minutes: 5), stop);
+      return action();
     });
     _last = result.then((_) {}, onError: (_) {});
     return result;
+  }
+
+  static Uri? _address(Object? url) {
+    final uri = url is String ? Uri.tryParse(url) : null;
+    return uri != null &&
+            uri.scheme == 'https' &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? uri
+        : null;
   }
 
   /// Закрывает окно плеера и отменяет запросы, которые ещё ждут очереди.
@@ -356,16 +393,7 @@ class VkLibrary extends WebLibrary {
     stop();
   }
 
-  Future<Uri?> _audio(String id, Iterable<String> lists, int shut) async {
-    // Данные записей на странице со временем устаревают.
-    if (!isOpen ||
-        DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
-      await start();
-      if (_shut != shut) return null;
-      _opened = DateTime.now();
-    }
-    _idle?.cancel();
-    _idle = Timer(const Duration(minutes: 5), stop);
+  Future<Uri?> _audio(String id, Iterable<String> lists) async {
     final key = jsonEncode(id);
     Future<bool> known() async =>
         await read('(async () => Boolean(window.__waloneVKRows?.[$key]))()') ==
@@ -389,14 +417,6 @@ class VkLibrary extends WebLibrary {
     rawTrack = window.__waloneVKRows[$key];
   $resolve
 })()''');
-    final uri = result is Map<String, dynamic>
-        ? Uri.tryParse(result['url'] as String? ?? '')
-        : null;
-    return uri != null &&
-            uri.scheme == 'https' &&
-            uri.host.isNotEmpty &&
-            uri.userInfo.isEmpty
-        ? uri
-        : null;
+    return result is Map<String, dynamic> ? _address(result['url']) : null;
   }
 }
