@@ -49,6 +49,25 @@ def sign(tools, store, alias, fingerprint, destination, password=None):
         with checksum.open("x") as stream:
             stream.write(f"{digest}  {target.name}\n")
         print(target, digest, sep="\n")
+    return target
+
+
+def sign_release(store, alias, fingerprint, destination, *, tools=None, keychain=False):
+    if tools is None:
+        sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
+        tools = sdk / "build-tools/36.0.0"
+    store = store.expanduser().resolve(strict=True)
+    if store.is_relative_to(ROOT) or store.name == "debug.keystore":
+        raise RuntimeError("Храните отдельный ключ выпуска вне проекта")
+    if not shutil.which("java") and not os.getenv("JAVA_HOME"):
+        raise RuntimeError("Укажите JAVA_HOME")
+    password = None
+    if keychain:
+        password = subprocess.check_output([
+            "security", "find-generic-password", "-s", APP + ".android.signing",
+            "-a", alias, "-w",
+        ])
+    return sign(tools, store, alias, fingerprint, destination, password)
 
 
 def main():
@@ -57,24 +76,13 @@ def main():
     parser.add_argument("--alias", required=True)
     parser.add_argument("--cert-sha256", required=True)
     parser.add_argument("--keychain", action="store_true", help="Пароль из Связки ключей macOS")
-    parser.add_argument("--tools", type=Path, default=Path(os.environ.get(
-        "ANDROID_HOME", Path.home() / "Library/Android/sdk")) / "build-tools/36.0.0")
+    parser.add_argument("--tools", type=Path)
     args = parser.parse_args()
     fingerprint = args.cert_sha256.lower().replace(":", "")
     if not re.fullmatch("[0-9a-f]{64}", fingerprint):
         parser.error("Нужен SHA-256 сертификата подписи")
-    store = args.keystore.resolve(strict=True)
-    if store.is_relative_to(ROOT) or store.name == "debug.keystore":
-        parser.error("Храните отдельный ключ выпуска вне проекта")
-    if not shutil.which("java") and not os.getenv("JAVA_HOME"):
-        parser.error("Укажите JAVA_HOME")
-    password = None
-    if args.keychain:
-        password = subprocess.check_output([
-            "security", "find-generic-password", "-s", APP + ".android.signing",
-            "-a", args.alias, "-w",
-        ])
-    sign(args.tools, store, args.alias, fingerprint, ROOT / "dist/android", password)
+    sign_release(args.keystore, args.alias, fingerprint, ROOT / "dist/android",
+                 tools=args.tools, keychain=args.keychain)
 
 
 if __name__ == "__main__":
