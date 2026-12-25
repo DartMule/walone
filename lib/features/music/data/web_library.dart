@@ -289,7 +289,9 @@ class VkLibrary extends WebLibrary {
     id: track.ownerID + '_' + track.id, name: track.title,
     artist: track.artist, duration: track.duration}))};
 })()''');
-    if (result case {'reason': null, 'tracks': final List<dynamic> tracks}) {
+    // При успехе страница не присылает reason вовсе.
+    if (result case {'tracks': final List<dynamic> tracks}
+        when result['reason'] == null) {
       return [
         for (final track in WebLibrary.rows(tracks))
           if (RegExp(r'^-?\d+_\d+$').hasMatch('${track['id']}') &&

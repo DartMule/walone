@@ -47,6 +47,14 @@ class FakeSpotify extends SpotifySession {
   ];
 }
 
+/// Отвечает так, как JSON.stringify на странице: undefined в ответ не попадает.
+class VkPage extends VkLibrary {
+  VkPage(super.directory, this.answer) : super(player: true);
+  final Object? answer;
+  @override
+  Future<Object?> read(String expression) async => answer;
+}
+
 class FakeVkLibrary extends VkLibrary {
   FakeVkLibrary(super.directory) : super(player: true);
   final asked = <String>[];
@@ -199,6 +207,27 @@ void main() {
     expect(sync.state.connected, isFalse);
     expect(sync.state.error, contains('Войдите снова'));
     expect(library().tracks, hasLength(2));
+  });
+
+  test('VK: успешный ответ страницы без reason читается', () async {
+    const uri = 'vk:playlist:_all';
+    const track = {'id': '1_2', 'name': 'Песня', 'artist': 'А', 'duration': 9};
+    expect(
+      await VkPage(root, <String, dynamic>{
+        'tracks': [
+          track,
+          {...track, 'id': 'плохой'},
+        ],
+      }).tracks(uri),
+      [track],
+    );
+    await expectLater(
+      VkPage(root, <String, dynamic>{
+        'reason': 'access',
+        'tracks': <dynamic>[],
+      }).tracks(uri),
+      throwsA(isA<ListUnavailable>()),
+    );
   });
 
   test('VK: общая песня не двоится, закрытый список не мешает', () async {
