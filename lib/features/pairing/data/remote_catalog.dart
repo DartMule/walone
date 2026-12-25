@@ -114,6 +114,8 @@ class RemoteCatalog {
       return false;
     }
     await music.play(playlistID: playlist, trackID: id, fromQueue: queue);
-    return music.state.playing && music.state.library.trackID == id;
+    // Онлайн-трек сначала загружается и начнёт играть сам.
+    return (music.state.playing || music.state.loading) &&
+        music.state.library.trackID == id;
   }
 }

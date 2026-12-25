@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
@@ -55,7 +57,9 @@ class MusicPageState extends State<MusicPage> {
     final cubit = context.read<MusicCubit>();
     final ids = Set<String>.of(_selected);
     if (ids.isEmpty) return;
-    if (action == 'artist') {
+    if (action == 'download') {
+      unawaited(context.read<ImportCubit>().downloadOnline(ids));
+    } else if (action == 'artist') {
       final result = await showDialog<({String title, List<String> artists})>(
         context: context,
         builder: (_) => TrackEditDialog(artists: library.artists),
@@ -100,6 +104,7 @@ class MusicPageState extends State<MusicPage> {
               : 'Убрать выбранные треки из плейлиста?',
           message: delete
               ? 'Треки переместятся в корзину на 30 дней. Удаление передастся при обмене. Исходные файлы останутся.'
+                    '${library.tracks.any((t) => t.online && ids.contains(t.id)) ? ' У онлайн-треков нет файлов, восстановить их из корзины нельзя.' : ''}'
               : 'Треки останутся в разделе «Все треки».',
         ),
       );
@@ -440,6 +445,31 @@ class MusicPageState extends State<MusicPage> {
                             icon: const Icon(Icons.link),
                             label: const Text('Импорт по ссылке'),
                           ),
+                          Tooltip(
+                            message: 'Список треков Spotify из Exportify. Файлы не сохраняются: при запуске трека и заранее для следующего\nназвание и исполнители отправляются в поиск SoundCloud, а если записи там нет — YouTube.',
+                            child: OutlinedButton.icon(
+                              onPressed: state.importing
+                                  ? null
+                                  : () async {
+                                      final file = await openFile(
+                                        acceptedTypeGroups: const [
+                                          XTypeGroup(
+                                            label: 'Список треков',
+                                            extensions: ['csv'],
+                                          ),
+                                        ],
+                                      );
+                                      if (file != null) {
+                                        await importer.importTrackList(
+                                          file.path,
+                                          chooseArtist: _chooseArtist,
+                                        );
+                                      }
+                                    },
+                              icon: const Icon(Icons.cloud_queue),
+                              label: const Text('Импорт CSV'),
+                            ),
+                          ),
                           OutlinedButton.icon(
                             onPressed: state.importing
                                 ? null
@@ -539,23 +569,36 @@ class MusicPageState extends State<MusicPage> {
                               enabled: _selected.isNotEmpty && !state.importing,
                               onSelected: (action) => _batch(action, library),
                               itemBuilder: (_) => [
-                                if (library.playlists.isNotEmpty)
-                                  const PopupMenuItem(
-                                    value: 'add',
-                                    child: Text('Добавить в плейлист'),
+                                if (library.tracks.any(
+                                  (t) => t.online && _selected.contains(t.id),
+                                ))
+                                  DesktopMenuItem(
+                                    value: 'download',
+                                    label: 'Скачать онлайн-треки',
+                                    icon: Icons.download_outlined,
                                   ),
-                                const PopupMenuItem(
+                                if (library.playlists.isNotEmpty)
+                                  DesktopMenuItem(
+                                    value: 'add',
+                                    label: 'Добавить в плейлист',
+                                    icon: Icons.playlist_add,
+                                  ),
+                                DesktopMenuItem(
                                   value: 'artist',
-                                  child: Text('Назначить исполнителей'),
+                                  label: 'Назначить исполнителей',
+                                  icon: Icons.person_outline,
                                 ),
                                 if (savedPlaylist)
-                                  const PopupMenuItem(
+                                  DesktopMenuItem(
                                     value: 'remove',
-                                    child: Text('Убрать из плейлиста'),
+                                    label: 'Убрать из плейлиста',
+                                    icon: Icons.playlist_remove,
                                   ),
-                                const PopupMenuItem(
+                                DesktopMenuItem(
                                   value: 'delete',
-                                  child: Text('Удалить из медиатеки'),
+                                  label: 'Удалить из медиатеки',
+                                  icon: Icons.delete_outline_rounded,
+                                  destructive: true,
                                 ),
                               ],
                               child: const Padding(
@@ -673,9 +716,9 @@ class MusicTrackTile extends StatelessWidget {
             : IconButton(
                 tooltip: 'Воспроизвести ${track.title}',
                 icon: Icon(
-                  current && state.playing ? Icons.pause : Icons.play_arrow,
+                  current && state.active ? Icons.pause : Icons.play_arrow,
                 ),
-                onPressed: () => current && state.playing
+                onPressed: () => current && state.active
                     ? cubit.pause()
                     : cubit.play(trackID: track.id, playlistID: playlist.id),
               ),
@@ -704,6 +747,35 @@ class MusicTrackTile extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (track.online)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: ValueListenableBuilder(
+                  valueListenable: cubit.repository.online.cached,
+                  builder: (context, cached, _) {
+                    final ready = cached.contains(track.id);
+                    return Tooltip(
+                      message: ready
+                          ? 'Онлайн-трек в кэше: играет сразу, пока его не вытеснят другие'
+                          : 'Онлайн-трек: загрузится при запуске',
+                      child: current && state.loading
+                          ? const SizedBox.square(
+                              dimension: 16,
+                              child: CircularProgressIndicator(strokeWidth: 2),
+                            )
+                          : Icon(
+                              ready
+                                  ? Icons.cloud_done_outlined
+                                  : Icons.cloud_queue,
+                              size: 16,
+                              color: ready
+                                  ? Theme.of(context).colorScheme.primary
+                                  : null,
+                            ),
+                    );
+                  },
+                ),
+              ),
             Text(timeLabel(track.duration)),
             if (reorderable)
               ReorderableDragStartListener(
@@ -731,11 +803,17 @@ class MusicTrackTile extends StatelessWidget {
                     label: 'Переместить ниже',
                     icon: Icons.arrow_downward_rounded,
                   ),
+                if (track.online)
+                  DesktopMenuItem(
+                    value: 'download',
+                    label: 'Скачать',
+                    icon: Icons.download_outlined,
+                  ),
                 const PopupMenuItem(
                   value: 'edit',
                   child: Text('Изменить название и исполнителя…'),
                 ),
-                if (state.library.isSavedPlaylist(playlist.id))
+                if (!track.online && state.library.isSavedPlaylist(playlist.id))
                   DesktopMenuItem(
                     value: 'split',
                     label: 'Разделить на треки…',
@@ -752,6 +830,10 @@ class MusicTrackTile extends StatelessWidget {
               ],
               onSelected: (action) async {
                 switch (action) {
+                  case 'download':
+                    await context.read<ImportCubit>().downloadOnline({
+                      track.id,
+                    });
                   case 'edit':
                     final result =
                         await showDialog<
@@ -832,10 +914,10 @@ class MusicPlayerBar extends StatelessWidget {
         icon: const Icon(Icons.skip_previous),
       );
       final play = IconButton(
-        tooltip: state.playing ? 'Пауза музыки' : 'Воспроизвести музыку',
-        onPressed: state.loading || library.tracks.isEmpty
+        tooltip: state.active ? 'Пауза музыки' : 'Воспроизвести музыку',
+        onPressed: library.tracks.isEmpty
             ? null
-            : state.playing
+            : state.active
             ? cubit.pause
             : cubit.play,
         style: compact
@@ -847,8 +929,8 @@ class MusicPlayerBar extends StatelessWidget {
             : null,
         icon: Icon(
           compact
-              ? (state.playing ? Icons.pause_rounded : Icons.play_arrow_rounded)
-              : (state.playing
+              ? (state.active ? Icons.pause_rounded : Icons.play_arrow_rounded)
+              : (state.active
                     ? Icons.pause_circle_outline
                     : Icons.play_circle_outline),
           size: compact ? 20 : 30,

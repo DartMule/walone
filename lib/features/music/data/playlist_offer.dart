@@ -58,6 +58,8 @@ class PlaylistOffer {
       filename: t.filename,
       artists: t.artists,
       duration: t.duration,
+      // Без этого ключа получатель не сможет найти запись.
+      sourceID: t.online ? t.sourceID : null,
     );
   }
 

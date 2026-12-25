@@ -3,16 +3,19 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
 import '../data/music_process.dart';
 import '../data/import_tools.dart';
+import '../data/online_audio.dart';
 import '../data/vk_session.dart';
 import '../data/spotify_catalog.dart';
 import '../domain/import.dart';
 import '../domain/music.dart';
+import '../domain/track_list.dart';
 import 'music_cubit.dart';
 
 class ImportState {
@@ -32,7 +35,9 @@ class ImportCubit extends Cubit<ImportState> {
     this.spotifyPlaylistLoader = SpotifyCatalog.playlist,
     this.workerFactory = MusicProcess.new,
     this.toolInstaller = ImportTools.install,
-  }) : super(const ImportState());
+  }) : super(const ImportState()) {
+    music.repository.online.loader = loadOnline;
+  }
   final Future<List<Map<String, dynamic>>> Function(
     MusicLink,
     MusicProcess,
@@ -41,12 +46,17 @@ class ImportCubit extends Cubit<ImportState> {
   )
   spotifyPlaylistLoader;
   final Future<String> Function(String)? toolFinder;
-  Future<String> _findTool(String name, {bool force = false}) async {
-    _worker?.check();
+  Future<String> _findTool(
+    String name, {
+    bool force = false,
+    MusicProcess? worker,
+  }) async {
+    worker ??= _worker;
+    worker?.check();
     final result =
         await (toolFinder?.call(name) ??
-            MusicProcess.executable(name, worker: _worker, force: force));
-    _worker?.check();
+            MusicProcess.executable(name, worker: worker, force: force));
+    worker?.check();
     return result;
   }
 
@@ -359,8 +369,9 @@ class ImportCubit extends Cubit<ImportState> {
 
   Future<List<String>> _arguments(
     ImportProvider provider,
-    String? browser,
-  ) async {
+    String? browser, {
+    MusicProcess? worker,
+  }) async {
     if (browser != null && !youtubeBrowsers.containsKey(browser)) {
       throw const FormatException('Выберите браузер из списка');
     }
@@ -403,7 +414,10 @@ class ImportCubit extends Cubit<ImportState> {
       if (provider == ImportProvider.youtube) ...['deno', 'node'],
     ]) {
       try {
-        args.addAll(['--js-runtimes', '$name:${await _findTool(name)}']);
+        args.addAll([
+          '--js-runtimes',
+          '$name:${await _findTool(name, worker: worker)}',
+        ]);
         runtimeFound = true;
         break;
       } on ImportCancelled {
@@ -422,8 +436,9 @@ class ImportCubit extends Cubit<ImportState> {
 
   Future<T> _soundcloudRetry<T>(
     MusicProcess worker,
-    Future<T> Function() operation,
-  ) async {
+    Future<T> Function() operation, {
+    bool quiet = false,
+  }) async {
     for (var attempt = 0; ; attempt++) {
       worker.check();
       try {
@@ -433,7 +448,9 @@ class ImportCubit extends Cubit<ImportState> {
             attempt >= 2) {
           rethrow;
         }
-        _status('SoundCloud: временная ошибка. Повтор ${attempt + 1} из 2…');
+        if (!quiet) {
+          _status('SoundCloud: временная ошибка. Повтор ${attempt + 1} из 2…');
+        }
         await worker.wait(Duration(seconds: 1 << attempt));
       }
     }
@@ -561,6 +578,7 @@ class ImportCubit extends Cubit<ImportState> {
     String ffmpeg,
     int index, {
     bool remote = false,
+    bool copy = false,
   }) async {
     final path = p.join(root.path, 'part$index.m4a');
     await worker.run(
@@ -596,9 +614,7 @@ class ImportCubit extends Cubit<ImportState> {
         '-map_chapters',
         '-1',
         '-c:a',
-        'aac',
-        '-b:a',
-        '192k',
+        if (copy) 'copy' else ...['aac', '-b:a', '192k'],
         '-metadata',
         'title=${section.title}',
         '-fflags',
@@ -711,6 +727,7 @@ class ImportCubit extends Cubit<ImportState> {
     ImportProvider provider,
     String text, {
     int limit = 500,
+    bool online = false,
     String? youtubeBrowser,
     Future<String?> Function(String, List<String>)? chooseArtist,
   }) {
@@ -770,6 +787,7 @@ class ImportCubit extends Cubit<ImportState> {
           args,
           ffmpeg,
           limit,
+          online,
         );
         worker.check();
         return message;
@@ -841,9 +859,7 @@ class ImportCubit extends Cubit<ImportState> {
             );
             final sourceID =
                 'youtube:${link.id}:${section.start}:${section.end}';
-            final existing = music.repository.library.tracks
-                .where((t) => t.sourceID == sourceID)
-                .firstOrNull;
+            final existing = await _savedTrack(sourceID);
             if (existing != null) {
               prepared.add(
                 existing.artists.isEmpty &&
@@ -905,6 +921,44 @@ class ImportCubit extends Cubit<ImportState> {
     });
   }
 
+  /// Ранее импортированный трек. Запись без файла не подходит: после частичного
+  /// восстановления аудио нужно загрузить заново.
+  Future<MusicTrack?> _savedTrack(String sourceID) async {
+    for (final track in music.repository.library.tracks) {
+      if (track.sourceID == sourceID &&
+          await File(music.repository.pathFor(track)).exists()) {
+        return track;
+      }
+    }
+    return null;
+  }
+
+  /// Общая проверка записи перед загрузкой: та самая, полная и нужная песня.
+  double _checkedDuration(
+    Map<String, dynamic> track,
+    String id, {
+    required bool youtube,
+    Map<String, dynamic>? song,
+  }) {
+    if ('${track['id']}' != id) {
+      throw StateError(
+        '${youtube ? 'YouTube' : 'SoundCloud'} вернул другой трек',
+      );
+    }
+    if (!youtube && soundcloudPreviewOnly(track)) {
+      throw StateError(
+        'SoundCloud отдаёт только превью. Для импорта нужна ссылка на полную запись.',
+      );
+    }
+    final duration = _duration(track);
+    if (song != null && !spotifyMatch(song, track)) {
+      throw StateError(
+        'Название, исполнитель, версия или длительность найденной записи не совпадают',
+      );
+    }
+    return duration;
+  }
+
   Future<String> _onlineEntries(
     MusicLink link,
     List<dynamic> entries,
@@ -943,9 +997,7 @@ class ImportCubit extends Cubit<ImportState> {
           : '${youtube ? 'youtube' : 'soundcloud'}:$id';
       MusicTrack? prepared;
       try {
-        prepared = music.repository.library.tracks
-            .where((t) => t.sourceID == sourceID)
-            .firstOrNull;
+        prepared = await _savedTrack(sourceID);
         if (prepared == null) {
           var useInitialMetadata =
               !link.playlist && row['spotifyID'] is! String;
@@ -960,25 +1012,18 @@ class ImportCubit extends Cubit<ImportState> {
               final track = cached
                   ? row
                   : await _metadata(url, worker, folder, tool, args);
-              if ('${track['id']}' != id) {
-                throw StateError('$label вернул другой трек');
-              }
-              if (!youtube && soundcloudPreviewOnly(track)) {
-                throw StateError(
-                  'SoundCloud отдаёт только превью. Для импорта нужна ссылка на полную запись.',
-                );
-              }
-              final duration = _duration(track);
-              if (row['spotifyID'] is String &&
-                  !spotifyMatch({
-                    'name': row['spotifyTitle'],
-                    'artists': row['spotifyArtists'],
-                    'duration': row['spotifyDuration'],
-                  }, track)) {
-                throw StateError(
-                  'Название, исполнитель, версия или длительность найденной записи не совпадают',
-                );
-              }
+              final duration = _checkedDuration(
+                track,
+                id,
+                youtube: youtube,
+                song: row['spotifyID'] is String
+                    ? {
+                        'name': row['spotifyTitle'],
+                        'artists': row['spotifyArtists'],
+                        'duration': row['spotifyDuration'],
+                      }
+                    : null,
+              );
               final details = trackDetails(track);
               final artists =
                   details.artists.isEmpty &&
@@ -1049,6 +1094,308 @@ class ImportCubit extends Cubit<ImportState> {
     return '$label: добавлено $added, пропущено $skipped.';
   }
 
+  /// Возвращает число новых для медиатеки треков.
+  Future<int> _addOnline(
+    List<Map<String, dynamic>> songs, {
+    required String name,
+    String? playlistID,
+    String? importPlaylistID,
+  }) async {
+    final known = <String, MusicTrack>{};
+    for (final track in music.repository.library.tracks) {
+      if (track.sourceID case final source?
+          when track.online ||
+              await File(music.repository.pathFor(track)).exists()) {
+        known[source] = track;
+      }
+    }
+    final tracks = <MusicTrack>[];
+    for (final song in songs) {
+      _worker?.check();
+      final key = 'spotify:${song['song_id']}';
+      // Уже скачанный файл лучше онлайн-копии той же записи.
+      tracks.add(
+        known[key] ??
+            known['online:$key'] ??
+            MusicTrack.online(
+              key: key,
+              title: song['name'] as String,
+              artists: await _artists(metadataArtistNames(song)),
+              duration: (song['duration'] as num).toDouble(),
+            ),
+      );
+    }
+    final before = music.repository.library.tracks.map((t) => t.id).toSet();
+    await music.accept(
+      tracks,
+      playlistID: playlistID,
+      importPlaylistID: importPlaylistID,
+      newPlaylistName: String.fromCharCodes(name.trim().runes.take(80)),
+    );
+    return tracks.map((t) => t.id).toSet().difference(before).length;
+  }
+
+  /// Онлайн-треки из CSV: личные плейлисты и «Любимые треки» Spotify
+  /// недоступны по ссылке, но выгружаются через Exportify.
+  Future<void> importTrackList(
+    String path, {
+    Future<String?> Function(String, List<String>)? chooseArtist,
+  }) {
+    if (state.busy) return Future.value();
+    _chooseArtist = chooseArtist;
+    _artistChoices.clear();
+    return _run((worker, _) async {
+      _status('Читаем список треков…');
+      final file = File(path);
+      if (await file.length() > 16 * 1024 * 1024) {
+        throw const FormatException('CSV больше 16 МиБ');
+      }
+      final list = parseTrackList(
+        await file.readAsString(),
+        p.basenameWithoutExtension(path),
+      );
+      var added = 0;
+      for (final MapEntry(key: name, value: songs) in list.playlists.entries) {
+        added += await _addOnline(
+          songs,
+          name: name,
+          importPlaylistID: 'online:csv:${sha256.convert(utf8.encode(name))}',
+        );
+      }
+      return 'Новых онлайн-треков: $added. Плейлистов: ${list.playlists.length}. Пропущено: ${list.skipped}.';
+    });
+  }
+
+  Future<List<Map<String, dynamic>>> _candidates(
+    Map<String, dynamic> song,
+    MusicProcess worker,
+    Directory root,
+    String tool,
+    List<String> args, {
+    bool youtube = false,
+    bool quiet = false,
+  }) async {
+    Future<Map<String, dynamic>> search() => _metadata(
+      '${youtube ? 'ytsearch10' : 'scsearch15'}:${metadataArtistNames(song).join(' ')} ${song['name']}',
+      worker,
+      root,
+      tool,
+      args,
+      flat: true,
+      limit: 15,
+    );
+    final result = youtube
+        ? await search()
+        : await _soundcloudRetry(worker, search, quiet: quiet);
+    final id = RegExp(youtube ? r'^[A-Za-z0-9_-]{11}$' : r'^\d+$');
+    return rankedSpotifyMatches(
+      song,
+      (result['entries'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .where((row) => id.hasMatch('${row['id']}')),
+    );
+  }
+
+  /// Сохраняет онлайн-треки файлами: они остаются на своих местах в плейлистах.
+  Future<void> downloadOnline(Set<String> ids) => _run((worker, root) async {
+    final repository = music.repository;
+    final tracks = repository.library.tracks
+        .where((t) => t.online && ids.contains(t.id))
+        .toList();
+    if (tracks.isEmpty) throw StateError('Нет онлайн-треков для скачивания');
+    var saved = 0;
+    final failures = <String>[];
+    for (var i = 0; i < tracks.length; i++) {
+      worker.check();
+      final track = tracks[i];
+      _status('Скачиваем ${i + 1} из ${tracks.length}: ${track.title}');
+      final file = File(p.join(root.path, track.filename));
+      MusicTrack? prepared;
+      try {
+        if (await repository.online.ready(track)) {
+          await repository.online.file(track).copy(file.path);
+        } else {
+          await loadOnline(track, file, worker);
+        }
+        prepared = await repository.prepareFile(
+          file.path,
+          title: track.title,
+          sourceID: track.sourceID!.substring('online:'.length),
+          artists: track.artists,
+        );
+        worker.check();
+        await music.accept(
+          [prepared],
+          playlistID: allMusicID,
+          replacingOnline: track.id,
+        );
+        saved++;
+      } on ImportCancelled {
+        rethrow;
+      } on ImportRateLimited {
+        rethrow;
+      } catch (error) {
+        worker.check();
+        failures.add(error is StateError ? error.message : '$error');
+      } finally {
+        if (prepared != null) await repository.discard([prepared]);
+        if (await file.exists()) await file.delete();
+      }
+    }
+    if (saved == 0) throw StateError(failures.take(5).join('\n'));
+    return [
+      'Скачано: $saved из ${tracks.length}.',
+      ...failures.take(5),
+    ].join('\n');
+  });
+
+  /// Ищет запись на SoundCloud, затем на YouTube, и сохраняет её в [target].
+  Future<void> loadOnline(
+    MusicTrack track,
+    File target,
+    MusicProcess worker,
+  ) async {
+    final root = await Directory.systemTemp.createTemp('walone-online-');
+    try {
+      final ffmpeg = await _findTool('ffmpeg', worker: worker);
+      final tool = await _findTool('yt-dlp', worker: worker);
+      final song = {
+        'name': track.title,
+        'artists': track.artists,
+        'duration': track.duration,
+      };
+      Object? failure, setupFailure;
+      var found = false;
+      for (final provider in [
+        ImportProvider.soundcloud,
+        ImportProvider.youtube,
+      ]) {
+        final youtube = provider == ImportProvider.youtube;
+        try {
+          final args = await _arguments(provider, null, worker: worker);
+          final candidates = await _candidates(
+            song,
+            worker,
+            root,
+            tool,
+            args,
+            youtube: youtube,
+            quiet: true,
+          );
+          for (final match in candidates.take(2)) {
+            try {
+              Future<void> load() => _loadMatch(
+                song,
+                '${match['id']}',
+                target,
+                root,
+                worker,
+                tool,
+                ffmpeg,
+                args,
+                youtube: youtube,
+              );
+              await (youtube
+                  ? load()
+                  : _soundcloudRetry(worker, load, quiet: true));
+              return;
+            } on ImportCancelled {
+              rethrow;
+            } on ImportRateLimited {
+              rethrow;
+            } on YoutubeAccessRequired {
+              rethrow;
+            } catch (error) {
+              worker.check();
+              failure = error;
+              found = true;
+            }
+          }
+        } on ImportCancelled {
+          rethrow;
+        } catch (error) {
+          worker.check();
+          failure = error;
+          // Неисправный поиск SoundCloud затронет все треки, а не только этот.
+          if (!youtube) setupFailure = error;
+        }
+      }
+      if (setupFailure != null) throw setupFailure;
+      if (failure is ImportTemporaryFailure ||
+          failure is ImportRateLimited ||
+          failure is TimeoutException) {
+        throw failure!;
+      }
+      throw OnlineUnavailable(
+        found
+            ? '«${track.title}»: запись найдена, но не загрузилась. Повторите позже.'
+            : failure is YoutubeAccessRequired
+            ? '«${track.title}»: на SoundCloud нет полной записи, а YouTube требует проверку «не бот». Повторите позже или импортируйте трек по ссылке YouTube.'
+            : failure is StateError
+            ? '«${track.title}»: на SoundCloud нет полной записи. ${failure.message}'
+            : '«${track.title}»: подходящая запись не найдена на SoundCloud и YouTube.',
+      );
+    } finally {
+      await root.delete(recursive: true);
+    }
+  }
+
+  Future<void> _loadMatch(
+    Map<String, dynamic> song,
+    String id,
+    File target,
+    Directory root,
+    MusicProcess worker,
+    String tool,
+    String ffmpeg,
+    List<String> args, {
+    required bool youtube,
+  }) async {
+    final folder = await root.createTemp('track-');
+    final probe = music.repository.audioFactory();
+    try {
+      final row = await _metadata(
+        youtube
+            ? 'https://www.youtube.com/watch?v=$id'
+            : 'https://api.soundcloud.com/tracks/$id',
+        worker,
+        folder,
+        tool,
+        args,
+      );
+      final duration = _checkedDuration(row, id, youtube: youtube, song: song);
+      final input = await _download(
+        row,
+        worker,
+        folder,
+        tool,
+        args,
+        soundcloud: !youtube,
+      );
+      final output = await _render(
+        input,
+        AudioSection(0, duration, song['name'] as String),
+        folder,
+        worker,
+        ffmpeg,
+        0,
+        // AAC переносится как есть: быстрее и без повторного сжатия.
+        copy: p.extension(input) == '.m4a',
+      );
+      final actual = await probe
+          .load(output)
+          .timeout(const Duration(seconds: 30));
+      if ((actual.inMilliseconds / 1000 - duration).abs() >
+          max(0.5, duration * 0.02)) {
+        throw ImportTemporaryFailure('Получен неполный фрагмент записи.');
+      }
+      await File(output).copy(target.path);
+    } finally {
+      await probe.dispose();
+      await folder.delete(recursive: true);
+    }
+  }
+
   Future<String> _spotify(
     MusicLink link,
     String? destination,
@@ -1058,6 +1405,7 @@ class ImportCubit extends Cubit<ImportState> {
     List<String> args,
     String ffmpeg,
     int limit,
+    bool online,
   ) async {
     final List<dynamic> data;
     if (link.url.contains('/playlist/')) {
@@ -1096,6 +1444,24 @@ class ImportCubit extends Cubit<ImportState> {
       data = decoded;
     }
     final songs = limit == 0 ? data : data.take(limit).toList();
+    if (online) {
+      final valid = [
+        for (final song in songs.whereType<Map<String, dynamic>>())
+          if (song['name'] is String &&
+              song['song_id'] is String &&
+              song['duration'] is num &&
+              (song['duration'] as num) > 0)
+            song,
+      ];
+      if (valid.isEmpty) throw StateError('Spotify не вернул список треков');
+      final added = await _addOnline(
+        valid,
+        playlistID: link.playlist ? null : destination,
+        importPlaylistID: link.playlist ? 'online:${link.id}' : null,
+        name: valid.first['list_name'] as String? ?? 'Spotify',
+      );
+      return 'Spotify: новых онлайн-треков $added, пропущено ${songs.length - valid.length}.';
+    }
     var added = 0, skipped = 0;
     Object? lastError;
     String? playlistID = link.playlist ? null : destination;
@@ -1113,9 +1479,7 @@ class ImportCubit extends Cubit<ImportState> {
         skipped++;
         continue;
       }
-      final existing = music.repository.library.tracks
-          .where((t) => t.sourceID == 'spotify:${song['song_id']}')
-          .firstOrNull;
+      final existing = await _savedTrack('spotify:${song['song_id']}');
       if (existing != null) {
         await music.accept(
           [existing],
@@ -1127,24 +1491,7 @@ class ImportCubit extends Cubit<ImportState> {
         continue;
       }
       try {
-        final search = await _soundcloudRetry(
-          worker,
-          () => _metadata(
-            'scsearch15:${metadataArtistNames(song).join(' ')} ${song['name']}',
-            worker,
-            root,
-            tool,
-            args,
-            flat: true,
-            limit: 15,
-          ),
-        );
-        final candidates = rankedSpotifyMatches(
-          song,
-          (search['entries'] as List<dynamic>? ?? [])
-              .whereType<Map<String, dynamic>>()
-              .where((row) => RegExp(r'^\d+$').hasMatch('${row['id']}')),
-        );
+        final candidates = await _candidates(song, worker, root, tool, args);
         var imported = false;
         Object? candidateError;
         for (final match in candidates.take(3)) {
@@ -1254,11 +1601,8 @@ class ImportCubit extends Cubit<ImportState> {
     worker.check();
     if (!link.playlist) {
       final library = music.repository.library;
-      final existing = library.tracks
-          .where((t) => t.sourceID == 'vk:${link.owner}_${link.id}')
-          .firstOrNull;
-      if (existing != null &&
-          await File(music.repository.pathFor(existing)).exists()) {
+      final existing = await _savedTrack('vk:${link.owner}_${link.id}');
+      if (existing != null) {
         worker.check();
         if (library.playlist(destination)?.trackIDs.contains(existing.id) ==
             true) {
@@ -1309,9 +1653,7 @@ class ImportCubit extends Cubit<ImportState> {
       var failure = 'не удалось загрузить запись';
       try {
         if (link.playlist) {
-          prepared = music.repository.library.tracks
-              .where((t) => t.sourceID == sourceID)
-              .firstOrNull;
+          prepared = await _savedTrack(sourceID);
         }
         if (prepared == null) {
           folder = await root.createTemp('vk-');

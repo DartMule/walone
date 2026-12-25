@@ -130,6 +130,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
   bool _checking = false;
   bool _forceCheck = false;
   bool _spotifyPlaylist = false;
+  bool _online = false;
   String? _linkError;
   String? _checkError;
 
@@ -439,6 +440,19 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                       style: theme.textTheme.bodySmall,
                     ),
                   ],
+                  if (_provider == ImportProvider.spotify)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      controlAffinity: ListTileControlAffinity.leading,
+                      value: _online,
+                      onChanged: state.busy
+                          ? null
+                          : (value) => setState(() => _online = value ?? false),
+                      title: const Text('Слушать онлайн, не сохранять файлы'),
+                      subtitle: const Text(
+                        'Запись ищется при запуске трека: сначала на SoundCloud, затем на YouTube. Нужен интернет. Недавние треки хранятся в кэше до 1 ГБ.',
+                      ),
+                    ),
                   if (_provider == ImportProvider.vk)
                     Wrap(
                       spacing: 8,
@@ -590,6 +604,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                         _provider,
                         _link.text,
                         limit: limit,
+                        online: _online && _provider == ImportProvider.spotify,
                         youtubeBrowser: _youtubeBrowser.isEmpty
                             ? null
                             : _youtubeBrowser,

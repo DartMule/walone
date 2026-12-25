@@ -11,12 +11,16 @@ import '../domain/library_replica.dart';
 import '../domain/music.dart';
 import 'music_archive.dart';
 import 'music_database.dart';
+import 'online_audio.dart';
 import 'partial_audio.dart';
 
 class MusicRepository {
   MusicRepository(this.directory, {this.audioFactory = DesktopAudio.new});
   final Directory directory;
   final AudioFactory audioFactory;
+  late final online = OnlineAudio(
+    Directory(p.join(directory.parent.path, 'OnlineCache')),
+  );
   MusicDatabase? _database;
   Future<void>? _initialization;
   MusicLibrary library = MusicLibrary();
@@ -34,6 +38,11 @@ class MusicRepository {
     await cleanTrash();
     await PartialAudio(directory).prune();
     await PartialAudio.playlists(directory).prune();
+    try {
+      await online.prune();
+    } on FileSystemException {
+      // Недоступный кэш не мешает открыть медиатеку.
+    }
   });
 
   Future<void> _initialize() async {
@@ -96,11 +105,16 @@ class MusicRepository {
   }
 
   Future<void> close() async {
+    await online.close();
     await _database?.close();
     _database = null;
   }
 
   String pathFor(MusicTrack track) => p.join(directory.path, track.filename);
+
+  /// Файл для плеера: онлайн-трек лежит в кэше, а не в медиатеке.
+  String audioPath(MusicTrack track) =>
+      track.online ? online.file(track).path : pathFor(track);
 
   Future<void> exportArchive(
     String destination, {
@@ -146,7 +160,7 @@ class MusicRepository {
         final existing = known[track.id];
         final filename = existing?.filename ?? track.filename;
         final target = File(p.join(directory.path, filename));
-        if (!await target.exists()) {
+        if (!track.online && !await target.exists()) {
           await File(p.join(staging.path, track.filename)).rename(target.path);
           copied.add(target);
         }
@@ -229,7 +243,10 @@ class MusicRepository {
       final id = digest.toString();
       final existing = library.tracks.where((t) => t.id == id).firstOrNull;
       if (existing != null && await File(pathFor(existing)).exists()) {
-        return existing;
+        // Файл без источника получает ключ, чтобы повторный импорт его узнал.
+        return existing.sourceID == null
+            ? existing.copyWith(sourceID: sourceID)
+            : existing;
       }
       final filename = existing?.filename ?? '$id.$extension';
       await temporary.rename(p.join(directory.path, filename));

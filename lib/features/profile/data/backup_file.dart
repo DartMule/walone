@@ -64,12 +64,15 @@ class BackupFile {
     final library = MusicLibrary.fromJson(jsonMap(metadata['library']));
     final lengths = <int>[];
     final missing = <String>{};
+    var online = false;
     for (final track in library.tracks) {
       final path = p.join(music.path, track.filename);
       final type = await FileSystemEntity.type(path, followLinks: false);
       if (type == FileSystemEntityType.notFound) {
         lengths.add(0);
-        missing.add(track.id);
+        // Онлайн-трек не теряет аудио: его найдут заново.
+        online |= track.online;
+        if (!track.online) missing.add(track.id);
         continue;
       }
       if (type != FileSystemEntityType.file) {
@@ -94,7 +97,7 @@ class BackupFile {
       final output = await staging.open(mode: FileMode.write);
       try {
         await output.writeFrom(
-          ascii.encode(missing.isEmpty ? _magic : _partial),
+          ascii.encode(missing.isEmpty && !online ? _magic : _partial),
         );
         await output.writeFrom(salt);
         await output.writeFrom(

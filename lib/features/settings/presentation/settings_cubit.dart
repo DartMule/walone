@@ -105,7 +105,7 @@ class SettingsCubit extends Cubit<SettingsState> {
         case 'music':
           onNavigate?.call(1);
         case 'toggleMusic':
-          if (atmosphere.music.state.playing) {
+          if (atmosphere.music.state.active) {
             await atmosphere.music.pause();
           } else {
             await atmosphere.music.play();

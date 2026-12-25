@@ -1,0 +1,118 @@
+import 'dart:async';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
+import 'package:uuid/uuid.dart';
+
+import '../domain/music.dart';
+import 'music_process.dart';
+
+/// Записывает аудио трека в указанный файл.
+typedef OnlineLoader = Future<void> Function(MusicTrack, File, MusicProcess);
+
+/// Подходящей записи нет: повтор не поможет, очередь может идти дальше.
+class OnlineUnavailable extends StateError {
+  OnlineUnavailable(super.message);
+}
+
+/// Временный кэш онлайн-треков. Не входит в медиатеку, архивы и обмен.
+class OnlineAudio {
+  OnlineAudio(this.directory, {this.limit = 1024 * 1024 * 1024});
+  final Directory directory;
+  final int limit;
+
+  /// Поиск и загрузка работают только там, где есть импорт (macOS, Windows).
+  OnlineLoader? loader;
+
+  /// Треки, которые сейчас играют без загрузки.
+  final cached = ValueNotifier<Set<String>>(const {});
+  final _active = <String, ({MusicProcess worker, Future<void> done})>{};
+
+  File file(MusicTrack track) => File(p.join(directory.path, track.filename));
+
+  /// Обращение обновляет давность, чтобы любимые треки не вытеснялись первыми.
+  Future<bool> ready(MusicTrack track) async {
+    if (!await file(track).exists()) return false;
+    await file(track).setLastModified(DateTime.now());
+    return true;
+  }
+
+  Future<void> fetch(MusicTrack track) {
+    if (_active[track.id] case final active?) return active.done;
+    final worker = MusicProcess();
+    final done = _load(track, worker);
+    _active[track.id] = (worker: worker, done: done);
+    return done.whenComplete(() {
+      if (identical(_active[track.id]?.worker, worker)) {
+        _active.remove(track.id);
+      }
+    });
+  }
+
+  /// Быстрое переключение треков не должно копить фоновые загрузки.
+  void keepOnly(Set<String> ids) {
+    for (final id in _active.keys.where((id) => !ids.contains(id)).toList()) {
+      _active.remove(id)!.worker.cancel();
+    }
+  }
+
+  Future<void> _load(MusicTrack track, MusicProcess worker) async {
+    if (await ready(track)) return;
+    final target = file(track);
+    final load = loader;
+    if (load == null) {
+      throw OnlineUnavailable('Онлайн-треки пока играют только на компьютере');
+    }
+    await directory.create(recursive: true);
+    final draft = File('${target.path}.${const Uuid().v4()}.part');
+    try {
+      await load(track, draft, worker);
+      worker.check();
+      await draft.rename(target.path);
+    } finally {
+      if (await draft.exists()) await draft.delete();
+    }
+    await prune(keep: target.path);
+  }
+
+  /// Удаляет давние записи сверх лимита и обновляет [cached].
+  Future<void> prune({String keep = ''}) async {
+    if (!await directory.exists()) return;
+    final ids = <String>{};
+    final files = <({File file, FileStat stat})>[];
+    await for (final entry in directory.list(followLinks: false)) {
+      if (entry is! File) continue;
+      files.add((file: entry, stat: await entry.stat()));
+      if (p.extension(entry.path) == '.m4a') {
+        ids.add(p.basenameWithoutExtension(entry.path));
+      }
+    }
+    files.sort((a, b) => a.stat.modified.compareTo(b.stat.modified));
+    var size = files.fold(0, (sum, f) => sum + f.stat.size);
+    for (final old in files) {
+      if (size <= limit) break;
+      if (p.equals(old.file.path, keep)) continue;
+      try {
+        await old.file.delete();
+        size -= old.stat.size;
+        ids.remove(p.basenameWithoutExtension(old.file.path));
+      } on FileSystemException {
+        // Windows не удаляет файл, который сейчас играет.
+      }
+    }
+    cached.value = ids;
+  }
+
+  Future<void> close() async {
+    final tasks = _active.values.map((a) => a.done).toList();
+    keepOnly(const {});
+    for (final task in tasks) {
+      try {
+        await task;
+      } catch (_) {
+        /* Отмена и ошибки загрузки не мешают закрытию. */
+      }
+    }
+  }
+}

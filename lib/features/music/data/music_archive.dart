@@ -52,8 +52,9 @@ class MusicArchive {
   ) => Isolate.run(() async {
     final files = {
       for (var i = 0; i < library.tracks.length; i++)
-        library.tracks[i].id:
-            'audio/${_filename(i, library.tracks[i].title, p.extension(library.tracks[i].filename))}',
+        if (!library.tracks[i].online)
+          library.tracks[i].id:
+              'audio/${_filename(i, library.tracks[i].title, p.extension(library.tracks[i].filename))}',
     };
     final playlists = {
       for (var i = 0; i < library.playlists.length; i++)
@@ -62,7 +63,8 @@ class MusicArchive {
     };
     final json = jsonEncode({
       'format': 'walone-music',
-      'version': 2,
+      // Прежние версии требуют файл для каждого трека.
+      'version': library.tracks.any((t) => t.online) ? 3 : 2,
       'library': library.toJson(),
       'files': files,
       'playlistFiles': playlists,
@@ -76,6 +78,7 @@ class MusicArchive {
         ArchiveFile.string(manifest, json)..compression = CompressionType.none,
       );
       for (final track in library.tracks) {
+        if (track.online) continue;
         final path = p.join(musicDirectory, track.filename);
         if (await FileSystemEntity.type(path, followLinks: false) !=
             FileSystemEntityType.file) {
@@ -100,7 +103,7 @@ class MusicArchive {
         encoder.addArchiveFile(
           ArchiveFile.string(
             playlists[playlist.id]!,
-            '#EXTM3U\n${playlist.trackIDs.map((id) => '../${files[id]!}\n').join()}',
+            '#EXTM3U\n${playlist.trackIDs.where(files.containsKey).map((id) => '../${files[id]!}\n').join()}',
           )..compression = CompressionType.none,
         );
       }
@@ -154,23 +157,21 @@ class MusicArchive {
       }
       final json = jsonMap(jsonDecode(utf8.decode(bytes)));
       if (json['format'] != 'walone-music' ||
-          ![1, 2].contains(json['version'])) {
+          ![1, 2, 3].contains(json['version'])) {
         throw const FormatException('Неизвестная версия архива Walone');
       }
       final library = MusicLibrary.fromJson(jsonMap(json['library']));
+      final stored = library.tracks.where((t) => !t.online).toList();
       final files = json['version'] == 1
-          ? {
-              for (final track in library.tracks)
-                track.id: 'audio/${track.filename}',
-            }
+          ? {for (final track in stored) track.id: 'audio/${track.filename}'}
           : Map<String, String>.from(jsonMap(json['files']));
       final playlists = json['version'] == 1
           ? <String, String>{}
           : Map<String, String>.from(jsonMap(json['playlistFiles']));
       final paths = {...files.values, ...playlists.values, manifest};
-      if (files.length != library.tracks.length ||
-          library.tracks.any((t) => !files.containsKey(t.id)) ||
-          json['version'] == 2 &&
+      if (files.length != stored.length ||
+          stored.any((t) => !files.containsKey(t.id)) ||
+          json['version'] != 1 &&
               (playlists.length != library.playlists.length ||
                   library.playlists.any((p) => !playlists.containsKey(p.id))) ||
           files.values.any((path) => !path.startsWith('audio/')) ||
@@ -182,7 +183,7 @@ class MusicArchive {
           !paths.every(entries.containsKey)) {
         throw const FormatException('Состав архива не совпадает с манифестом');
       }
-      for (final track in library.tracks) {
+      for (final track in stored) {
         final entry = entries[files[track.id]];
         if (entry == null) {
           throw FormatException('В архиве нет трека: ${track.title}');

@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import '../../../core/storage.dart';
 
 const _keep = Object();
@@ -48,6 +52,29 @@ class MusicTrack {
     String artist = '',
     List<String>? artists,
   }) : artists = List.unmodifiable(cleanArtistNames(artists ?? [artist]));
+
+  /// Запись без файла в медиатеке: аудио находит и временно хранит OnlineAudio.
+  /// Формат базы и обмена не меняется: прежние версии видят трек без аудио.
+  factory MusicTrack.online({
+    required String key,
+    required String title,
+    required List<String> artists,
+    required double duration,
+  }) {
+    final sourceID = 'online:$key';
+    final id = _onlineID(sourceID);
+    return MusicTrack(
+      id: id,
+      title: title,
+      filename: '$id.m4a',
+      duration: duration,
+      sourceID: sourceID,
+      artists: artists,
+    );
+  }
+  static String _onlineID(String sourceID) =>
+      sha256.convert(utf8.encode(sourceID)).toString();
+  bool get online => sourceID?.startsWith('online:') ?? false;
   final String id;
   final String title;
   final String filename;
@@ -56,15 +83,19 @@ class MusicTrack {
   final List<String> artists;
   String get artist => artists.join(', ');
 
-  MusicTrack copyWith({String? title, String? artist, List<String>? artists}) =>
-      MusicTrack(
-        id: id,
-        title: title ?? this.title,
-        artists: artists ?? (artist == null ? this.artists : [artist]),
-        filename: filename,
-        duration: duration,
-        sourceID: sourceID,
-      );
+  MusicTrack copyWith({
+    String? title,
+    String? artist,
+    List<String>? artists,
+    String? sourceID,
+  }) => MusicTrack(
+    id: id,
+    title: title ?? this.title,
+    artists: artists ?? (artist == null ? this.artists : [artist]),
+    filename: filename,
+    duration: duration,
+    sourceID: sourceID ?? this.sourceID,
+  );
 
   factory MusicTrack.fromJson(Map<String, dynamic> row) {
     final track = MusicTrack(
@@ -81,6 +112,10 @@ class MusicTrack {
         !RegExp('^${track.id}\\.[a-zA-Z0-9]{1,10}\$')
             .hasMatch(track.filename)) {
       throw const FormatException('Небезопасное имя файла медиатеки');
+    }
+    // Чужой архив не должен превращать сохранённый файл в онлайн-трек.
+    if (track.online && track.id != _onlineID(track.sourceID!)) {
+      throw const FormatException('Повреждён онлайн-трек медиатеки');
     }
     return track;
   }
