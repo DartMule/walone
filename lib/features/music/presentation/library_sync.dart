@@ -7,6 +7,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/storage.dart';
 import '../../../core/widgets.dart';
 import '../data/web_library.dart';
+import '../domain/music.dart';
 import 'import_cubit.dart';
 import 'playlist_shelf.dart';
 
@@ -18,6 +19,7 @@ class SyncList {
     this.enabled = false,
     this.playlistID,
     this.seen = const {},
+    this.shared = const {},
   });
   final String uri;
   final String name;
@@ -29,12 +31,32 @@ class SyncList {
   /// Треки, которые уже были предложены: удалённое в Walone не возвращается.
   final Set<String> seen;
 
+  /// Песни, которые в медиатеке уже есть из другого сервиса:
+  /// ID в этом сервисе и ID трека Walone.
+  final Map<String, String> shared;
+
   factory SyncList.fromJson(Map<String, dynamic> row) => SyncList(
     uri: row['uri'] as String,
     name: row['name'] as String,
     enabled: row['enabled'] as bool,
     playlistID: row['playlistID'] as String?,
     seen: (row['seen'] as List<dynamic>).cast<String>().toSet(),
+    shared: (row['shared'] as Map<String, dynamic>? ?? const {}).cast(),
+  );
+  SyncList copyWith({
+    String? uri,
+    String? name,
+    bool? enabled,
+    String? playlistID,
+    Set<String>? seen,
+    Map<String, String>? shared,
+  }) => SyncList(
+    uri: uri ?? this.uri,
+    name: name ?? this.name,
+    enabled: enabled ?? this.enabled,
+    playlistID: playlistID ?? this.playlistID,
+    seen: seen ?? this.seen,
+    shared: shared ?? this.shared,
   );
   Map<String, dynamic> toJson() => {
     'uri': uri,
@@ -42,6 +64,7 @@ class SyncList {
     'enabled': enabled,
     if (playlistID != null) 'playlistID': playlistID,
     'seen': seen.toList(),
+    if (shared.isNotEmpty) 'shared': shared,
   };
 }
 
@@ -81,7 +104,9 @@ class LibrarySyncState {
 /// Подтягивает новые треки из сервиса. Удалённое в нём остаётся в Walone.
 abstract class LibrarySync extends Cubit<LibrarySyncState> {
   LibrarySync(this.importer, this.session, this.store)
-    : super(const LibrarySyncState());
+    : super(const LibrarySyncState()) {
+    importer.claims[session.service] = _claims;
+  }
   final ImportCubit importer;
   final WebLibrary session;
   final JsonStore store;
@@ -144,6 +169,9 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   }
 
   bool _cancelled = false;
+  void _check() {
+    if (_cancelled) throw StateError('Отменено');
+  }
 
   Future<void> _sync(bool login) async {
     _cancelled = false;
@@ -183,13 +211,8 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
               if ((row['uri'], row['name'])
                   case (final String uri, final String name)
                   when session.isPlaylist(uri))
-                SyncList(
-                  uri: uri,
-                  name: name,
-                  enabled: known[session.identity(uri)]?.enabled ?? false,
-                  playlistID: known[session.identity(uri)]?.playlistID,
-                  seen: known[session.identity(uri)]?.seen ?? const {},
-                ),
+                known[session.identity(uri)]?.copyWith(uri: uri, name: name) ??
+                    SyncList(uri: uri, name: name),
             // Сервис мог не показать плейлист: отметка и история остаются.
             for (final MapEntry(:key, value: list) in known.entries)
               if (key != session.likedURI &&
@@ -203,6 +226,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
       var added = 0;
       final skipped = <String>[];
       for (final list in state.lists.where((l) => l.enabled)) {
+        _check();
         _emit(state.copyWith(status: 'Проверяем «${list.name}»…'));
         final int count;
         final SyncList updated;
@@ -223,6 +247,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         );
         await _save();
       }
+      _check();
       _emit(
         state.copyWith(
           busy: false,
@@ -261,57 +286,82 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
       // Плейлист удалён в Walone: сам он не возвращается.
       return (count: 0, updated: SyncList(uri: list.uri, name: list.name));
     }
-    final tracks = await session.tracks(list.uri);
-    final liked = list.uri == session.likedURI;
+    final service = session.service;
+    final songs = {
+      for (final track in await session.tracks(list.uri))
+        track['id'] as String: {
+          'song_id': track['id'],
+          'name': track['name'],
+          'artists': track['artists'],
+          'artist': track['artist'],
+          'duration': track['duration'],
+        },
+    };
+    _check();
+    final key = session.playlistKey(list.uri);
     var target =
-        list.playlistID ??
-        importer.syncPlaylistID(
-          session.service,
-          list.name,
-          list.uri.split(':').last,
-        );
+        list.playlistID ?? importer.syncPlaylistID(service, list.name, key);
     // Два плейлиста с одним именем не должны слиться в один.
     if (list.playlistID == null &&
         state.lists.any((l) => l.playlistID == target)) {
-      target = importer.syncPlaylistID(
-        session.service,
-        list.uri,
-        list.uri.split(':').last,
-      );
+      target = importer.syncPlaylistID(service, list.uri, key);
     }
+    final elsewhere = {
+      for (final other in state.lists)
+        if (other.uri != list.uri) ...other.seen,
+    };
+    final source = service.toLowerCase();
+    var find = await importer.songFinder(source);
     final fresh = [
-      for (final track in tracks)
-        if (!list.seen.contains(track['id']))
-          {
-            'song_id': track['id'],
-            'name': track['name'],
-            'artists': track['artists'],
-            'artist': track['artist'],
-            'duration': track['duration'],
-          },
+      for (final MapEntry(key: id, value: song) in songs.entries)
+        // Трек из другого списка, которого нет в медиатеке, удалён совсем.
+        if (!list.seen.contains(id) &&
+            (!elsewhere.contains(id) || find(song) != null))
+          song,
     ];
     final count = fresh.isEmpty
         ? 0
         : await importer.addSynced(
             fresh,
-            service: session.service,
+            service: service,
             playlistID: target,
             name: list.name,
-            onTop: liked,
+            onTop: list.uri == session.likedURI,
+            check: _check,
           );
+    if (fresh.isNotEmpty) find = await importer.songFinder(source);
+    final members = {...?_tracksIn(target)};
     return (
       count: count,
-      updated: SyncList(
-        uri: list.uri,
-        name: list.name,
-        enabled: true,
+      updated: list.copyWith(
         // Пустой плейлист ещё не создан: запоминать нечего.
-        playlistID: fresh.isEmpty ? list.playlistID : target,
+        playlistID: fresh.isEmpty ? null : target,
         // Трек мог лишь на время пропасть из сервиса.
-        seen: {...list.seen, for (final track in tracks) track['id'] as String},
+        seen: {...list.seen, ...songs.keys},
+        shared: {
+          ...list.shared,
+          for (final MapEntry(key: id, value: song) in songs.entries)
+            if (find(song) case final track?
+                when track.online &&
+                    members.contains(track.id) &&
+                    track.sourceID != 'online:$source:$id')
+              id: track.id,
+        },
       ),
     );
   }
+
+  List<String>? _tracksIn(String? playlistID) =>
+      importer.music.repository.library.playlist(playlistID)?.trackIDs;
+
+  Map<String, String> _claims() => {
+    for (final list in state.lists)
+      if (list.shared.isNotEmpty)
+        if ({...?_tracksIn(list.playlistID)} case final members)
+          for (final MapEntry(key: id, value: track) in list.shared.entries)
+            if (members.contains(track))
+              track: '${session.service.toLowerCase()}:$id',
+  };
 
   Future<void> setEnabled(String uri, bool enabled) async {
     if (state.busy) return;
@@ -322,18 +372,11 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         lists: [
           for (final list in state.lists)
             if (list.uri == uri)
-              SyncList(
-                uri: uri,
-                name: list.name,
-                enabled: enabled,
-                // Плейлист удалён в Walone и отмечен снова: он нужен целиком.
-                playlistID: library.playlist(list.playlistID)?.id,
-                seen:
-                    list.playlistID != null &&
-                        library.playlist(list.playlistID) == null
-                    ? const {}
-                    : list.seen,
-              )
+              // Плейлист удалён в Walone и отмечен снова: он нужен целиком.
+              list.playlistID != null &&
+                      library.playlist(list.playlistID) == null
+                  ? SyncList(uri: uri, name: list.name, enabled: enabled)
+                  : list.copyWith(enabled: enabled)
             else
               list,
         ],
@@ -344,24 +387,42 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
 
   Future<void> disconnect() async {
     if (state.busy) return;
-    await _guard(() async {
-      // Windows при выходе закрывает все встроенные окна разом.
-      if (Platform.isWindows) importer.vk.dispose();
-      await session.forget();
-      // Отметки и история остаются: после входа дубли не появятся.
-      emit(state.copyWith(connected: false, status: 'Вход удалён'));
-      await _save();
-    });
+    await _guard(signOut);
   }
 
-  /// Онлайн-треки сервиса в медиатеке. Скачанные файлы сюда не входят.
-  Set<String> get tracks {
+  /// Прерывает обновление и удаляет вход.
+  Future<void> signOut() async {
+    cancel();
+    await _task;
+    await _clearLogin();
+    // Отметки и история остаются: после входа дубли не появятся.
+    _emit(state.copyWith(connected: false, status: 'Вход удалён'));
+    await _save();
+  }
+
+  Future<void> _clearLogin() {
+    // Windows при выходе закрывает все встроенные окна разом.
+    if (Platform.isWindows) importer.vk.dispose();
+    return session.forget();
+  }
+
+  Set<String> get _own {
     final prefix = 'online:${session.service.toLowerCase()}:';
     return {
       for (final track in importer.music.repository.library.tracks)
         if (track.sourceID?.startsWith(prefix) ?? false) track.id,
     };
   }
+
+  /// Песни сервиса, которые нужны и другому: ID трека и ключ у другого.
+  Map<String, String> get _wanted => {
+    for (final MapEntry(:key, :value) in importer.claims.entries)
+      if (key != session.service) ...value(),
+  };
+
+  /// Онлайн-треки сервиса в медиатеке. Скачанные файлы и песни, которые есть
+  /// в другом сервисе, сюда не входят.
+  Set<String> get tracks => _own.difference(_wanted.keys.toSet());
 
   /// Плейлисты Walone, связанные с сервисом.
   Set<String> get playlists => {
@@ -376,6 +437,18 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     final music = importer.music;
     final count = tracks.length;
     _emit(state.copyWith(busy: true, status: 'Удаляем треки…'));
+    final own = _own;
+    await music.rekeyOnline({
+      for (final MapEntry(key: id, value: key) in _wanted.entries)
+        if (own.contains(id))
+          if (music.repository.library.track(id) case final track?)
+            id: MusicTrack.online(
+              key: key,
+              title: track.title,
+              artists: track.artists,
+              duration: track.duration,
+            ),
+    });
     await music.removeTracks(tracks);
     for (final id in playlists) {
       await music.deletePlaylist(id);
@@ -437,6 +510,7 @@ class SpotifySync extends LibrarySync {
 class VkSync extends LibrarySync {
   VkSync(super.importer, VkLibrary super.session, super.store, this.player) {
     importer.vkAudio = _audio;
+    importer.vkSignOut = signOut;
   }
   final VkLibrary player;
 
@@ -448,10 +522,11 @@ class VkSync extends LibrarySync {
         : player.audio(id, lists.map((l) => l.uri), check: check);
   }
 
+  /// Вход общий с импортом по ссылке: окно импорта закрывается тоже.
   @override
-  Future<void> disconnect() async {
+  Future<void> _clearLogin() {
     player.shut();
-    await super.disconnect();
+    return importer.vk.forget();
   }
 
   @override

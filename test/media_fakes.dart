@@ -218,6 +218,9 @@ class FakeVkSession extends VkSession {
       : {'url': 'https://example.com/audio.m3u8'};
   @override
   Future<void> cancel() async {}
+  int forgets = 0;
+  @override
+  Future<void> forget() async => forgets++;
   @override
   void dispose() {}
 }

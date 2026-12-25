@@ -91,11 +91,14 @@ class FakeVkLibrary extends VkLibrary {
   Completer<void>? gate;
   Object? failure;
   Uri? address = Uri.parse('https://example.com/a.mp3');
+  int shuts = 0;
 
   @override
   Future<void> start({bool login = false}) async {}
   @override
   void stop() {}
+  @override
+  void shut() => shuts++;
   @override
   Future<List<Map<String, dynamic>>> library() async => [
     {'uri': 'vk:playlist:1_5_key', 'name': 'Закрытый'},
@@ -435,7 +438,7 @@ void main() {
     );
     await vk.connect();
     expect(vk.state.error, isNull);
-    expect(titles('online:vk:_all'), ['a', 'VK']);
+    expect(titles('vk:playlist:_all'), ['a', 'VK']);
     expect(library().tracks, hasLength(3));
 
     await vk.setEnabled('vk:playlist:1_5_key', true);
@@ -443,7 +446,7 @@ void main() {
     await vk.sync();
     expect(vk.state.error, isNull);
     expect(vk.state.status, contains('«Закрытый»'));
-    expect(titles('online:vk:1_6'), ['a', 'VK']);
+    expect(titles('vk:playlist:1_6'), ['a', 'VK']);
     expect(library().tracks, hasLength(3));
 
     // Запись ищется в тех списках, где она встречалась.
@@ -451,6 +454,149 @@ void main() {
     expect(web.asked.single, '1_11 vk:playlist:_all vk:playlist:1_6');
     expect(await importer.vkAudio!('9_9', () {}), isNull);
     await vk.close();
+  });
+
+  group('Spotify и VK вместе', () {
+    late FakeVkLibrary web;
+    late VkSync vk;
+    setUp(() async {
+      web = FakeVkLibrary(root);
+      vk = VkSync(
+        importer,
+        web,
+        JsonStore(File(p.join(root.path, 'vk.json'))),
+        web,
+      );
+      await vk.initialize();
+    });
+    tearDown(() => vk.close());
+    String all() =>
+        vk.state.lists.firstWhere((l) => l.uri == web.likedURI).playlistID!;
+
+    test('общая песня переживает удаление любого из сервисов', () async {
+      await sync.connect();
+      await vk.connect();
+      expect(titles(all()), ['a', 'VK']);
+      await music.savePlaylist('Мой');
+      final mine = library().playlists.last.id;
+      await music.addToPlaylist({
+        library().tracks.firstWhere((t) => t.title == 'Песня a').id,
+      }, mine);
+
+      expect(sync.tracks, hasLength(1), reason: 'Общую песню держит VK');
+      await sync.removeAll();
+      expect(sync.state.error, isNull);
+      expect(titles(all()), ['a', 'VK']);
+      expect(titles(mine), ['a']);
+      await vk.sync();
+      expect(titles(all()), ['a', 'VK']);
+      expect(library().tracks, hasLength(2));
+
+      // Теперь песня принадлежит VK: Spotify её узнаёт, а потом сохраняет.
+      await sync.setEnabled(liked, true);
+      await sync.sync();
+      expect(library().tracks, hasLength(3));
+      await vk.removeAll();
+      expect(vk.state.error, isNull);
+      expect(titles('online:tracks'), ['b', 'a']);
+      expect(titles(mine), ['a']);
+      expect(library().tracks, hasLength(2));
+      await sync.removeAll();
+      expect(library().tracks, isEmpty);
+    });
+
+    test('связь сервисов сохраняется после перезапуска', () async {
+      await sync.connect();
+      await vk.connect();
+      await vk.close();
+      vk = VkSync(
+        importer,
+        web,
+        JsonStore(File(p.join(root.path, 'vk.json'))),
+        web,
+      );
+      await vk.initialize();
+      await sync.removeAll();
+      expect(titles(all()), ['a', 'VK']);
+    });
+
+    test('импорт по ссылке и синхронизация дают один плейлист', () async {
+      web.owner = '1';
+      await music.accept(
+        [
+          MusicTrack.online(
+            key: 'vk:1_2',
+            title: 'Прежний',
+            artists: ['Автор'],
+            duration: 10,
+          ),
+        ],
+        importPlaylistID: 'vk:playlist:1_all',
+        newPlaylistName: 'Моя музыка VK',
+      );
+      await vk.connect();
+      expect(vk.state.error, isNull);
+      expect(library().playlists.single.id, 'vk:playlist:1_all');
+    });
+
+    test('выход в окне импорта останавливает синхронизацию', () async {
+      await vk.connect();
+      await importer.forget();
+      expect(importer.state.status, 'Вход VK удалён');
+      expect((importer.vk as FakeVkSession).forgets, 1);
+      expect(vk.state.connected, isFalse);
+      expect(web.shuts, greaterThan(0));
+      final saved = await JsonStore(File(p.join(root.path, 'vk.json'))).read();
+      expect(saved!['connected'], isFalse);
+    });
+
+    test('выход во время обновления прерывает его', () async {
+      web.gate = Completer();
+      final task = vk.connect();
+      while (!vk.state.status.contains('Проверяем')) {
+        await Future<void>.delayed(Duration.zero);
+      }
+      final forgotten = importer.forget();
+      web.gate!.complete();
+      await Future.wait([task, forgotten]);
+      expect(vk.state.connected, isFalse);
+      expect(vk.state.busy, isFalse);
+      expect(library().tracks, isEmpty);
+    });
+  });
+
+  test('Удалённое из медиатеки не приходит через другой список', () async {
+    const other = 'spotify:playlist:other';
+    spotify.content[other] = ['c'];
+    await sync.connect();
+    await sync.setEnabled(other, true);
+    await sync.sync();
+    MusicTrack track(String title) =>
+        library().tracks.firstWhere((t) => t.title == 'Песня $title');
+    await music.removeTracks({track('a').id});
+    // «b» убрана только из одного плейлиста.
+    await music.removeTracks({track('b').id}, playlistID: 'online:tracks');
+    spotify.content[other] = ['c', 'a', 'b'];
+    await sync.sync();
+    expect(titles('online:other'), ['c', 'b']);
+    expect(titles('online:tracks'), isEmpty);
+    await sync.sync();
+    expect(titles('online:other'), ['c', 'b']);
+  });
+
+  test('Отмена во время импорта ничего не добавляет', () async {
+    final watch = importer.stream.listen((state) {
+      if (state.status.contains('Обновляем плейлисты')) sync.cancel();
+    });
+    await sync.connect();
+    await watch.cancel();
+    expect(sync.state.status, 'Отменено');
+    expect(sync.state.error, isNull);
+    expect(importer.state.error, isNull);
+    expect(library().tracks, isEmpty);
+    expect(sync.state.lists.single.seen, isEmpty);
+    await sync.sync();
+    expect(titles('online:tracks'), ['b', 'a']);
   });
 
   testWidgets('Карточка настроек показывает плейлисты после входа', (

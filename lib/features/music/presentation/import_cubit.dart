@@ -248,10 +248,13 @@ class ImportCubit extends Cubit<ImportState> {
     }
   }
 
+  /// Выход вместе с синхронизацией VK, если она подключена.
+  Future<void> Function()? vkSignOut;
+
   Future<void> forget() async {
     if (state.busy) return;
     try {
-      await vk.forget();
+      await (vkSignOut ?? vk.forget)();
       if (!isClosed) emit(const ImportState(status: 'Вход VK удалён'));
     } catch (_) {
       if (!isClosed) {
@@ -1093,16 +1096,14 @@ class ImportCubit extends Cubit<ImportState> {
     return '$label: добавлено $added, пропущено $skipped.';
   }
 
-  /// Возвращает число новых для медиатеки треков.
-  Future<int> _addOnline(
-    List<Map<String, dynamic>> songs, {
-    required String name,
-    String source = 'spotify',
-    String? playlistID,
-    String? importPlaylistID,
-    bool onTop = false,
-    bool background = false,
-  }) async {
+  /// Онлайн-треки, на которые рассчитывает каждый сервис: ID трека
+  /// и ключ той же песни в этом сервисе.
+  final claims = <String, Map<String, String> Function()>{};
+
+  /// Ищет в медиатеке песню сервиса [source]: по ключу, затем по данным.
+  Future<MusicTrack? Function(Map<String, dynamic>)> songFinder(
+    String source,
+  ) async {
     final known = <String, MusicTrack>{};
     for (final track in music.repository.library.tracks) {
       if (track.sourceIDs.isEmpty) continue;
@@ -1146,17 +1147,32 @@ class ImportCubit extends Cubit<ImportState> {
           .firstOrNull;
     }
 
+    return (Map<String, dynamic> song) {
+      final key = '$source:${song['song_id']}';
+      // Уже скачанный файл лучше онлайн-копии той же записи.
+      return known[key] ?? known['online:$key'] ?? same(song);
+    };
+  }
+
+  /// Возвращает число новых для медиатеки треков.
+  Future<int> _addOnline(
+    List<Map<String, dynamic>> songs, {
+    required String name,
+    String source = 'spotify',
+    String? playlistID,
+    String? importPlaylistID,
+    bool onTop = false,
+    bool background = false,
+    void Function()? check,
+  }) async {
+    final find = await songFinder(source);
     final tracks = <MusicTrack>[];
     for (final song in songs) {
       _worker?.check();
-      final key = '$source:${song['song_id']}';
-      // Уже скачанный файл лучше онлайн-копии той же записи.
       tracks.add(
-        known[key] ??
-            known['online:$key'] ??
-            same(song) ??
+        find(song) ??
             MusicTrack.online(
-              key: key,
+              key: '$source:${song['song_id']}',
               title: song['name'] as String,
               artists: await _artists(metadataArtistNames(song)),
               duration: (song['duration'] as num).toDouble(),
@@ -1164,6 +1180,7 @@ class ImportCubit extends Cubit<ImportState> {
       );
     }
     final before = music.repository.library.tracks.map((t) => t.id).toSet();
+    check?.call();
     await music.accept(
       tracks,
       playlistID: playlistID,
@@ -1190,26 +1207,28 @@ class ImportCubit extends Cubit<ImportState> {
   /// Плейлист Walone для списка сервиса: сначала уже импортированный
   /// из CSV (Spotify) или по ссылке (VK).
   String syncPlaylistID(String service, String name, String id) {
-    final vk = service == 'VK';
-    final plain = vk ? id.split('_').take(2).join('_') : id;
-    final saved = vk ? 'vk:playlist:$plain' : _trackListID(name);
+    if (service == 'VK') return 'vk:playlist:$id';
+    final saved = _trackListID(name);
     return music.repository.library.isSavedPlaylist(saved)
         ? saved
-        : 'online:${vk ? 'vk:' : ''}$plain';
+        : 'online:$id';
   }
 
   /// Добавляет треки синхронизации и возвращает число новых в медиатеке.
+  /// [check] прерывает работу, пока медиатека ещё не изменилась.
   Future<int> addSynced(
     List<Map<String, dynamic>> songs, {
     required String service,
     required String playlistID,
     required String name,
     required bool onTop,
+    required void Function() check,
   }) async {
     // Ждём импорт пользователя и обновление другого сервиса.
     while (_task != null) {
       await _task;
     }
+    check();
     final before = state;
     int? added;
     await _run((_, _) async {
@@ -1224,16 +1243,16 @@ class ImportCubit extends Cubit<ImportState> {
         importPlaylistID: playlistID,
         onTop: onTop,
         background: true,
+        check: check,
       );
       return '';
     });
-    if (added case final count?) {
-      // Итог прошлого импорта остаётся на экране.
-      if (!isClosed) emit(before);
-      return count;
-    }
+    final error = state.error;
+    // Итог прошлого импорта остаётся на экране.
+    if (!isClosed) emit(before);
+    if (added case final count?) return count;
     throw StateError(
-      state.error ?? 'Идёт другой импорт. Обновите $service после него.',
+      error ?? 'Идёт другой импорт. Обновите $service после него.',
     );
   }
 

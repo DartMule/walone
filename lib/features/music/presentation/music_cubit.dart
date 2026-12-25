@@ -404,6 +404,36 @@ class MusicCubit extends Cubit<MusicState> {
     _history = [];
   });
 
+  /// Отдаёт онлайн-треки другому сервису: новый ключ, прежние места и звук.
+  Future<void> rekeyOnline(Map<String, MusicTrack> next) => _run(() async {
+    if (_importing || next.isEmpty) return;
+    final library = repository.library;
+    String swap(String id) => next[id]?.id ?? id;
+    if (_loaded case final loaded?) _loaded = swap(loaded);
+    _remaining = [];
+    _history = [];
+    _prefetched = null;
+    await _commitAccepted(
+      library.copyWith(
+        tracks: {
+          for (final track in library.tracks)
+            swap(track.id): next[track.id] ?? track,
+        }.values.toList(),
+        playlists: [
+          for (final list in library.playlists)
+            list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
+        ],
+        trackID: library.trackID == null ? null : swap(library.trackID!),
+      ),
+      replaced: next.keys.toSet(),
+    );
+    for (final track in library.tracks) {
+      if (next[track.id] case final other?) {
+        await repository.online.adopt(other, [track]);
+      }
+    }
+  });
+
   /// Ставит найденную запись на место онлайн-трека, дубль сливается с ним.
   /// Ключ Spotify остаётся прежним, чтобы повторный импорт не вернул трек.
   /// Запись каталога уступает место целиком: её ключ означает другой звук.

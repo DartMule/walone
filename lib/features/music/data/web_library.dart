@@ -182,6 +182,9 @@ abstract class WebLibrary {
   /// Постоянная часть адреса списка: по ней он узнаётся в следующий раз.
   String identity(String uri) => uri;
 
+  /// ID списка, из которого получается ID плейлиста Walone.
+  String playlistKey(String uri) => uri.split(':').last;
+
   /// Список входит в синхронизацию: сервис перечисляет и другое содержимое.
   bool isPlaylist(String uri);
 
@@ -276,6 +279,16 @@ class VkLibrary extends WebLibrary {
   @override
   String identity(String uri) => uri.split('_').take(2).join('_');
 
+  /// Чья это «Моя музыка»: в её адресе владельца нет, его сообщает страница.
+  String owner = '';
+
+  /// Тот же ID, что у импорта по ссылке.
+  @override
+  String playlistKey(String uri) {
+    final key = super.playlistKey(identity(uri));
+    return key.startsWith('_') ? '$owner$key' : key;
+  }
+
   @override
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
     final [owner, id, ...key] = uri.substring('vk:playlist:'.length).split('_');
@@ -291,13 +304,17 @@ class VkLibrary extends WebLibrary {
   })();
   const rows = window.__waloneVKRows ??= {};
   for (const track of found.tracks || []) rows[track.ownerID + '_' + track.id] = track.raw;
-  return {reason: found.reason, tracks: (found.tracks || []).map(track => ({
+  return {reason: found.reason, ownerID: found.ownerID, tracks: (found.tracks || []).map(track => ({
     id: track.ownerID + '_' + track.id, name: track.title,
     artist: track.artist, duration: track.duration}))};
 })()''');
     // При успехе страница не присылает reason вовсе.
     if (result case {'tracks': final List<dynamic> tracks}
         when result['reason'] == null) {
+      if (uri == likedURI &&
+          RegExp(r'^-?\d+$').hasMatch('${result['ownerID']}')) {
+        this.owner = '${result['ownerID']}';
+      }
       return [
         for (final track in WebLibrary.rows(tracks))
           if (RegExp(r'^-?\d+_\d+$').hasMatch('${track['id']}') &&
