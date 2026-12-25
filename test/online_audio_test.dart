@@ -597,6 +597,62 @@ void main() {
       expect(await repository.online.file(old).exists(), isTrue);
     });
 
+    test('с теми же названием и длительностью сбрасывает звук', () async {
+      final old = online('a');
+      await playlist([old]);
+      final other = MusicCubit(
+        MusicRepository(
+          Directory(p.join(root.path, 'Same', 'Music')),
+          audioFactory: FakeAudio.new,
+        ),
+      );
+      await other.initialize();
+      await other.applyLibrary(repository.versions, const {}, const {}, () {});
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      await repository.online.fetch(old);
+      expect(await repository.online.file(old).exists(), isTrue);
+      final found = MusicTrack.online(
+        key: 'youtube:same',
+        title: old.title,
+        artists: old.artists,
+        duration: old.duration,
+      );
+      expect(await other.replaceOnline(old.id, found), isTrue);
+      await music.applyLibrary(
+        other.repository.versions,
+        const {},
+        const {},
+        () {},
+      );
+      expect(await repository.online.file(old).exists(), isFalse);
+      await other.close();
+    });
+
+    test('не путается с независимым импортом той же песни', () async {
+      final old = online('a');
+      final other = MusicCubit(
+        MusicRepository(
+          Directory(p.join(root.path, 'Twin', 'Music')),
+          audioFactory: FakeAudio.new,
+        ),
+      );
+      await other.initialize();
+      await other.accept([old.copyWith(title: 'Своё')], newPlaylistName: 'A');
+      await playlist([old]);
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      await repository.online.fetch(old);
+      for (final (from, to) in [(other, music), (music, other)]) {
+        await to.applyLibrary(
+          from.repository.versions,
+          const {},
+          const {},
+          () {},
+        );
+      }
+      expect(await repository.online.file(old).exists(), isTrue);
+      await other.close();
+    });
+
     test('не возвращает прежнюю запись в плейлист', () async {
       final a = catalog('A'), b = catalog('B');
       final first = await playlist([a]);

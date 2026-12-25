@@ -566,11 +566,8 @@ class MusicCubit extends Cubit<MusicState> {
       // На другом устройстве выбрали иную запись: прежний звук не подходит.
       final replaced = [
         for (final track in next.tracks.where((t) => t.online))
-          if (old.track(track.id) case final before?
-              when merged.replacedSince(repository.versions, track.id) &&
-                  (before.title != track.title ||
-                      before.artist != track.artist ||
-                      before.duration != track.duration))
+          if (old.track(track.id) != null &&
+              merged.replacedSince(repository.versions, track.id))
             track,
       ];
       final restarts = replaced.any((t) => t.id == next.trackID);
