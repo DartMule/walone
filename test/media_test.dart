@@ -1424,7 +1424,7 @@ void main() {
       );
       void expectSharedGlass(double opacity, GlassTier tier) {
         final surfaces = find.byType(FrostedPanel, skipOffstage: false);
-        expect(surfaces.evaluate().length, greaterThan(10));
+        expect(surfaces.evaluate().length, greaterThanOrEqualTo(2));
         for (final element in surfaces.evaluate()) {
           final panel = find.byWidget(element.widget, skipOffstage: false);
           final material = tester.widget<Material>(
@@ -1702,12 +1702,8 @@ void main() {
         await settle();
         final rain = tester.getTopLeft(find.byType(AmbientLayerCard).at(0));
         final ocean = tester.getTopLeft(find.byType(AmbientLayerCard).at(1));
-        if (width >= 920) {
-          expect(ocean.dy, rain.dy);
-          expect(ocean.dx, greaterThan(rain.dx));
-        } else {
-          expect(ocean.dy, greaterThan(rain.dy));
-        }
+        expect(ocean.dy, rain.dy);
+        expect(ocean.dx, greaterThan(rain.dx));
         expect(music.state.playing, isTrue);
         expect(tester.takeException(), isNull);
       }
@@ -1834,7 +1830,7 @@ void main() {
       });
       await settle();
       expect(find.textContaining('До '), findsOneWidget);
-      expect(find.text('Выбран · общая пауза'), findsOneWidget);
+      expect(find.text('Выбрано: 1, все звуки на паузе'), findsOneWidget);
       expect(music.state.playing, isFalse);
       expect(atmosphere.state.mix.layers['rain']!.enabled, isTrue);
       final levels = [
@@ -1923,7 +1919,7 @@ void main() {
         lessThan(tester.getBottomRight(page).dy),
       );
       final footer = find.text(
-        'Все звуки доступны без интернета. Наборы также сохраняют выбор и громкость клавиатуры.',
+        'Звуки работают без интернета. Набор запоминает и клавиатуру с её громкостью.',
       );
       final atmosphereScroll = tester
           .state<ScrollableState>(

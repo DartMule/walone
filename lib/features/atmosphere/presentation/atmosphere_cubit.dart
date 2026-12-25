@@ -238,7 +238,13 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     }
   }
 
-  Future<void> setLayer(String id, {bool? enabled, double? volume}) {
+  /// [start] включает и выключенный фон, чтобы звук сразу был слышен.
+  Future<void> setLayer(
+    String id, {
+    bool? enabled,
+    double? volume,
+    bool start = false,
+  }) {
     if (isClosed ||
         !ambientTitles.containsKey(id) ||
         (volume != null && !volume.isFinite)) {
@@ -249,6 +255,12 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
       volume: volume?.clamp(0, 1),
     );
     _mix = _mix.copyWith(layers: {..._mix.layers, id: layer});
+    if (start && !_running) {
+      _running = true;
+      _paused = false;
+      _until = null;
+      _timer?.cancel();
+    }
     _publish();
     return _run(() async {
       await _environment();
