@@ -267,6 +267,51 @@ void main() {
     expect(titles('online:sad'), ['y']);
   });
 
+  test('Удаление треков сервиса сохраняет вход и чужие песни', () async {
+    const road = 'spotify:playlist:road';
+    spotify.content[road] = ['a', 'c'];
+    await sync.connect();
+    await sync.setEnabled(road, true);
+    await sync.sync();
+    // Своя песня лежит в плейлисте Spotify, песня Spotify — в своём.
+    await music.accept([
+      MusicTrack.online(
+        key: 'vk:1_1',
+        title: 'Своя',
+        artists: ['Я'],
+        duration: 10,
+      ),
+    ], playlistID: library().playlists.first.id);
+    await music.savePlaylist('Мой');
+    final mine = library().playlists.last.id;
+    await music.addToPlaylist({sync.tracks.first}, mine);
+
+    // Во время импорта ничего не теряется.
+    music.setImporting(true);
+    await sync.removeAll();
+    expect(sync.state.error, contains('импорта'));
+    expect(sync.tracks, hasLength(3));
+    music.setImporting(false);
+
+    await sync.removeAll();
+    expect(sync.state.error, isNull);
+    expect(sync.state.connected, isTrue);
+    expect(library().tracks.single.title, 'Своя');
+    expect(library().playlists.single.id, mine);
+    expect(library().playlists.single.trackIDs, isEmpty);
+
+    // Обновление ничего не возвращает и после перезапуска.
+    await sync.close();
+    sync = create();
+    await sync.initialize();
+    await sync.sync();
+    expect(sync.tracks, isEmpty);
+    // Отмеченный снова плейлист приходит целиком.
+    await sync.setEnabled(liked, true);
+    await sync.sync();
+    expect(sync.tracks, hasLength(2));
+  });
+
   test('Удалённый плейлист возвращается, если отметить его снова', () async {
     await sync.connect();
     await music.deletePlaylist('online:tracks');
@@ -426,6 +471,12 @@ void main() {
     await tester.pump();
     expect(find.text('Любимые треки'), findsOneWidget);
     expect(find.text('Обновить'), findsOneWidget);
+    await tester.tap(find.text('Удалить треки Spotify…'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('уйдёт 2 трека'), findsOneWidget);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    expect(sync.tracks, hasLength(2));
     expect(tester.takeException(), isNull);
   });
 }

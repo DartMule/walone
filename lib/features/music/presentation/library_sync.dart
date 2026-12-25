@@ -354,6 +354,56 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     });
   }
 
+  /// Онлайн-треки сервиса в медиатеке. Скачанные файлы сюда не входят.
+  Set<String> get tracks {
+    final prefix = 'online:${session.service.toLowerCase()}:';
+    return {
+      for (final track in importer.music.repository.library.tracks)
+        if (track.sourceID?.startsWith(prefix) ?? false) track.id,
+    };
+  }
+
+  /// Плейлисты Walone, связанные с сервисом.
+  Set<String> get playlists => {
+    for (final list in state.lists)
+      ?importer.music.repository.library.playlist(list.playlistID)?.id,
+  };
+
+  /// Убирает всё, что добавил сервис. Вход остаётся, отметки снимаются,
+  /// иначе следующее обновление вернуло бы треки.
+  Future<void> removeAll() async {
+    if (state.busy) return;
+    final music = importer.music;
+    final count = tracks.length;
+    _emit(state.copyWith(busy: true, status: 'Удаляем треки…'));
+    await music.removeTracks(tracks);
+    for (final id in playlists) {
+      await music.deletePlaylist(id);
+    }
+    if (tracks.isNotEmpty || playlists.isNotEmpty) {
+      _emit(
+        state.copyWith(
+          busy: false,
+          error:
+              music.state.error ?? 'Дождитесь окончания импорта и повторите.',
+        ),
+      );
+      return;
+    }
+    _emit(
+      state.copyWith(
+        busy: false,
+        status: 'Удалено: ${trackCount(count)}.',
+        // Без истории отмеченный снова плейлист придёт целиком.
+        lists: [
+          for (final list in state.lists)
+            SyncList(uri: list.uri, name: list.name),
+        ],
+      ),
+    );
+    await _guard(_save);
+  }
+
   Future<void> _guard(Future<void> Function() action) async {
     try {
       await action();
@@ -413,6 +463,23 @@ class VkSync extends LibrarySync {
 
 class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
   const LibrarySyncSettings({super.key});
+
+  Future<void> _removeAll(BuildContext context, T sync) async {
+    final service = sync.session.service;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (_) => ConfirmDialog(
+        title: 'Удалить треки $service?',
+        message:
+            'Из медиатеки уйдёт ${trackCount(sync.tracks.length)}, '
+            'плейлистов: ${sync.playlists.length}. '
+            'Скачанные файлы и песни из других источников останутся. '
+            'Вход сохранится, галочки у плейлистов снимутся. В самом $service '
+            'ничего не изменится. Чтобы вернуть треки, отметьте плейлист снова.',
+      ),
+    );
+    if (confirmed == true) await sync.removeAll();
+  }
 
   @override
   Widget build(BuildContext context) => BlocBuilder<T, LibrarySyncState>(
@@ -487,6 +554,12 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
                   TextButton(
                     onPressed: sync.connect,
                     child: Text('Войти в $service…'),
+                  ),
+                if (!state.busy &&
+                    (sync.tracks.isNotEmpty || sync.playlists.isNotEmpty))
+                  TextButton(
+                    onPressed: () => _removeAll(context, sync),
+                    child: Text('Удалить треки $service…'),
                   ),
               ],
             ),
