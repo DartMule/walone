@@ -87,7 +87,9 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
             ? 'Нужен вход: карточка «VK» выше'
             : 'Нужен вход',
       AudioSource.youtube =>
-        _online.browser == null
+        mobile != null
+            ? 'Без входа. Официальные версии песен'
+            : _online.browser == null
             ? 'Без входа часто отказывает'
             : 'Вход из ${youtubeBrowsers[_online.browser]}',
     };

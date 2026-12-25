@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -14,6 +15,7 @@ import 'package:walone/features/music/data/online_audio.dart';
 import 'package:walone/features/music/data/site_window.dart';
 import 'package:walone/features/music/data/soundcloud_audio.dart';
 import 'package:walone/features/music/data/web_library.dart';
+import 'package:walone/features/music/data/youtube_audio.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/online_sources.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
@@ -41,6 +43,68 @@ class _Vk extends VkLibrary {
     if (signedOut) throw const LoginRequired('VK');
     return rows;
   }
+}
+
+class _Headers implements HttpHeaders {
+  final values = <String, Object>{};
+  @override
+  void set(String name, Object value, {bool preserveHeaderCase = false}) =>
+      values[name] = value;
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+/// Как YouTube: первый запрос без метки получает отказ вместе с ней.
+class _Youtube implements HttpClient {
+  final asked = <Object?>[];
+  var host = 'r1.googlevideo.com';
+  @override
+  Future<HttpClientRequest> postUrl(Uri url) async => _PlayerRequest(this);
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
+class _PlayerRequest implements HttpClientRequest {
+  _PlayerRequest(this.site);
+  final _Youtube site;
+  @override
+  final _Headers headers = _Headers();
+
+  @override
+  Future<HttpClientResponse> close() async {
+    final label = headers.values['X-Goog-Visitor-Id'];
+    site.asked.add(label);
+    return _Response(
+      jsonEncode(
+        label == null
+            ? {
+                'playabilityStatus': {'status': 'LOGIN_REQUIRED'},
+                'responseContext': {'visitorData': 'label'},
+              }
+            : {
+                'playabilityStatus': {'status': 'OK'},
+                'streamingData': {
+                  'adaptiveFormats': [
+                    for (final (type, rate) in [
+                      ('video/mp4', 900),
+                      ('audio/webm', 160),
+                      ('audio/mp4', 128),
+                    ])
+                      {
+                        'mimeType': type,
+                        'bitrate': rate,
+                        'approxDurationMs': '200000',
+                        'url': 'https://${site.host}/$rate',
+                      },
+                  ],
+                },
+              },
+      ),
+    );
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _Soundcloud extends SoundcloudAudio {
@@ -71,13 +135,15 @@ class _Request implements HttpClientRequest {
   _Request(this.body);
   final String body;
   @override
+  final _Headers headers = _Headers();
+  @override
   Future<HttpClientResponse> close() async => _Response(body);
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _Response extends StreamView<List<int>> implements HttpClientResponse {
-  _Response(String body) : super(Stream.value(body.codeUnits));
+  _Response(String body) : super(Stream.value(utf8.encode(body)));
   @override
   int get statusCode => 200;
   @override
@@ -90,6 +156,8 @@ void main() {
   late _Vk vk;
   late OnlineAudio online;
   var body = '200';
+  var catalog = <MusicTrack>[];
+  late _Youtube youtube;
   final track = MusicTrack.online(
     key: 'spotify:1',
     title: 'Песня',
@@ -109,6 +177,7 @@ void main() {
     audio: FakeAudio.new,
     vk: vk,
     soundcloud: _Soundcloud(),
+    youtube: YoutubeAudio(client: () => youtube, search: (_) async => catalog),
     client: () => _Client(body),
   );
   setUp(() async {
@@ -116,6 +185,8 @@ void main() {
     vk = _Vk(root);
     online = OnlineAudio(Directory(p.join(root.path, 'Online')));
     body = '200';
+    catalog = [];
+    youtube = _Youtube();
   });
   tearDown(() => root.delete(recursive: true));
 
@@ -160,6 +231,33 @@ void main() {
     vk.rows = [row('1_1', ext: 'm3u8')];
     await expectLater(online.fetch(track), unavailable('другом формате'));
     expect(online.file(track).existsSync(), isFalse);
+  });
+
+  test('YouTube играет без входа: метку берёт из отказа и помнит', () async {
+    MusicTrack found(String id, String title) => MusicTrack.online(
+      key: 'youtube:$id',
+      title: title,
+      artists: ['Автор'],
+      duration: 200,
+    );
+    catalog = [found('aaaaaaaaaaa', 'Другая'), found('bbbbbbbbbbb', 'Песня')];
+    await create().initialize();
+    await online.fetch(track);
+    expect(await online.file(track).readAsString(), '200');
+    expect(youtube.asked, [null, 'label']);
+
+    // Метка уже есть, а чужой адрес в ответе не открывается.
+    youtube.host = 'example.com';
+    await online.remove(track);
+    await expectLater(
+      online.fetch(track),
+      unavailable('YouTube — запись недоступна'),
+    );
+    expect(youtube.asked, [null, 'label', 'label']);
+
+    catalog = [found('aaaaaaaaaaa', 'Другая')];
+    await expectLater(online.fetch(track), unavailable('YouTube — записи нет'));
+    expect(youtube.asked, hasLength(3));
   });
 
   test('Завершённый вход выключает VK до нового входа', () async {
@@ -241,7 +339,8 @@ void main() {
     await tester.tap(find.byTooltip('Audio sources'));
     await tester.pumpAndSettle();
     expect(find.byType(OnlineSourcesSettings), findsOneWidget);
-    expect(find.text('YouTube'), findsNothing);
+    expect(find.text('YouTube'), findsOneWidget);
+    expect(find.text('Вход в YouTube'), findsNothing);
     await tester.runAsync(() async {
       await tester.tap(find.text('Войти в VK'));
       await Future<void>.delayed(const Duration(milliseconds: 200));

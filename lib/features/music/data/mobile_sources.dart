@@ -12,6 +12,7 @@ import 'soundcloud_audio.dart';
 import 'source_chain.dart';
 import 'track_search.dart';
 import 'web_library.dart';
+import 'youtube_audio.dart';
 
 /// Звук и поиск на телефоне: без yt-dlp и FFmpeg.
 class MobileSources {
@@ -21,14 +22,17 @@ class MobileSources {
     required this._audio,
     this.vk,
     SoundcloudAudio? soundcloud,
+    YoutubeAudio? youtube,
     this._client = HttpClient.new,
-  }) : _soundcloud = soundcloud ?? SoundcloudAudio();
+  }) : _soundcloud = soundcloud ?? SoundcloudAudio(),
+       _youtube = youtube ?? YoutubeAudio();
 
   final OnlineAudio online;
   final JsonStore _store;
   final AudioFactory _audio;
   final HttpClient Function() _client;
   final SoundcloudAudio _soundcloud;
+  final YoutubeAudio _youtube;
 
   /// Страница VK; null там, где встроенного окна нет.
   final VkLibrary? vk;
@@ -40,6 +44,7 @@ class MobileSources {
   Set<AudioSource> get available => {
     AudioSource.soundcloud,
     if (vk != null) AudioSource.vk,
+    AudioSource.youtube,
   };
 
   Future<void> initialize() async {
@@ -118,6 +123,18 @@ class MobileSources {
           worker,
           own: online.ownID(track, AudioSource.soundcloud),
         ),
+        AudioSource.youtube: () => _youtube.load(
+          track,
+          worker,
+          own: online.ownID(track, AudioSource.youtube),
+          save: (found) => _save(
+            found.url,
+            found.duration,
+            target,
+            worker,
+            source: AudioSource.youtube,
+          ),
+        ),
         if (vk != null)
           AudioSource.vk: () => loadFromVk(
             online,
@@ -134,8 +151,9 @@ class MobileSources {
     Uri url,
     double duration,
     File target,
-    MusicProcess worker,
-  ) async {
+    MusicProcess worker, {
+    AudioSource source = AudioSource.vk,
+  }) async {
     // ponytail: на телефоне VK отдаёт MP3 целиком. Если перейдёт на
     // зашифрованные части, понадобится их расшифровка.
     if (url.path.endsWith('.m3u8')) {
@@ -146,10 +164,17 @@ class MobileSources {
     final probe = _audio();
     try {
       final request = await client.getUrl(url);
+      if (source == AudioSource.youtube) {
+        // Как yt-dlp: без диапазона YouTube может замедлять загрузку.
+        request.headers
+          ..set(HttpHeaders.userAgentHeader, YoutubeAudio.userAgent)
+          ..set(HttpHeaders.rangeHeader, 'bytes=0-');
+      }
       final response = await request.close().timeout(
         const Duration(seconds: 20),
       );
-      if (response.statusCode != HttpStatus.ok) {
+      if (response.statusCode != HttpStatus.ok &&
+          response.statusCode != HttpStatus.partialContent) {
         throw OnlineUnavailable('запись не загрузилась');
       }
       final output = await target.open(mode: FileMode.write);
@@ -178,7 +203,9 @@ class MobileSources {
       }
     } on IOException {
       worker.check();
-      throw ImportTemporaryFailure('Нет связи с VK. Проверьте интернет');
+      throw ImportTemporaryFailure(
+        'Нет связи с ${source.label}. Проверьте интернет',
+      );
     } finally {
       worker.onCancel = null;
       client.close(force: true);
