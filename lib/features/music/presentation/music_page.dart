@@ -1494,7 +1494,6 @@ class MusicPlayerBar extends StatelessWidget {
                 ),
                 child: FittedBox(fit: BoxFit.scaleDown, child: controls),
               ),
-              const SizedBox(height: 28, child: _MusicVolume(iconSize: 12)),
             ],
           ),
         );

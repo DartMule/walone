@@ -670,21 +670,31 @@ class WorkspaceSidebar extends StatelessWidget {
                                 Expanded(
                                   child: Align(
                                     alignment: Alignment.bottomCenter,
-                                    child: SingleChildScrollView(
-                                      child: player == null
-                                          ? const SizedBox.shrink()
-                                          : Padding(
-                                              padding: const EdgeInsets.all(10),
-                                              child: FrostedPanel(
-                                                key: const ValueKey(
-                                                  'sidebar-player-card',
-                                                ),
-                                                child: RepaintBoundary(
-                                                  child: player!,
+                                    child: player == null
+                                        ? const SizedBox.shrink()
+                                        : Padding(
+                                            padding: const EdgeInsets.all(10),
+                                            child: FrostedPanel(
+                                              key: const ValueKey(
+                                                'sidebar-player-card',
+                                              ),
+                                              // Прокрутка внутри: края карточки
+                                              // целы и в низком окне.
+                                              child: ScrollConfiguration(
+                                                behavior:
+                                                    ScrollConfiguration.of(
+                                                      context,
+                                                    ).copyWith(
+                                                      scrollbars: false,
+                                                    ),
+                                                child: SingleChildScrollView(
+                                                  child: RepaintBoundary(
+                                                    child: player!,
+                                                  ),
                                                 ),
                                               ),
                                             ),
-                                    ),
+                                          ),
                                   ),
                                 ),
                                 const Padding(
@@ -1126,78 +1136,108 @@ class _PlayerChannel extends StatelessWidget {
       VoidCallback? onPressed,
       required String label,
       VoidCallback? onOpen,
-    }) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        SizedBox(
-          height: compact ? null : 30,
-          child: Row(
-            children: [
-              Expanded(
-                child: TextButton(
-                  onPressed: onOpen,
-                  style: TextButton.styleFrom(
-                    foregroundColor: muted,
-                    disabledForegroundColor: muted,
-                    padding: EdgeInsets.symmetric(
-                      horizontal: compact ? 8 : 4,
-                      vertical: 4,
+    }) {
+      final toggle = action == null
+          ? null
+          : IconButton(
+              tooltip: action,
+              onPressed: onPressed,
+              style: compact
+                  ? null
+                  : IconButton.styleFrom(
+                      minimumSize: const Size.square(30),
+                      maximumSize: const Size.square(30),
+                      padding: EdgeInsets.zero,
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                     ),
-                    minimumSize: const Size(0, 30),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    alignment: Alignment.centerLeft,
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(icon, size: compact ? 14 : 16),
-                      const SizedBox(width: 6),
-                      Expanded(
-                        child: Text(
-                          title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(fontSize: compact ? 11 : 12),
+              icon: Icon(actionIcon, size: compact ? 14 : 16),
+            );
+      final slider = GainSlider(
+        value: value,
+        label: label,
+        compact: true,
+        showValue: !compact,
+        onChanged: onChanged,
+      );
+      // В меню мало высоты: название уходит в подсказку, строка остаётся одна.
+      if (compact) {
+        return Row(
+          children: [
+            IconButton(
+              tooltip: title,
+              onPressed: onOpen,
+              icon: Icon(icon, size: 14),
+            ),
+            Expanded(child: slider),
+            toggle ?? const SizedBox(width: 26),
+          ],
+        );
+      }
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox(
+            height: 30,
+            child: Row(
+              children: [
+                Expanded(
+                  child: TextButton(
+                    onPressed: onOpen,
+                    style: TextButton.styleFrom(
+                      foregroundColor: muted,
+                      disabledForegroundColor: muted,
+                      padding: EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      alignment: Alignment.centerLeft,
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(icon, size: 16),
+                        const SizedBox(width: 6),
+                        Expanded(
+                          child: Text(
+                            title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12),
+                          ),
                         ),
-                      ),
-                    ],
+                      ],
+                    ),
                   ),
                 ),
-              ),
-              if (action != null)
-                IconButton(
-                  tooltip: action,
-                  onPressed: onPressed,
-                  style: compact
-                      ? null
-                      : IconButton.styleFrom(
-                          minimumSize: const Size.square(30),
-                          maximumSize: const Size.square(30),
-                          padding: EdgeInsets.zero,
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        ),
-                  icon: Icon(actionIcon, size: compact ? 14 : 16),
-                ),
-            ],
+                ?toggle,
+              ],
+            ),
           ),
-        ),
-        GainSlider(
-          value: value,
-          label: label,
-          compact: true,
-          showValue: !compact,
-          onChanged: onChanged,
-        ),
-      ],
-    );
+          slider,
+        ],
+      );
+    }
+
     if (section == null) {
       return BlocBuilder<AtmosphereCubit, AtmosphereState>(
-        builder: (context, state) => channel(
-          title: 'Все звуки',
-          icon: Icons.tune_rounded,
-          value: state.master,
-          label: 'Общая громкость',
-          onChanged: context.read<AtmosphereCubit>().setMaster,
-        ),
+        builder: (context, state) {
+          final cubit = context.read<AtmosphereCubit>();
+          return channel(
+            title: 'Все звуки',
+            icon: Icons.tune_rounded,
+            // В широком плеере общая пауза стоит отдельной кнопкой.
+            action: !compact
+                ? null
+                : state.paused
+                ? 'Возобновить все звуки'
+                : 'Пауза всех звуков',
+            actionIcon: state.paused
+                ? Icons.play_arrow_rounded
+                : Icons.pause_rounded,
+            onPressed: state.paused ? cubit.resume : cubit.pause,
+            value: state.master,
+            label: 'Общая громкость',
+            onChanged: cubit.setMaster,
+          );
+        },
       );
     }
     if (section == 1) {
@@ -1279,13 +1319,6 @@ class CompactPlayer extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final muted = theme.colorScheme.onSurfaceVariant;
-    Widget divider() => Padding(
-      padding: const EdgeInsets.symmetric(vertical: 3),
-      child: Divider(
-        height: 1,
-        color: theme.colorScheme.onSurface.withValues(alpha: 0.10),
-      ),
-    );
     return Padding(
       padding: const EdgeInsets.fromLTRB(10, 4, 10, 8),
       child: IconButtonTheme(
@@ -1327,61 +1360,19 @@ class CompactPlayer extends StatelessWidget {
               compact: true,
               onOpenLibrary: onOpenLibrary ?? () => onSectionSelected(1),
             ),
-            divider(),
-            _PlayerChannel(
-              section: 0,
-              compact: true,
-              onSectionSelected: onSectionSelected,
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 3),
+              child: Divider(
+                height: 1,
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.10),
+              ),
             ),
-            divider(),
-            _PlayerChannel(
-              section: 2,
-              compact: true,
-              onSectionSelected: onSectionSelected,
-            ),
-            divider(),
-            BlocBuilder<AtmosphereCubit, AtmosphereState>(
-              builder: (context, state) {
-                final cubit = context.read<AtmosphereCubit>();
-                return Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Общая громкость',
-                      style: TextStyle(fontSize: 10, color: muted),
-                    ),
-                    Row(
-                      children: [
-                        Icon(Icons.volume_up_rounded, size: 12, color: muted),
-                        const SizedBox(width: 4),
-                        Expanded(
-                          child: GainSlider(
-                            value: state.master,
-                            label: 'Общая громкость',
-                            compact: true,
-                            onChanged: cubit.setMaster,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: state.paused
-                              ? 'Возобновить все звуки'
-                              : 'Пауза всех звуков',
-                          onPressed: state.paused ? cubit.resume : cubit.pause,
-                          icon: Icon(
-                            state.paused
-                                ? Icons.play_arrow_rounded
-                                : Icons.pause_rounded,
-                            size: 14,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ],
-                );
-              },
-            ),
+            for (final section in const [1, 0, 2, null])
+              _PlayerChannel(
+                section: section,
+                compact: true,
+                onSectionSelected: onSectionSelected,
+              ),
           ],
         ),
       ),
