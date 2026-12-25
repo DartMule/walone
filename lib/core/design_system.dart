@@ -160,12 +160,27 @@ abstract final class WaloneDesign {
       ),
       iconTheme: IconThemeData(size: 20, color: scheme.onSurfaceVariant),
       iconButtonTheme: IconButtonThemeData(
-        style: IconButton.styleFrom(
-          shape: shape,
-          foregroundColor: scheme.onSurfaceVariant,
-          disabledForegroundColor: scheme.onSurface.withValues(alpha: 0.38),
-          minimumSize: const Size(controlHeight, controlHeight),
-        ),
+        style:
+            IconButton.styleFrom(
+              shape: shape,
+              minimumSize: const Size(controlHeight, controlHeight),
+            ).copyWith(
+              // Один цвет на все состояния скрыл бы включённые переключатели.
+              foregroundColor: WidgetStateProperty.resolveWith(
+                (states) => states.contains(WidgetState.disabled)
+                    ? scheme.onSurface.withValues(alpha: 0.38)
+                    : states.contains(WidgetState.selected)
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
+              ),
+              backgroundColor: WidgetStateProperty.resolveWith(
+                (states) =>
+                    states.contains(WidgetState.selected) &&
+                        !states.contains(WidgetState.disabled)
+                    ? scheme.primary.withValues(alpha: 0.16)
+                    : null,
+              ),
+            ),
       ),
       filledButtonTheme: FilledButtonThemeData(
         style: FilledButton.styleFrom(
