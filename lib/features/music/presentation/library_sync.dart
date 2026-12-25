@@ -106,6 +106,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   LibrarySync(this.importer, this.session, this.store)
     : super(const LibrarySyncState()) {
     importer.claims[session.service] = _claims;
+    importer.music.onMerged.add(_merged);
   }
   final ImportCubit importer;
   final WebLibrary session;
@@ -365,6 +366,39 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
               track: '${session.service.toLowerCase()}:$id',
   };
 
+  /// Копию сервиса заменил другой трек: список держит теперь его, иначе
+  /// «Удалить треки» второго сервиса забрало бы песню у обоих.
+  Future<void> _merged(List<({MusicTrack keep, MusicTrack drop})> pairs) async {
+    if (isClosed) return;
+    final prefix = 'online:${session.service.toLowerCase()}:';
+    final keep = {for (final pair in pairs) pair.drop.id: pair.keep.id};
+    final own = {
+      for (final pair in pairs)
+        if (pair.keep.online &&
+            !pair.keep.sourceID!.startsWith(prefix) &&
+            pair.drop.sourceID!.startsWith(prefix))
+          pair.drop.sourceID!.substring(prefix.length): pair.keep.id,
+    };
+    emit(
+      state.copyWith(
+        status: state.status,
+        error: state.error,
+        lists: [
+          for (final list in state.lists)
+            list.copyWith(
+              shared: {
+                for (final MapEntry(:key, :value) in list.shared.entries)
+                  key: keep[value] ?? value,
+                for (final MapEntry(:key, :value) in own.entries)
+                  if (list.seen.contains(key)) key: value,
+              },
+            ),
+        ],
+      ),
+    );
+    await _guard(_save);
+  }
+
   Future<void> setEnabled(String uri, bool enabled) async {
     if (state.busy) return;
     final library = importer.music.repository.library;
@@ -498,6 +532,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
 
   @override
   Future<void> close() async {
+    importer.music.onMerged.remove(_merged);
     _timer?.cancel();
     cancel();
     await _task;

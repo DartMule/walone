@@ -71,7 +71,7 @@ class VkPlayerPage extends VkLibrary {
   }
 
   @override
-  Future<Object?> read(String expression) async =>
+  Future<Object?> read(String expression, {void Function()? check}) async =>
       expression.contains('Boolean')
       ? listed.contains('открыт')
       : <String, dynamic>{'url': 'https://example.com/a.mp3'};
@@ -82,7 +82,8 @@ class VkPage extends VkLibrary {
   VkPage(super.directory, this.answer) : super(player: true);
   final Object? answer;
   @override
-  Future<Object?> read(String expression) async => answer;
+  Future<Object?> read(String expression, {void Function()? check}) async =>
+      answer;
 }
 
 class FakeVkLibrary extends VkLibrary {
@@ -503,6 +504,27 @@ void main() {
       expect(library().tracks, hasLength(2));
       await sync.removeAll();
       expect(library().tracks, isEmpty);
+    });
+
+    test('после объединения дублей удаление VK не трогает Spotify', () async {
+      await sync.connect();
+      final song = library().tracks.firstWhere((t) => t.title == 'Песня a');
+      await music.accept([
+        MusicTrack.online(
+          key: 'vk:9_9',
+          title: 'Песня a [NR]',
+          artists: song.artists,
+          duration: song.duration,
+        ),
+      ], playlistID: allMusicID);
+      final before = titles('online:tracks');
+      final pairs = await music.findDuplicates();
+      expect(pairs.single.drop.id, song.id);
+      await music.mergeDuplicates(pairs);
+      expect(music.state.error, isNull);
+      expect(vk.tracks, isEmpty, reason: 'Песню держит Spotify');
+      await vk.removeAll();
+      expect(titles('online:tracks'), before);
     });
 
     test('связь сервисов сохраняется после перезапуска', () async {

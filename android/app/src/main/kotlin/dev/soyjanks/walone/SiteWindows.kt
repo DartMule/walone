@@ -85,7 +85,7 @@ internal object SiteWindows {
         WebViewCompat.addDocumentStartJavaScript(view, script, origins.toSet())
         val page = Page(view)
         pages[id] = page
-        if (visible) {
+        if (visible) runCatching {
             val frame = FrameLayout(activity).apply {
                 fitsSystemWindows = true
                 setBackgroundColor(Color.WHITE)
@@ -98,6 +98,9 @@ internal object SiteWindows {
                 setOnCancelListener { closed(id) }
                 show()
             }
+        }.onFailure {
+            close(id)
+            throw it
         } else {
             // Без размера страница не раскладывается и не догружает списки.
             val exact = { size: Int -> View.MeasureSpec.makeMeasureSpec(size, View.MeasureSpec.EXACTLY) }

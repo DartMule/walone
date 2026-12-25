@@ -42,7 +42,6 @@ void main() {
       '[ #ONLIAUDIO ]',
       '(Official Audio)',
       '(Original Mix)',
-      '(2017)',
       '(Автор)',
     ]) {
       expect(same('Песня', 'ПЕСНЯ  $note'), isTrue, reason: note);
@@ -77,6 +76,11 @@ void main() {
       '(ускоренная)',
       '(замедленная)',
       '(вагон № 2)',
+      '(#2)',
+      '(2017)',
+      '(Alternate Ending)',
+      '(Sad Ending)',
+      'from Tokyo',
       '(rus)',
       '(feat. Гость, Remix)',
       '(from "Фильм" Live)',
@@ -87,6 +91,10 @@ void main() {
     }
     expect(same('Песня', 'Песня', second: 'Автор Второй'), isFalse);
     expect(same('Песня', 'Песня', gap: 3), isFalse);
+    expect(same('Тема (from "А")', 'Тема (from "Б")'), isFalse);
+    expect(same('Песня (feat. Один)', 'Песня (feat. Два)'), isFalse);
+    expect(same('Песня feat. Один', 'Песня [ft. Один]'), isTrue);
+    expect(same('Песня - from "А"', 'Песня'), isTrue);
     expect(same('Песня', 'Песня', gap: 2, sameService: true), isFalse);
     expect(
       same('Песня', 'Песня', second: 'Автор, Гость', sameService: true),
@@ -135,6 +143,21 @@ void main() {
     await tester.pumpAndSettle();
     expect(answer, isTrue);
     expect(tester.takeException(), isNull);
+  });
+
+  test('Копия сравнивается со всеми, кто уже слился', () {
+    MusicTrack online(String key, List<String> artists) => MusicTrack.online(
+      key: key,
+      title: 'Песня',
+      artists: artists,
+      duration: 200,
+    );
+    final pairs = duplicateTracks([
+      online('vk:1_1', ['А']),
+      online('spotify:b', ['А', 'Б']),
+      online('spotify:v', ['А', 'В']),
+    ]);
+    expect(pairs.single.drop.sourceID, 'online:spotify:b');
   });
 
   group('Объединение', () {

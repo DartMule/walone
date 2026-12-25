@@ -22,7 +22,9 @@ class OnlineResults extends StatefulWidget {
     required this.playlist,
     this.replacing,
     this.onReplaced,
+    this.russian = true,
   });
+  final bool russian;
   final Map<String, Future<List<MusicTrack>>> results;
   final MusicCubit music;
   final MusicLibrary library;
@@ -51,6 +53,8 @@ class _OnlineResultsState extends State<OnlineResults> {
   /// Сервисы, где показаны все находки, а не первые [_short].
   final _expanded = <String>{};
   static const _short = 5;
+
+  String _t(String ru, String en) => widget.russian ? ru : en;
 
   OnlineAudio get _online => widget.music.repository.online;
 
@@ -131,7 +135,10 @@ class _OnlineResultsState extends State<OnlineResults> {
         _failed = track.id;
         _error = error is OnlineUnavailable
             ? error.message
-            : 'Не удалось включить трек. Попробуйте ещё раз.';
+            : _t(
+                'Не удалось включить трек. Попробуйте ещё раз.',
+                'Could not play this track. Try again.',
+              );
       });
     }
 
@@ -210,12 +217,17 @@ class _OnlineResultsState extends State<OnlineResults> {
     final note = waiting
         ? null
         : switch (result.error) {
-            null => tracks.isEmpty ? 'Ничего не нашлось' : null,
-            LoginRequired() =>
+            null =>
+              tracks.isEmpty ? _t('Ничего не нашлось', 'Nothing found') : null,
+            LoginRequired() => _t(
               'Чтобы искать здесь, войдите в $name в настройках.',
+              'Sign in to $name in settings to search here.',
+            ),
             StateError(:final message) => message,
-            _ =>
+            _ => _t(
               'Не ответил. Проверьте интернет и нажмите Enter в строке поиска.',
+              'No response. Check your connection and search again.',
+            ),
           };
     return SliverPadding(
       padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
@@ -247,7 +259,12 @@ class _OnlineResultsState extends State<OnlineResults> {
                       if (shown.length < tracks.length)
                         TextButton(
                           onPressed: () => setState(() => _expanded.add(name)),
-                          child: Text('Показать все: ${tracks.length}'),
+                          child: Text(
+                            _t(
+                              'Показать все: ${tracks.length}',
+                              'Show all: ${tracks.length}',
+                            ),
+                          ),
                         ),
                     ],
                   ),
@@ -276,8 +293,8 @@ class _OnlineResultsState extends State<OnlineResults> {
             track: found,
             active: true,
             tooltip: playing
-                ? 'Остановить прослушивание'
-                : 'Послушать «${found.title}»',
+                ? _t('Остановить прослушивание', 'Stop preview')
+                : _t('Послушать «${found.title}»', 'Preview “${found.title}”'),
             onPressed: () => _toggle(found),
             icon: _loading == found.id
                 ? const SizedBox.square(
@@ -310,7 +327,10 @@ class _OnlineResultsState extends State<OnlineResults> {
           const SizedBox(width: 8),
           if (widget.replacing case final old?)
             IconButton(
-              tooltip: 'Заменить на «${found.title}»',
+              tooltip: _t(
+                'Заменить на «${found.title}»',
+                'Replace with “${found.title}”',
+              ),
               onPressed: () async {
                 setState(_stop);
                 final done = await widget.music.replaceOnline(old.id, found);
@@ -321,8 +341,11 @@ class _OnlineResultsState extends State<OnlineResults> {
           else
             IconButton(
               tooltip: added
-                  ? 'Уже добавлен'
-                  : 'Добавить «${found.title}» в «${playlist.name}»',
+                  ? _t('Уже добавлен', 'Already added')
+                  : _t(
+                      'Добавить «${found.title}» в «${playlist.name}»',
+                      'Add “${found.title}” to “${playlist.name}”',
+                    ),
               onPressed: added ? null : () => _add(found),
               icon: Icon(added ? Icons.check : Icons.add),
             ),

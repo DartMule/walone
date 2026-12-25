@@ -1428,7 +1428,10 @@ class ImportCubit extends Cubit<ImportState> {
           .timeout(const Duration(seconds: 30));
       worker.check();
       if ((actual.inMilliseconds / 1000 - duration).abs() > 5) {
-        throw ImportTemporaryFailure('Получен неполный фрагмент записи.');
+        // Вместо недоступной записи VK отдаёт короткую заглушку.
+        throw remote
+            ? OnlineUnavailable('получен неполный фрагмент')
+            : ImportTemporaryFailure('Получен неполный фрагмент записи.');
       }
       await File(output).copy(target.path);
     } finally {
@@ -1527,7 +1530,13 @@ class ImportCubit extends Cubit<ImportState> {
     String ffmpeg,
   ) async {
     final online = music.repository.online;
-    final tool = await _findTool('yt-dlp', worker: worker);
+    final String tool;
+    try {
+      tool = await _findTool('yt-dlp', worker: worker);
+    } on StateError catch (error) {
+      // Без программы не найдётся ничего: трек в этом не виноват.
+      throw ImportTemporaryFailure(error.message);
+    }
     final args = await _arguments(
       ImportProvider.youtube,
       online.browser,

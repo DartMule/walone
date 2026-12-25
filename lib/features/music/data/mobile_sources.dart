@@ -141,7 +141,6 @@ class MobileSources {
             track,
             worker,
             // Поиск отдаёт адрес сразу, вместе с самой записью трека.
-            audio: (_) async => null,
             search: (query) => _searchVk(query, worker.check),
             save: (url, duration) => _save(url, duration, target, worker),
           ),
@@ -162,6 +161,8 @@ class MobileSources {
     final client = _client()..connectionTimeout = const Duration(seconds: 10);
     worker.onCancel = () => client.close(force: true);
     final probe = _audio();
+    // iOS определяет формат по имени файла, а у черновика его нет.
+    final audio = File('${target.path}.m4a');
     try {
       final request = await client.getUrl(url);
       if (source == AudioSource.youtube) {
@@ -173,11 +174,16 @@ class MobileSources {
       final response = await request.close().timeout(
         const Duration(seconds: 20),
       );
+      // Сбой сервера не значит, что записи нет.
+      if (response.statusCode == HttpStatus.tooManyRequests ||
+          response.statusCode >= 500) {
+        throw ImportTemporaryFailure('${source.label} временно не отвечает');
+      }
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {
         throw OnlineUnavailable('запись не загрузилась');
       }
-      final output = await target.open(mode: FileMode.write);
+      final output = await audio.open(mode: FileMode.write);
       try {
         var size = 0;
         await for (final data in response.timeout(
@@ -195,12 +201,13 @@ class MobileSources {
       }
       // Вместо недоступной записи VK отдаёт короткую заглушку.
       final actual = await probe
-          .load(target.path)
+          .load(audio.path)
           .timeout(const Duration(seconds: 30));
       worker.check();
       if ((actual.inMilliseconds / 1000 - duration).abs() > 5) {
         throw OnlineUnavailable('получен неполный фрагмент');
       }
+      await audio.rename(target.path);
     } on IOException {
       worker.check();
       throw ImportTemporaryFailure(
@@ -210,6 +217,7 @@ class MobileSources {
       worker.onCancel = null;
       client.close(force: true);
       await probe.dispose();
+      if (await audio.exists()) await audio.delete();
     }
   }
 

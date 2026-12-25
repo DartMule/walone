@@ -50,8 +50,11 @@ class SiteWindow implements Webview {
       unawaited(_channel.invokeMethod<void>('load', {'id': _id, 'url': url}));
 
   @override
-  Future<String?> evaluateJavaScript(String javaScript) =>
-      _channel.invokeMethod<String>('run', {'id': _id, 'code': javaScript});
+  Future<String?> evaluateJavaScript(String javaScript) => Future.any([
+    _channel.invokeMethod<String>('run', {'id': _id, 'code': javaScript}),
+    // Закрытая страница может не ответить никогда.
+    onClose.then((_) => null),
+  ]);
 
   /// Видимым окно бывает только сразу после открытия.
   @override

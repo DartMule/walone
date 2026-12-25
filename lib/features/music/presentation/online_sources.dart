@@ -10,7 +10,8 @@ import 'music_cubit.dart';
 
 /// Порядок, в котором ищется звук онлайн-треков, и вход в YouTube.
 class OnlineSourcesSettings extends StatefulWidget {
-  const OnlineSourcesSettings({super.key, this.mobile});
+  const OnlineSourcesSettings({super.key, this.mobile, this.russian = true});
+  final bool russian;
 
   /// На телефоне: свои источники и вход в VK прямо здесь.
   final MobileSources? mobile;
@@ -33,10 +34,15 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
     try {
       await _online.setSources(order: order, off: off, browser: browser);
     } catch (_) {
-      _error = 'Не удалось сохранить источники. Проверьте свободное место.';
+      _error = _t(
+        'Не удалось сохранить источники. Проверьте свободное место.',
+        'Could not save sources. Check free space.',
+      );
     }
     if (mounted) setState(() {});
   }
+
+  String _t(String ru, String en) => widget.russian ? ru : en;
 
   List<AudioSource> get _order => [
     for (final source in _online.order)
@@ -61,7 +67,7 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
     } catch (error) {
       _error = error is StateError
           ? error.message
-          : 'Не получилось. Попробуйте ещё раз.';
+          : _t('Не получилось. Попробуйте ещё раз.', 'Failed. Try again.');
     }
     if (mounted) setState(() => _busy = false);
   }
@@ -79,16 +85,22 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
     final order = _order;
     final off = _online.off.where(order.contains).toSet();
     String note(AudioSource source) => switch (source) {
-      AudioSource.soundcloud => 'Без входа. Много ремиксов и редких версий',
+      AudioSource.soundcloud => _t(
+        'Без входа. Много ремиксов и редких версий',
+        'No sign-in. Many remixes and rare versions',
+      ),
       AudioSource.vk =>
         vk
-            ? 'Вход выполнен'
+            ? _t('Вход выполнен', 'Signed in')
             : mobile == null
             ? 'Нужен вход: карточка «VK» выше'
-            : 'Нужен вход',
+            : _t('Нужен вход', 'Sign-in required'),
       AudioSource.youtube =>
         mobile != null
-            ? 'Без входа. Официальные версии песен'
+            ? _t(
+                'Без входа. Официальные версии песен',
+                'No sign-in. Official versions',
+              )
             : _online.browser == null
             ? 'Без входа часто отказывает'
             : 'Вход из ${youtubeBrowsers[_online.browser]}',
@@ -97,10 +109,16 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Text('Откуда брать звук', style: theme.textTheme.titleMedium),
+          Text(
+            _t('Откуда брать звук', 'Audio sources'),
+            style: theme.textTheme.titleMedium,
+          ),
           const SizedBox(height: 4),
           Text(
-            'Walone ищет трек сверху вниз и берёт первую подходящую запись. Перетащите, чтобы поменять порядок.',
+            _t(
+              'Walone ищет трек сверху вниз и берёт первую подходящую запись. Перетащите, чтобы поменять порядок.',
+              'Walone tries sources from top to bottom and takes the first match. Drag to reorder.',
+            ),
             style: muted,
           ),
           const SizedBox(height: 8),
@@ -159,7 +177,10 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
                       ),
                       // Клавиатуре и экранному диктору перетаскивание недоступно.
                       IconButton(
-                        tooltip: '${source.label}: искать раньше',
+                        tooltip: _t(
+                          '${source.label}: искать раньше',
+                          '${source.label}: search earlier',
+                        ),
                         onPressed: index == 0
                             ? null
                             : () => _move(index, index - 1),
@@ -167,7 +188,10 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
                       ),
                       const SizedBox(width: 8),
                       Semantics(
-                        label: 'Искать в ${source.label}',
+                        label: _t(
+                          'Искать в ${source.label}',
+                          'Search ${source.label}',
+                        ),
                         child: Switch.adaptive(
                           value: on,
                           activeTrackColor: theme.colorScheme.primary,
@@ -196,10 +220,10 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
                     : () => _login(vk ? mobile!.disconnect : mobile!.connect),
                 child: Text(
                   _busy
-                      ? 'Подождите…'
+                      ? _t('Подождите…', 'Please wait…')
                       : vk
-                      ? 'Выйти из VK'
-                      : 'Войти в VK',
+                      ? _t('Выйти из VK', 'Sign out of VK')
+                      : _t('Войти в VK', 'Sign in to VK'),
                 ),
               ),
             ),

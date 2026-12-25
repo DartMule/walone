@@ -61,7 +61,7 @@ Future<void> loadFromVk(
   OnlineAudio online,
   MusicTrack track,
   MusicProcess worker, {
-  required Future<Uri?> Function(String id) audio,
+  Future<Uri?> Function(String id)? audio,
   required Future<List<Map<String, dynamic>>> Function(String query) search,
   required Future<void> Function(Uri url, double duration) save,
 }) async {
@@ -82,7 +82,7 @@ Future<void> loadFromVk(
     }
   }
 
-  if (own != null) {
+  if (own != null && audio != null) {
     Uri? url;
     if (await saved(() async {
           url = await audio(own).timeout(wait);

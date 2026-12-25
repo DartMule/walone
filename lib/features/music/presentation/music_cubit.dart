@@ -430,16 +430,24 @@ class MusicCubit extends Cubit<MusicState> {
     );
     for (final track in library.tracks) {
       if (next[track.id] case final other?) {
+        await repository.online.moveChoice(track.id, other.id);
         await repository.online.adopt(other, [track]);
       }
     }
   });
 
-  Future<List<({MusicTrack keep, MusicTrack drop})>> findDuplicates() async =>
-      duplicateTracks(
-        repository.library.tracks,
-        lost: await repository.lostFiles(),
-      );
+  Future<List<({MusicTrack keep, MusicTrack drop})>> findDuplicates() async {
+    final pairs = duplicateTracks(
+      repository.library.tracks,
+      lost: await repository.lostFiles(),
+    );
+    // Подобранную вручную запись молча не выбрасываем.
+    return pairs.where((p) => !repository.online.hasChoice(p.drop)).toList();
+  }
+
+  /// Кому сообщить об объединённых копиях: синхронизации сервисов.
+  final onMerged =
+      <Future<void> Function(List<({MusicTrack keep, MusicTrack drop})>)>[];
 
   /// Убирает вторую копию из пары: оставшийся трек встаёт на её место во всех
   /// плейлистах. Синхронизация и импорт узнают убранную копию по той же
@@ -493,6 +501,9 @@ class MusicCubit extends Cubit<MusicState> {
     for (final pair in valid) {
       repository.online.cancel(pair.drop.id);
       await repository.online.remove(pair.drop);
+    }
+    for (final listener in onMerged) {
+      await listener(valid);
     }
     _remaining = [];
     _history = [];

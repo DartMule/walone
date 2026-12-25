@@ -31,6 +31,9 @@ abstract class WebLibrary {
   static final _open = <WebLibrary>{};
   Webview? _view;
 
+  /// Меняется при каждом закрытии: устаревшее открытие узнаёт, что оно лишнее.
+  int _turn = 0;
+
   /// Имя сервиса в интерфейсе.
   String get service;
 
@@ -66,6 +69,7 @@ abstract class WebLibrary {
   /// Открывает плеер. С [login] окно видно, пока пользователь не войдёт.
   Future<void> start({bool login = false}) async {
     stop();
+    final turn = _turn;
     if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
@@ -88,6 +92,10 @@ abstract class WebLibrary {
               denyCameraAndMicrophone: true,
             ),
           );
+    if (turn != _turn) {
+      view.close();
+      throw StateError('Окно $service закрыто');
+    }
     _view = view;
     _open.add(this);
     unawaited(
@@ -136,7 +144,8 @@ abstract class WebLibrary {
         '$service не ответил. Проверьте соединение.',
       );
     } catch (_) {
-      stop();
+      // Вместо этого окна могли уже открыть новое.
+      if (turn == _turn) stop();
       rethrow;
     }
   }
@@ -153,7 +162,8 @@ abstract class WebLibrary {
       (value as List<dynamic>).whereType<Map<String, dynamic>>().toList();
 
   /// Выполняет асинхронное выражение на странице и ждёт его результата.
-  Future<Object?> read(String expression) async {
+  /// [check] прерывает ожидание, если ответ уже не нужен.
+  Future<Object?> read(String expression, {void Function()? check}) async {
     final view = _view;
     if (view == null) throw StateError('Окно $service закрыто');
     await view.evaluateJavaScript(
@@ -164,6 +174,7 @@ abstract class WebLibrary {
     final deadline = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
+      check?.call();
       if (!identical(_view, view)) throw StateError('Окно $service закрыто');
       final result = _decode(
         await view.evaluateJavaScript('JSON.stringify(window.__waloneResult)'),
@@ -224,6 +235,7 @@ abstract class WebLibrary {
   }
 
   void stop() {
+    _turn++;
     final view = _view;
     _view = null;
     _open.remove(this);
@@ -370,7 +382,7 @@ class VkLibrary extends WebLibrary {
     void Function()? check,
   }) async {
     final found = await _queue(
-      () => read('window.$api.search(${jsonEncode(query)})'),
+      () => read('window.$api.search(${jsonEncode(query)})', check: check),
       check,
     );
     return [

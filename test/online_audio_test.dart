@@ -925,7 +925,7 @@ void main() {
     Future<void> act(Finder target) async {
       await tester.ensureVisible(target);
       await tester.tap(target);
-      for (var i = 0; i < 30; i++) {
+      for (var i = 0; i < 200; i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );

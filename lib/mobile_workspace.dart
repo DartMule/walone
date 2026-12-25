@@ -797,6 +797,7 @@ class _LibraryState extends State<_Library> {
               : CustomScrollView(
                   slivers: [
                     OnlineResults(
+                      russian: context.russian,
                       results: _found!,
                       music: music,
                       library: library,
@@ -818,23 +819,25 @@ class _LibraryState extends State<_Library> {
   }
 }
 
-void _openSources(BuildContext context, MobileSources sources) =>
-    Navigator.push<void>(
-      context,
-      MaterialPageRoute(
-        builder: (context) => Scaffold(
-          appBar: AppBar(
-            title: Text(context.text('Источники', 'Audio sources')),
-          ),
-          body: SafeArea(
-            child: ListView(
-              padding: const EdgeInsets.all(12),
-              children: [OnlineSourcesSettings(mobile: sources)],
-            ),
-          ),
+void _openSources(
+  BuildContext context,
+  MobileSources sources,
+) => Navigator.push<void>(
+  context,
+  MaterialPageRoute(
+    builder: (context) => Scaffold(
+      appBar: AppBar(title: Text(context.text('Источники', 'Audio sources'))),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(12),
+          children: [
+            OnlineSourcesSettings(mobile: sources, russian: context.russian),
+          ],
         ),
       ),
-    );
+    ),
+  ),
+);
 
 class _Player extends StatelessWidget {
   const _Player();

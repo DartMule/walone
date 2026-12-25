@@ -382,9 +382,9 @@ final _harmlessNote = RegExp(
   r'^(?:(?:feat\.?|ft\.?|featuring|with|from|music from|из|prod\.?)\s.*'
   r'|рифмы и панчи|rhymes & punches|#?nr|nzk|студийная банда|animenewmusic'
   r'|bonus track|explicit|official(?: music)?(?: audio| video)?|original mix'
-  r'|#.*|(?:19|20)\d\d'
+  r'|#(?!\s*\d).*'
   r'|.*\b[\w-]+\.(?:com|net|org|ru|su)\b.*'
-  r'|.*\b(?:ost|soundtrack)\b.*|.*\s(?:op|ed|opening|ending))$',
+  r'|.*\b(?:ost|soundtrack)\b.*|.*\s(?:op|ed))$',
 );
 
 /// Слова другой записи: приписка с любым из них остаётся частью названия.
@@ -393,7 +393,7 @@ final _otherVersion = RegExp(
   r'\b(?:re-?mix|rmx|mix|cover|live|acoustic|instrumental|sped|speed|slowed'
   r'|nightcore|bass\w*|demo|version|ver|edit|reverb|minus|karaoke|parts?|pt'
   r'|remaster\w*|extended|tv|piano|strings|orchestra\w*|intro|outro|reprise'
-  r'|full|short|rus|eng|bootleg|flip|mashup|vocal|phonk)\b'
+  r'|alternat\w*|full|short|rus|eng|bootleg|flip|mashup|vocal|phonk)\b'
   r'|ремикс|ремастер|кавер|концерт|акуст|минус|инструмент|ускорен|замедл'
   r'|верси|караоке|демо|част|русск|пианино|фортепиано',
 );
@@ -410,9 +410,12 @@ String _recordingText(String text) {
   final lower = text.toLowerCase().replaceAll('ё', 'е');
   final words = lower
       .replaceAllMapped(RegExp(r'[(\[{【]([^()\[\]{}【】]*)[)\]}】]'), drop)
-      // То же без скобок: «… feat. X», «… - from Y».
+      // То же без скобок: «… feat. X», «… - from Y». Просто «from» бывает и
+      // частью названия: «Greetings from Tokyo».
       .replaceAllMapped(
-        RegExp(r'\s(?:-\s+)?((?:feat\.|ft\.|prod\.|from\s)[^-()\[\]]*)'),
+        RegExp(
+          r'\s(?:-\s+)?((?:(?:feat|ft|prod)\.|(?<=\s-\s+)from\s)[^-()\[\]]*)',
+        ),
         drop,
       )
       .replaceAll(RegExp("['’`´]"), '')
@@ -441,6 +444,24 @@ String recordingTitle(String title, Iterable<String> artists) {
   return _recordingText(short.trim().isEmpty ? title : short);
 }
 
+/// Участники и источники из приписок. Если они названы у обеих записей и не
+/// совпали, песни разные: «Theme (from A)» и «Theme (from B)».
+Set<String> _recordingNotes(String title) => {
+  for (final match in RegExp(
+    r'(?:^|[\s(\[{【])(feat\.?|ft\.?|featuring|with|from|из)\s+([^()\[\]{}【】]+)',
+  ).allMatches(title.toLowerCase().replaceAll('ё', 'е')))
+    '${switch (match[1]) {
+      'from' => 'from',
+      'из' => 'from',
+      _ => 'feat',
+    }} ${_recordingText(match[2]!)}',
+};
+
+bool _notesClash(String a, String b) {
+  final first = _recordingNotes(a), second = _recordingNotes(b);
+  return first.isNotEmpty && second.isNotEmpty && !first.any(second.contains);
+}
+
 typedef Recording = ({String title, List<String> artists, double duration});
 
 /// Одна и та же запись. Внутри одного сервиса ([sameService]) у него уже две
@@ -449,7 +470,8 @@ typedef Recording = ({String title, List<String> artists, double duration});
 bool sameRecording(Recording a, Recording b, {required bool sameService}) {
   if ((a.duration - b.duration).abs() >= (sameService ? 2 : 3) ||
       recordingTitle(a.title, a.artists) !=
-          recordingTitle(b.title, b.artists)) {
+          recordingTitle(b.title, b.artists) ||
+      _notesClash(a.title, b.title)) {
     return false;
   }
   final first = _recordingArtists(a.artists);
@@ -480,37 +502,35 @@ List<({MusicTrack keep, MusicTrack drop})> duplicateTracks(
       : 2;
   final kept = <String, List<MusicTrack>>{};
   final pairs = <({MusicTrack keep, MusicTrack drop})>[];
+  // Копия должна совпасть со всеми, кто уже слился с тем же треком.
+  final merged = <String, List<MusicTrack>>{};
+  bool same(MusicTrack a, MusicTrack b) => sameRecording(
+    (title: a.title, artists: a.artists, duration: a.duration),
+    (title: b.title, artists: b.artists, duration: b.duration),
+    sameService: _services(a).any(_services(b).contains),
+  );
   final usable = tracks.where((t) => !lost.contains(t.id)).toList();
   for (var i = 0; i < 3; i++) {
     for (final track in usable.where((t) => rank(t) == i)) {
-      final same = kept.putIfAbsent(
+      final group = kept.putIfAbsent(
         recordingTitle(track.title, track.artists),
         () => [],
       );
       final keep = !track.online
           ? null
-          : same
+          : group
                 .where(
-                  (other) => sameRecording(
-                    (
-                      title: other.title,
-                      artists: other.artists,
-                      duration: other.duration,
-                    ),
-                    (
-                      title: track.title,
-                      artists: track.artists,
-                      duration: track.duration,
-                    ),
-                    sameService: _services(other)
-                        .any(_services(track).contains),
-                  ),
+                  (other) => [
+                    other,
+                    ...?merged[other.id],
+                  ].every((t) => same(t, track)),
                 )
                 .firstOrNull;
       if (keep == null) {
-        same.add(track);
+        group.add(track);
       } else {
         pairs.add((keep: keep, drop: track));
+        (merged[keep.id] ??= []).add(track);
       }
     }
   }

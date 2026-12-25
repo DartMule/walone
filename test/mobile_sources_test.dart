@@ -121,10 +121,11 @@ class _Soundcloud extends SoundcloudAudio {
 
 /// Отдаёт длительность вместо звука: её читает FakeAudio.
 class _Client implements HttpClient {
-  _Client(this.body);
+  _Client(this.body, this.status);
   final String body;
+  final int status;
   @override
-  Future<HttpClientRequest> getUrl(Uri url) async => _Request(body);
+  Future<HttpClientRequest> getUrl(Uri url) async => _Request(body, status);
   @override
   void close({bool force = false}) {}
   @override
@@ -132,20 +133,22 @@ class _Client implements HttpClient {
 }
 
 class _Request implements HttpClientRequest {
-  _Request(this.body);
+  _Request(this.body, this.status);
   final String body;
+  final int status;
   @override
   final _Headers headers = _Headers();
   @override
-  Future<HttpClientResponse> close() async => _Response(body);
+  Future<HttpClientResponse> close() async => _Response(body, status);
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
 
 class _Response extends StreamView<List<int>> implements HttpClientResponse {
-  _Response(String body) : super(Stream.value(utf8.encode(body)));
+  _Response(String body, [this.statusCode = 200])
+    : super(Stream.value(utf8.encode(body)));
   @override
-  int get statusCode => 200;
+  final int statusCode;
   @override
   dynamic noSuchMethod(Invocation invocation) => null;
 }
@@ -156,6 +159,7 @@ void main() {
   late _Vk vk;
   late OnlineAudio online;
   var body = '200';
+  var status = 200;
   var catalog = <MusicTrack>[];
   late _Youtube youtube;
   final track = MusicTrack.online(
@@ -178,13 +182,14 @@ void main() {
     vk: vk,
     soundcloud: _Soundcloud(),
     youtube: YoutubeAudio(client: () => youtube, search: (_) async => catalog),
-    client: () => _Client(body),
+    client: () => _Client(body, status),
   );
   setUp(() async {
     root = await Directory.systemTemp.createTemp('walone-sources-');
     vk = _Vk(root);
     online = OnlineAudio(Directory(p.join(root.path, 'Online')));
     body = '200';
+    status = 200;
     catalog = [];
     youtube = _Youtube();
   });
@@ -260,6 +265,20 @@ void main() {
     expect(youtube.asked, hasLength(3));
   });
 
+  test('Сбой сервера не объявляет трек ненайденным', () async {
+    final sources = create();
+    await sources.initialize();
+    await sources.connect();
+    vk.rows = [row('1_1')];
+    status = 503;
+    await expectLater(
+      online.fetch(track),
+      throwsA(isA<ImportTemporaryFailure>()),
+    );
+    expect(online.missing.value, isEmpty);
+    expect(online.directory.listSync(), isEmpty, reason: 'Без черновиков');
+  });
+
   test('Завершённый вход выключает VK до нового входа', () async {
     final sources = create();
     await sources.initialize();
@@ -297,6 +316,15 @@ void main() {
       (_) {},
     );
     await window.onClose.timeout(const Duration(seconds: 1));
+    // Страница, закрытая во время запроса, может не ответить никогда.
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) => Completer<Object?>().future,
+    );
+    expect(
+      await window.evaluateJavaScript('1').timeout(const Duration(seconds: 1)),
+      isNull,
+    );
     expect(calls, ['open', 'run']);
   });
 
@@ -342,11 +370,11 @@ void main() {
     expect(find.text('YouTube'), findsOneWidget);
     expect(find.text('Вход в YouTube'), findsNothing);
     await tester.runAsync(() async {
-      await tester.tap(find.text('Войти в VK'));
+      await tester.tap(find.text('Sign in to VK'));
       await Future<void>.delayed(const Duration(milliseconds: 200));
     });
     await tester.pumpAndSettle();
-    expect(find.text('Выйти из VK'), findsOneWidget);
+    expect(find.text('Sign out of VK'), findsOneWidget);
     await tester.pageBack();
     await tester.pumpAndSettle();
 
@@ -367,7 +395,7 @@ void main() {
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Другое'), findsOneWidget);
     await tester.runAsync(() async {
-      await tester.tap(find.byTooltip(RegExp('Добавить «Другое»')));
+      await tester.tap(find.byTooltip(RegExp('Add “Другое”')));
       await Future<void>.delayed(const Duration(milliseconds: 300));
     });
     expect(

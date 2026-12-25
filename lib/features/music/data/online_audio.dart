@@ -52,6 +52,17 @@ class OnlineAudio {
     return _save();
   }
 
+  /// Пользователь сам подобрал треку другую запись.
+  bool hasChoice(MusicTrack track) => _chosen.containsKey(track.id);
+
+  /// Трек получил новый ID: выбор записи переходит к нему.
+  Future<void> moveChoice(String from, String to) async {
+    final key = _chosen[from];
+    if (key == null) return;
+    _chosen = {..._chosen, to: key}..remove(from);
+    await _save();
+  }
+
   /// ID записи сервиса, которую означает трек.
   String? ownID(MusicTrack track, AudioSource source) {
     final key = _chosen[track.id] ?? track.sourceID!;
