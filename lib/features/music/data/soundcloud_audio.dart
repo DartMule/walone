@@ -34,7 +34,11 @@ class SoundcloudAudio {
         'limit': '20',
       });
       final matches = rankedSpotifyMatches(song, soundcloudRows(found));
-      for (final match in matches.take(3)) {
+      // Защищённые записи не должны занимать попытки у открытых копий.
+      final open = matches.where(
+        (m) => soundcloudFormats(m['media']).isNotEmpty,
+      );
+      for (final match in open.take(3)) {
         for (final format in soundcloudFormats(match['media'])) {
           worker.check();
           try {
@@ -50,7 +54,9 @@ class SoundcloudAudio {
       throw OnlineUnavailable(
         matches.isEmpty
             ? '«${track.title}»: на SoundCloud нет полной записи.'
-            : '«${track.title}»: SoundCloud не отдаёт эту запись.',
+            : open.isEmpty
+            ? '«${track.title}»: на SoundCloud запись защищена, другой полной копии нет. Скачайте трек на компьютере и синхронизируйте.'
+            : '«${track.title}»: запись не загрузилась. Повторите позже.',
       );
     } catch (error) {
       worker.check();

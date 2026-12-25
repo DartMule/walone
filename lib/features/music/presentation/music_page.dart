@@ -1242,30 +1242,21 @@ class _MusicControls extends StatelessWidget {
     final cubit = context.read<MusicCubit>();
     final library = state.library;
     final track = library.track(library.trackID);
-    final scheme = Theme.of(context).colorScheme;
     final previous = IconButton(
       tooltip: 'Предыдущий трек',
       onPressed: track == null ? null : cubit.previous,
       icon: const Icon(Icons.skip_previous),
     );
-    final play = IconButton(
+    final play = PlayKey(
+      size: compact ? 36 : 44,
+      playing: state.active,
+      loading: state.loading,
       tooltip: state.active ? 'Пауза музыки' : 'Воспроизвести музыку',
       onPressed: library.tracks.isEmpty
           ? null
           : state.active
           ? cubit.pause
           : cubit.play,
-      style: IconButton.styleFrom(
-        backgroundColor: compact
-            ? scheme.onSurface.withValues(alpha: 0.10)
-            : scheme.onSurface,
-        foregroundColor: compact ? scheme.onSurface : scheme.surface,
-        fixedSize: compact ? null : const Size.square(40),
-      ),
-      icon: Icon(
-        state.active ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        size: compact ? 20 : 24,
-      ),
     );
     final next = IconButton(
       tooltip: 'Следующий трек',
@@ -1307,18 +1298,22 @@ class _MusicControls extends StatelessWidget {
 
 /// Перемотка со временем: слева прошло, справа длительность.
 class _MusicSeek extends StatelessWidget {
-  const _MusicSeek({required this.track});
+  const _MusicSeek({required this.track, required this.loading});
   final MusicTrack? track;
+  final bool loading;
 
   @override
   Widget build(BuildContext context) {
     final track = this.track;
     return Row(
       children: [
-        _MusicPosition(
-          builder: (context, position) =>
-              TrackTime(track == null ? 0 : position),
-        ),
+        if (loading)
+          Text('Загружаем…', style: Theme.of(context).textTheme.bodySmall)
+        else
+          _MusicPosition(
+            builder: (context, position) =>
+                TrackTime(track == null ? 0 : position),
+          ),
         const SizedBox(width: 8),
         Expanded(
           child: _MusicPosition(
@@ -1352,7 +1347,10 @@ class MusicTransport extends StatelessWidget {
     builder: (context, state) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _MusicSeek(track: state.library.track(state.library.trackID)),
+        _MusicSeek(
+          track: state.library.track(state.library.trackID),
+          loading: state.loading,
+        ),
         const SizedBox(height: 8),
         _MusicControls(state: state),
         const SizedBox(height: 8),
@@ -1471,7 +1469,9 @@ class MusicPlayerBar extends StatelessWidget {
                 children: [
                   _MusicPosition(
                     builder: (context, position) => Text(
-                      timeLabel(track == null ? 0 : position),
+                      state.loading
+                          ? 'Загружаем…'
+                          : timeLabel(track == null ? 0 : position),
                       style: Theme.of(context).textTheme.labelSmall,
                     ),
                   ),
@@ -1524,7 +1524,7 @@ class MusicPlayerBar extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  _MusicSeek(track: track),
+                  _MusicSeek(track: track, loading: state.loading),
                 ],
               ),
             ),

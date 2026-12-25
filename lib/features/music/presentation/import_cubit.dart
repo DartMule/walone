@@ -1502,10 +1502,10 @@ class ImportCubit extends Cubit<ImportState> {
         throw failure!;
       }
       throw OnlineUnavailable(
-        found
+        failure is YoutubeAccessRequired
+            ? '«${track.title}»: на SoundCloud нет доступной полной записи, а YouTube требует вход. Попробуйте «Найти другую запись…» или импорт по ссылке YouTube.'
+            : found
             ? '«${track.title}»: запись найдена, но не загрузилась. Повторите позже.'
-            : failure is YoutubeAccessRequired
-            ? '«${track.title}»: на SoundCloud нет полной записи, а YouTube требует проверку «не бот». Повторите позже или импортируйте трек по ссылке YouTube.'
             : failure is StateError
             ? '«${track.title}»: на SoundCloud нет полной записи. ${failure.message}'
             : '«${track.title}»: подходящая запись не найдена на SoundCloud и YouTube.',

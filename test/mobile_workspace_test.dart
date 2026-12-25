@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -94,7 +95,22 @@ void main() {
     final session = (await tester.runAsync(
       () async => PlaybackSession(root, audio: FakeAudio.new),
     ))!;
-    addTearDown(session.close);
+    var closed = false;
+    addTearDown(() async {
+      if (!closed) await session.close();
+    });
+    // Нажатия сохраняют выбор в базу: чередуем настоящее и тестовое время.
+    Future<void> saved(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+      await tester.pumpAndSettle();
+    }
+
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 720);
     addTearDown(tester.view.reset);
@@ -171,7 +187,7 @@ void main() {
     await tester.pumpAndSettle();
     expect(session.sleep.state, isNull);
     for (final (tab, label) in [
-      ('Музыка', 'Добавить файлы'),
+      ('Музыка', '1 трек'),
       ('Звуки', 'Дождь'),
       ('Таймер', 'Старт'),
     ]) {
@@ -193,7 +209,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Музыка'));
     await tester.pumpAndSettle();
-    expect(find.text('Добавить файлы'), findsOneWidget);
+    expect(find.text('1 трек'), findsOneWidget);
     await tester.runAsync(() async {
       await session.music.savePlaylist('Новый список');
       await session.music.addToPlaylist({
@@ -201,7 +217,16 @@ void main() {
       }, session.music.state.library.selectedID!);
     });
     await tester.pumpAndSettle();
+    // Плитка в ленте и заголовок открытого плейлиста.
+    expect(find.text('Новый список'), findsNWidgets(2));
+    await tester.tap(find.text('Все треки'));
+    await tester.pumpAndSettle();
+    await saved(() => session.music.state.library.selectedID == allMusicID);
     expect(find.text('Новый список'), findsOneWidget);
+    await tester.tap(find.text('Новый список'));
+    await tester.pumpAndSettle();
+    await saved(() => session.music.state.library.selectedID != allMusicID);
+    expect(find.text('Новый список'), findsNWidgets(2));
     expect(find.text('Sunrise'), findsWidgets);
     await tester.tap(find.byTooltip('Обмен плейлистами'));
     await tester.pumpAndSettle();
@@ -214,10 +239,12 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Плейлисты'));
     await tester.pumpAndSettle();
+    expect(find.text('Добавить файлы'), findsOneWidget);
     expect(find.text('Удалить плейлист'), findsOneWidget);
     await tester.tapAt(const Offset(10, 10));
     await tester.pumpAndSettle();
     await tester.pumpWidget(const SizedBox.shrink());
-    await tester.runAsync(session.close);
+    unawaited(session.close().whenComplete(() => closed = true));
+    await saved(() => closed);
   });
 }

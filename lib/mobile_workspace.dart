@@ -10,6 +10,7 @@ import 'package:flutter/services.dart' show StandardMessageCodec;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
+import 'core/design_system.dart';
 import 'features/atmosphere/domain/atmosphere.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/music/data/shared_audio.dart';
@@ -17,6 +18,8 @@ import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/playlist_exchange.dart';
+import 'features/music/presentation/playlist_shelf.dart';
+import 'features/music/presentation/track_cover.dart';
 import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/presentation/android_timer_controls.dart';
@@ -428,31 +431,64 @@ class _Library extends StatelessWidget {
     final saved = library.isSavedPlaylist(library.selectedID);
     final playlist = saved ? library.selectedID! : allMusicID;
     final tracks = saved ? library.tracksIn(playlist) : library.tracks;
+    final colors = Theme.of(context).colorScheme;
+    final text = Theme.of(context).textTheme;
+    final covers = music.repository.covers;
+    final byID = {for (final t in library.tracks) t.id: t};
     final actions = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
+        if (library.playlists.isNotEmpty)
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                for (final (id, name, items) in [
+                  (
+                    allMusicID,
+                    context.text('Все треки', 'All tracks'),
+                    library.tracks,
+                  ),
+                  for (final p in library.playlists)
+                    (p.id, p.name, [for (final id in p.trackIDs) byID[id]!]),
+                ])
+                  _PlaylistTile(
+                    name: name,
+                    selected: id == playlist,
+                    cover: PlaylistCover(
+                      covers: covers,
+                      tracks: items,
+                      size: 92,
+                    ),
+                    onTap: busy ? null : () => music.select(id),
+                  ),
+              ],
+            ),
+          ),
         Row(
           children: [
             Expanded(
-              child: DropdownButton<String>(
-                value: playlist,
-                isExpanded: true,
-                items: [
-                  DropdownMenuItem(
-                    value: allMusicID,
-                    child: Text(context.text('Все треки', 'All tracks')),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    saved
+                        ? library.playlist(playlist)!.name
+                        : context.text('Все треки', 'All tracks'),
+                    key: const ValueKey('playlist-title'),
+                    style: text.titleLarge,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
                   ),
-                  for (final list in library.playlists)
-                    DropdownMenuItem(
-                      value: list.id,
-                      child: Text(list.name, overflow: TextOverflow.ellipsis),
+                  Text(
+                    context.text(
+                      trackCount(tracks.length),
+                      'Tracks — ${tracks.length}',
                     ),
+                    style: text.bodySmall,
+                  ),
                 ],
-                onChanged: busy
-                    ? null
-                    : (id) {
-                        if (id != null) music.select(id);
-                      },
               ),
             ),
             IconButton(
@@ -471,6 +507,10 @@ class _Library extends StatelessWidget {
               icon: const Icon(Icons.playlist_add),
               tooltip: context.text('Плейлисты', 'Playlists'),
               itemBuilder: (_) => [
+                PopupMenuItem(
+                  value: 'files',
+                  child: Text(context.text('Добавить файлы', 'Add files')),
+                ),
                 PopupMenuItem(
                   value: 'create',
                   child: Text(
@@ -491,7 +531,9 @@ class _Library extends StatelessWidget {
                   ),
               ],
               onSelected: (action) async {
-                if (action == 'delete') {
+                if (action == 'files') {
+                  await _add(context);
+                } else if (action == 'delete') {
                   if (await _confirm(
                     context,
                     context.text(
@@ -517,30 +559,76 @@ class _Library extends StatelessWidget {
             ),
           ],
         ),
-        FilledButton.icon(
-          onPressed: busy ? null : () => _add(context),
-          icon: const Icon(Icons.add),
-          label: Text(context.text('Добавить файлы', 'Add files')),
-        ),
+        if (library.tracks.isEmpty)
+          FilledButton.icon(
+            onPressed: busy ? null : () => _add(context),
+            icon: const Icon(Icons.add),
+            label: Text(context.text('Добавить файлы', 'Add files')),
+          ),
         if (busy) const LinearProgressIndicator(),
-        if (error != null) Text(error),
+        if (error != null)
+          Container(
+            width: double.infinity,
+            margin: const EdgeInsets.only(top: 8),
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: colors.surfaceContainerHigh,
+              borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
+            ),
+            child: Text(error),
+          ),
       ],
     );
     final list = ListView.builder(
       itemCount: tracks.length,
       itemBuilder: (context, i) {
         final track = tracks[i];
+        final current = selected == track.id;
         return ListTile(
-          selected: selected == track.id,
-          leading: Icon(
-            selected == track.id ? Icons.graphic_eq : Icons.music_note_outlined,
+          selected: current,
+          selectedTileColor: colors.primaryContainer,
+          selectedColor: colors.onPrimaryContainer,
+          contentPadding: const EdgeInsets.only(left: 12, right: 4),
+          horizontalTitleGap: 12,
+          leading: TrackCover(
+            covers: covers,
+            track: track,
+            size: 48,
+            radius: 8,
+            overlay: (covered) => current
+                ? ColoredBox(
+                    color: covered ? Colors.black54 : Colors.transparent,
+                    child: Icon(
+                      Icons.graphic_eq,
+                      color: covered ? Colors.white : colors.primary,
+                    ),
+                  )
+                : covered
+                ? const SizedBox.shrink()
+                : const Icon(Icons.music_note_rounded),
           ),
           title: Text(
             track.title,
-            maxLines: 2,
+            maxLines: 1,
             overflow: TextOverflow.ellipsis,
+            style: const TextStyle(
+              fontSize: 15,
+              fontWeight: FontWeight.w500,
+              letterSpacing: 0,
+            ),
           ),
-          subtitle: track.artist.isEmpty ? null : Text(track.artist),
+          subtitle: track.artist.isEmpty
+              ? null
+              : Text(
+                  track.artist,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 13,
+                    letterSpacing: 0,
+                    color: colors.onSurfaceVariant,
+                  ),
+                ),
           onTap: () => music.play(trackID: track.id, playlistID: playlist),
           trailing: PopupMenuButton<String>(
             enabled: !busy,
@@ -643,36 +731,133 @@ class _Player extends StatelessWidget {
       ),
     );
     if (track == null) return const SizedBox.shrink();
-    return Material(
-      color: Theme.of(context).colorScheme.primaryContainer,
-      child: ListTile(
-        onTap: () => _openPlayer(context),
-        leading: loading
-            ? SizedBox.square(
-                dimension: 24,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  semanticsLabel: context.text('Загрузка', 'Loading'),
+    final colors = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      child: Material(
+        color: colors.surfaceContainerHigh,
+        borderRadius: BorderRadius.circular(WaloneDesign.playerRadius),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          onTap: () => _openPlayer(context),
+          child: Padding(
+            padding: const EdgeInsets.all(8),
+            child: Row(
+              children: [
+                TrackCover(
+                  key: ValueKey(track.id),
+                  covers: music.repository.covers,
+                  track: track,
+                  size: 48,
+                  radius: 10,
                 ),
-              )
-            : const Icon(Icons.expand_less),
-        title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
-        trailing: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            IconButton(
-              onPressed: playing ? music.pause : music.play,
-              icon: Icon(playing ? Icons.pause : Icons.play_arrow),
-              tooltip: playing
-                  ? context.text('Пауза', 'Pause')
-                  : context.text('Воспроизвести', 'Play'),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        track.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      if (loading || track.artist.isNotEmpty)
+                        Text(
+                          loading
+                              ? context.text('Загружаем…', 'Loading…')
+                              : track.artist,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: Theme.of(context).textTheme.bodySmall,
+                        ),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                PlayKey(
+                  size: 48,
+                  playing: playing,
+                  loading: loading,
+                  tooltip: playing
+                      ? context.text('Пауза', 'Pause')
+                      : context.text('Воспроизвести', 'Play'),
+                  onPressed: playing ? music.pause : music.play,
+                ),
+                IconButton(
+                  onPressed: music.next,
+                  icon: const Icon(Icons.skip_next_rounded, size: 28),
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  tooltip: context.text('Далее', 'Next'),
+                ),
+              ],
             ),
-            IconButton(
-              onPressed: music.next,
-              icon: const Icon(Icons.skip_next),
-              tooltip: context.text('Далее', 'Next'),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _PlaylistTile extends StatelessWidget {
+  const _PlaylistTile({
+    required this.name,
+    required this.selected,
+    required this.cover,
+    required this.onTap,
+  });
+  final String name;
+  final bool selected;
+  final Widget cover;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Semantics(
+      button: true,
+      selected: selected,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
+        child: Padding(
+          padding: const EdgeInsets.only(right: 8, bottom: 8),
+          child: SizedBox(
+            width: 100,
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(2),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(
+                      width: 2,
+                      color: selected
+                          ? theme.colorScheme.primary
+                          : Colors.transparent,
+                    ),
+                  ),
+                  child: cover,
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(4, 4, 4, 0),
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: selected ? theme.colorScheme.onSurface : null,
+                      fontWeight: selected ? FontWeight.w600 : null,
+                    ),
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
