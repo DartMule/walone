@@ -10,6 +10,7 @@ import '../../../core/audio.dart';
 import '../../../core/storage.dart';
 import '../data/music_repository.dart';
 import '../data/music_waveform.dart';
+import '../data/online_audio.dart';
 import '../data/playlist_offer.dart';
 import '../domain/music.dart';
 import '../domain/library_replica.dart';
@@ -101,7 +102,7 @@ class MusicCubit extends Cubit<MusicState> {
 
   void _syncVisualization(MusicState next) {
     final track = next.library.track(next.library.trackID);
-    final path = track == null ? null : repository.pathFor(track);
+    final path = track == null ? null : repository.audioPath(track);
     if (path != _waveformPath) {
       _waveform?.cancel();
       _waveform = null;
@@ -144,6 +145,11 @@ class MusicCubit extends Cubit<MusicState> {
   Timer? _timer;
   Future<void> _tail = Future.value();
   String? _loaded;
+  String? _fetching;
+  int _fetchRevision = 0;
+  // Очередь сама дошла до трека: ненайденные записи можно пропустить.
+  bool _advanced = false;
+  int _skipped = 0;
   bool _playing = false;
   bool _intent = false;
   // Общая пауза сохраняет намерение воспроизвести трек.
@@ -179,7 +185,11 @@ class MusicCubit extends Cubit<MusicState> {
               : repository.library.copyWith(volume: _pendingVolume),
           playing: _playing,
           position: _position,
-          loading: loading,
+          loading:
+              loading ||
+              _intent &&
+                  _fetching != null &&
+                  _fetching == repository.library.trackID,
           importing: _importing,
           error: _error ?? _storageError,
         ),
@@ -432,9 +442,10 @@ class MusicCubit extends Cubit<MusicState> {
         final staged = verified[track.id];
         if (staged != null) {
           await staged.rename(target);
-        } else if (unavailable.contains(track.id) ||
-            await FileSystemEntity.type(target, followLinks: false) !=
-                FileSystemEntityType.file) {
+        } else if (!track.online &&
+            (unavailable.contains(track.id) ||
+                await FileSystemEntity.type(target, followLinks: false) !=
+                    FileSystemEntityType.file)) {
           missing++;
         }
       }
@@ -718,7 +729,11 @@ class MusicCubit extends Cubit<MusicState> {
         _storageError != null ||
         track == null ||
         !point.fits(track) ||
-        !await repository.matches(File(repository.pathFor(track)), track.id)) {
+        !track.online &&
+            !await repository.matches(
+              File(repository.pathFor(track)),
+              track.id,
+            )) {
       throw StateError('Track unavailable');
     }
     final playlist = library.playlist(library.playingID);
@@ -738,6 +753,7 @@ class MusicCubit extends Cubit<MusicState> {
     _remaining = [];
     _history = [];
     _position = point.seconds;
+    _advanced = false;
     _intent = true;
     await _start();
   });
@@ -797,6 +813,7 @@ class MusicCubit extends Cubit<MusicState> {
       );
       _position = 0;
     }
+    _advanced = false;
     _intent = true;
     await _start();
   });
@@ -804,11 +821,17 @@ class MusicCubit extends Cubit<MusicState> {
     final library = repository.library;
     final track = library.track(library.trackID);
     if (!_allowed || !_intent || track == null) return;
+    if (track.online &&
+        _loaded != track.id &&
+        !await repository.online.ready(track)) {
+      _fetch(track);
+      return;
+    }
     try {
       if (_loaded != track.id) {
         final position = _position;
         _publish(loading: true);
-        await _audio.load(repository.pathFor(track));
+        await _audio.load(repository.audioPath(track));
         _loaded = track.id;
         await _output?.seek(
           Duration(
@@ -827,6 +850,51 @@ class MusicCubit extends Cubit<MusicState> {
       _loaded = null;
       rethrow;
     }
+    _skipped = 0;
+    _prefetch(track);
+  }
+
+  // Загрузка идёт вне очереди операций: пауза и переключение не ждут сеть.
+  void _fetch(MusicTrack track) {
+    if (_fetching == track.id) return;
+    repository.online.keepOnly({track.id});
+    _fetching = track.id;
+    final revision = ++_fetchRevision;
+    unawaited(() async {
+      Object? failure;
+      try {
+        await repository.online.fetch(track);
+      } catch (error) {
+        failure = error;
+      }
+      if (isClosed || revision != _fetchRevision) return;
+      await _run(() async {
+        if (revision != _fetchRevision) return;
+        _fetching = null;
+        if (!_intent || repository.library.trackID != track.id) return;
+        if (failure == null) return _start();
+        if (failure is OnlineUnavailable &&
+            _advanced &&
+            _skipped < 3 &&
+            repository.library.repeatMode != MusicRepeat.track) {
+          _skipped++;
+          return _next(automatic: true, unavailable: true);
+        }
+        _intent = false;
+        throw failure is StateError ? failure.message : failure;
+      });
+    }());
+  }
+
+  void _prefetch(MusicTrack current) {
+    final id = playbackQueue.elementAtOrNull(1);
+    final next = repository.library.track(id);
+    repository.online.keepOnly({current.id, ?id});
+    if (next == null || !next.online) return;
+    unawaited(
+      // Ошибку покажет сам трек, когда до него дойдёт очередь.
+      repository.online.fetch(next).catchError((Object _) {}),
+    );
   }
 
   Future<void> _savePosition() async {
@@ -930,13 +998,14 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   Future<void> next() => _run(() => _next());
-  Future<void> _next({bool automatic = false}) async {
+  Future<void> _next({bool automatic = false, bool unavailable = false}) async {
+    _advanced = automatic;
     final library = repository.library;
     final ids = library.playlist(library.playingID)?.trackIDs ?? [];
     final index = ids.indexOf(library.trackID ?? '');
     if (index < 0) return;
     _playing = false;
-    if (automatic && (onTrackEnd?.call() ?? false)) {
+    if (automatic && !unavailable && (onTrackEnd?.call() ?? false)) {
       _intent = false;
       _position = 0;
       await _output?.pause();
@@ -997,6 +1066,8 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> _reset() async {
     await _output?.stop();
+    _fetching = null;
+    _fetchRevision++;
     _loaded = null;
     _playing = false;
     _intent = false;
@@ -1006,6 +1077,8 @@ class MusicCubit extends Cubit<MusicState> {
   @override
   Future<void> close() async {
     _timer?.cancel();
+    _fetching = null;
+    _fetchRevision++;
     await _tail;
     _visualizationTimer?.cancel();
     _waveform?.cancel();

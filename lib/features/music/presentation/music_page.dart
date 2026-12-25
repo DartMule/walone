@@ -440,6 +440,31 @@ class MusicPageState extends State<MusicPage> {
                             icon: const Icon(Icons.link),
                             label: const Text('Импорт по ссылке'),
                           ),
+                          Tooltip(
+                            message: 'Список треков Spotify из Exportify. Треки играют онлайн, файлы не сохраняются.',
+                            child: OutlinedButton.icon(
+                              onPressed: state.importing
+                                  ? null
+                                  : () async {
+                                      final file = await openFile(
+                                        acceptedTypeGroups: const [
+                                          XTypeGroup(
+                                            label: 'Список треков',
+                                            extensions: ['csv'],
+                                          ),
+                                        ],
+                                      );
+                                      if (file != null) {
+                                        await importer.importTrackList(
+                                          file.path,
+                                          chooseArtist: _chooseArtist,
+                                        );
+                                      }
+                                    },
+                              icon: const Icon(Icons.cloud_queue),
+                              label: const Text('Импорт CSV'),
+                            ),
+                          ),
                           OutlinedButton.icon(
                             onPressed: state.importing
                                 ? null
@@ -704,6 +729,19 @@ class MusicTrackTile extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
+            if (track.online)
+              Padding(
+                padding: const EdgeInsets.only(right: 8),
+                child: Tooltip(
+                  message: 'Онлайн-трек: файл не хранится в медиатеке',
+                  child: current && state.loading
+                      ? const SizedBox.square(
+                          dimension: 16,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.cloud_queue, size: 16),
+                ),
+              ),
             Text(timeLabel(track.duration)),
             if (reorderable)
               ReorderableDragStartListener(
@@ -735,7 +773,7 @@ class MusicTrackTile extends StatelessWidget {
                   value: 'edit',
                   child: Text('Изменить название и исполнителя…'),
                 ),
-                if (state.library.isSavedPlaylist(playlist.id))
+                if (!track.online && state.library.isSavedPlaylist(playlist.id))
                   DesktopMenuItem(
                     value: 'split',
                     label: 'Разделить на треки…',

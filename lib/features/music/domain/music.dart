@@ -1,3 +1,7 @@
+import 'dart:convert';
+
+import 'package:crypto/crypto.dart';
+
 import '../../../core/storage.dart';
 
 const _keep = Object();
@@ -48,6 +52,27 @@ class MusicTrack {
     String artist = '',
     List<String>? artists,
   }) : artists = List.unmodifiable(cleanArtistNames(artists ?? [artist]));
+
+  /// Запись без файла в медиатеке: аудио находит и временно хранит OnlineAudio.
+  /// Формат базы и обмена не меняется, для старых версий это трек без аудио.
+  factory MusicTrack.online({
+    required String key,
+    required String title,
+    required List<String> artists,
+    required double duration,
+  }) {
+    final sourceID = 'online:$key';
+    final id = sha256.convert(utf8.encode(sourceID)).toString();
+    return MusicTrack(
+      id: id,
+      title: title,
+      filename: '$id.m4a',
+      duration: duration,
+      sourceID: sourceID,
+      artists: artists,
+    );
+  }
+  bool get online => sourceID?.startsWith('online:') ?? false;
   final String id;
   final String title;
   final String filename;
