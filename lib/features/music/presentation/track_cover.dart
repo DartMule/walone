@@ -15,10 +15,12 @@ class TrackCover extends StatefulWidget {
     required this.size,
     this.overlay,
     this.pixels,
+    this.radius,
   });
 
   /// Точек по высоте, если размер на экране для чёткости не важен.
   final int? pixels;
+  final double? radius;
   final TrackCovers covers;
   final MusicTrack? track;
   final double size;
@@ -33,6 +35,7 @@ class TrackCover extends StatefulWidget {
 class _TrackCoverState extends State<TrackCover> {
   MusicTrack? _requested;
   File? _file;
+  bool _loading = false;
 
   @override
   void initState() {
@@ -43,9 +46,11 @@ class _TrackCoverState extends State<TrackCover> {
   @override
   void didUpdateWidget(TrackCover old) {
     super.didUpdateWidget(old);
-    if (old.track?.id == widget.track?.id) return;
+    // После сбоя сети обложка запрашивается снова при обновлении виджета.
+    final same = old.track?.id == widget.track?.id;
+    if (same && (_file != null || _loading)) return;
     _release();
-    _file = null;
+    if (!same) _file = null;
     unawaited(_load());
   }
 
@@ -64,14 +69,17 @@ class _TrackCoverState extends State<TrackCover> {
     final track = widget.track;
     if (track == null || TrackCovers.source(track) == null) return;
     _requested = track;
+    _loading = true;
     void show(File? file) {
       if (mounted && _requested == track && file != null) {
         setState(() => _file = file);
       }
     }
 
-    show(await widget.covers.request(track));
+    final file = await widget.covers.request(track);
     if (!mounted || _requested != track) return;
+    _loading = false;
+    show(file);
     if (widget.pixels == null && widget.size > 100) {
       show(await widget.covers.request(track, large: true));
       widget.covers.release(track);
@@ -93,7 +101,9 @@ class _TrackCoverState extends State<TrackCover> {
     return SizedBox.square(
       dimension: widget.size,
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(widget.size >= 64 ? 8 : 5),
+        borderRadius: BorderRadius.circular(
+          widget.radius ?? (widget.size >= 64 ? 8 : 5),
+        ),
         child: ColoredBox(
           color: scheme.onSurface.withValues(alpha: 0.08),
           child: Stack(

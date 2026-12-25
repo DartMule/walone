@@ -241,8 +241,7 @@ class _OnlineResultsState extends State<OnlineResults> {
                   )
                 : Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
           ),
-          const SizedBox(width: 4),
-          const SizedBox(width: 8),
+          const SizedBox(width: 12),
           Expanded(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,

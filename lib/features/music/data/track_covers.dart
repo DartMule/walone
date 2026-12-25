@@ -93,7 +93,7 @@ class TrackCovers {
       }
       await directory.create(recursive: true);
       final draft = File('${file.path}.part');
-      await draft.writeAsBytes(bytes);
+      await draft.writeAsBytes(bytes, flush: true);
       return await draft.rename(file.path);
     } finally {
       // Последние запросы первыми: они ближе к тому, что видно сейчас.
@@ -153,7 +153,16 @@ class TrackCovers {
           );
         }
       }
-      return await _get(client, image);
+      try {
+        return await _get(client, image);
+      } on HttpException {
+        // Самый большой кадр есть не у каждого ролика.
+        if (key.spotify || !large) rethrow;
+        return await _get(
+          client,
+          Uri.https('i.ytimg.com', '/vi/${key.id}/hq720.jpg'),
+        );
+      }
     } finally {
       client.close(force: true);
     }

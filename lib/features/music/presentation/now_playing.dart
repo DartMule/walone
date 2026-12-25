@@ -44,13 +44,34 @@ class NowPlaying extends StatelessWidget {
           onSurface: Colors.white,
           onSurfaceVariant: Colors.white70,
         ),
+        // Готовые стили темы не следуют за изменённой схемой цветов.
+        textTheme: dark.textTheme.apply(
+          bodyColor: Colors.white,
+          displayColor: Colors.white,
+        ),
+        iconButtonTheme: IconButtonThemeData(
+          style: dark.iconButtonTheme.style?.copyWith(
+            foregroundColor: WidgetStateProperty.resolveWith(
+              (states) => states.contains(WidgetState.disabled)
+                  ? Colors.white38
+                  : states.contains(WidgetState.selected)
+                  ? Colors.white
+                  : Colors.white70,
+            ),
+            backgroundColor: WidgetStateProperty.resolveWith(
+              (states) =>
+                  states.contains(WidgetState.selected) ? Colors.white24 : null,
+            ),
+          ),
+        ),
       ),
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): () =>
               Navigator.maybePop(context),
         },
-        child: Focus(
+        // Область, а не узел: Escape работает и после нажатия на ползунок.
+        child: FocusScope(
           autofocus: true,
           child: Scaffold(
             backgroundColor: Colors.black,
@@ -90,7 +111,7 @@ class NowPlaying extends StatelessWidget {
                 (WaloneGlassHost.maybeOf(context)?.windowVisible ?? true),
           ),
         ),
-        const ColoredBox(color: Color(0x73000000)),
+        const ColoredBox(color: Color(0x99000000)),
         SafeArea(
           child: LayoutBuilder(
             builder: (context, constraints) {
@@ -153,7 +174,7 @@ class NowPlaying extends StatelessWidget {
                           textAlign: TextAlign.center,
                           style: theme.textTheme.bodyMedium?.copyWith(
                             fontSize: 15,
-                            color: Colors.white70,
+                            color: Colors.white.withValues(alpha: 0.85),
                           ),
                         ),
                         const SizedBox(height: 12),
