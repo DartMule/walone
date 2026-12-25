@@ -19,6 +19,7 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
+import 'features/music/data/soundcloud_audio.dart';
 import 'features/music/data/vk_session.dart';
 import 'features/music/data/web_library.dart';
 import 'features/music/presentation/import_cubit.dart';
@@ -104,6 +105,9 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
       final active = await ProfileBackups.active(directory);
       if (!mounted || _closing != null) return;
       final session = _session = PlaybackSession(active, keyboard: keyboard);
+      if (widget.mobile) {
+        session.music.repository.online.loader = SoundcloudAudio().load;
+      }
       _backups = ProfileBackups(directory, session);
       if (!widget.mobile) session.music.setVisualizationVisible(_windowVisible);
       await session.initialize();

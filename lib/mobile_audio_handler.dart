@@ -116,12 +116,13 @@ class MobileAudioHandler extends BaseAudioHandler {
     final background = a.running && a.mix.layers.values.any((l) => l.enabled);
     final playing = _desktop
         ? m.active && session.music.allowed
-        : !a.paused && (m.playing || background);
+        : // Пока трек загружается, сервис должен жить и при погасшем экране.
+          !a.paused && (m.active || background);
     final previous = playbackState.value;
     if (!playing && mediaItem.value == null) return;
     final useMusic =
         track != null &&
-        (_desktop || m.playing || session.music.wantsPlayback || !background);
+        (_desktop || m.active || session.music.wantsPlayback || !background);
     if (!useMusic && (_desktop || !background)) {
       _idle();
       return;

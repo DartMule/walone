@@ -99,6 +99,32 @@ void main() {
     expect(music.state.library.trackID, first);
   });
 
+  test('Загрузка онлайн-трека не снимает сервис, пауза её отменяет', () async {
+    final music = session.music;
+    final gate = Completer<void>();
+    music.repository.online.loader = (_, _, _) => gate.future;
+    final track = MusicTrack.online(
+      key: 'spotify:1',
+      title: 'Онлайн',
+      artists: ['Автор'],
+      duration: 60,
+    );
+    await music.accept([track], playlistID: allMusicID);
+    final seen = <bool>[];
+    final watch = controls.playbackState.listen((s) => seen.add(s.playing));
+    await music.play(trackID: track.id, playlistID: allMusicID);
+    await pumpEventQueue();
+    expect(music.state.loading, isTrue);
+    expect(controls.mediaItem.value!.id, track.id);
+    expect(seen, everyElement(isTrue));
+    await controls.pause();
+    await pumpEventQueue();
+    expect(controls.playbackState.value.playing, isFalse);
+    expect(music.allowed, isFalse);
+    await watch.cancel();
+    gate.complete();
+  });
+
   test('После прерывания клавиша возвращает музыку, но не фон', () async {
     final keys = MobileAudioHandler(enableWidgets: false, desktop: true)
       ..attach(session);

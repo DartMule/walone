@@ -38,7 +38,7 @@ class OnlineAudio {
     if (saved is int && saved > 0) limit = saved;
   }
 
-  /// Поиск и загрузка работают только там, где есть импорт (macOS, Windows).
+  /// На компьютере это импорт, на телефоне `SoundcloudAudio`.
   OnlineLoader? loader;
 
   /// Треки, которые сейчас играют без загрузки.
@@ -83,7 +83,7 @@ class OnlineAudio {
     final target = file(track);
     final load = loader;
     if (load == null) {
-      throw OnlineUnavailable('Онлайн-треки пока играют только на компьютере');
+      throw OnlineUnavailable('Загрузка онлайн-треков не подключена');
     }
     await directory.create(recursive: true);
     final draft = File('${target.path}.${const Uuid().v4()}.part');

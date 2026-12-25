@@ -635,16 +635,27 @@ class _Player extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit>();
-    final (track, playing) = context.select(
-      (MusicCubit c) =>
-          (c.state.library.track(c.state.library.trackID), c.state.playing),
+    final (track, playing, loading) = context.select(
+      (MusicCubit c) => (
+        c.state.library.track(c.state.library.trackID),
+        c.state.active,
+        c.state.loading,
+      ),
     );
     if (track == null) return const SizedBox.shrink();
     return Material(
       color: Theme.of(context).colorScheme.primaryContainer,
       child: ListTile(
         onTap: () => _openPlayer(context),
-        leading: const Icon(Icons.expand_less),
+        leading: loading
+            ? SizedBox.square(
+                dimension: 24,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  semanticsLabel: context.text('Загрузка', 'Loading'),
+                ),
+              )
+            : const Icon(Icons.expand_less),
         title: Text(track.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
