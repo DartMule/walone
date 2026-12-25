@@ -174,6 +174,13 @@ void main() {
     final scheme = WaloneDesign.theme(Brightness.dark).colorScheme;
     expect(color(), scheme.onSurfaceVariant);
     await tap(tester, find.byTooltip('Случайный порядок'));
+    // Под нагрузкой запись в базу дольше паузы в tap.
+    for (var i = 0; i < 100 && !music.state.library.shuffle; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 20)),
+      );
+    }
+    await tester.pumpAndSettle();
     expect(color(), scheme.primary);
   });
 
