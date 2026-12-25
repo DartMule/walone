@@ -613,7 +613,10 @@ class MusicCubit extends Cubit<MusicState> {
         if (!track.online && await File(repository.pathFor(track)).exists())
           track,
     ];
-    final sources = {for (final t in files) 'online:${t.sourceID}': t};
+    final sources = {
+      for (final t in files)
+        for (final key in t.sourceIDs) 'online:$key': t,
+    };
     final swaps = {
       for (final track in library.tracks)
         if (track.online)
@@ -702,8 +705,8 @@ class MusicCubit extends Cubit<MusicState> {
               previous.artists.isEmpty &&
               track.artists.isNotEmpty) {
         known[track.id] = track;
-      } else if (previous.sourceID == null && track.sourceID != null) {
-        known[track.id] = previous.copyWith(sourceID: track.sourceID);
+      } else {
+        known[track.id] = previous.withSources(track.sourceIDs);
       }
     }
     final id = playlistID ?? importPlaylistID ?? const Uuid().v4();

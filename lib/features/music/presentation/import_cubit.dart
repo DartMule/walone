@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
@@ -925,7 +924,7 @@ class ImportCubit extends Cubit<ImportState> {
   /// восстановления аудио нужно загрузить заново.
   Future<MusicTrack?> _savedTrack(String sourceID) async {
     for (final track in music.repository.library.tracks) {
-      if (track.sourceID == sourceID &&
+      if (track.sourceIDs.contains(sourceID) &&
           await File(music.repository.pathFor(track)).exists()) {
         return track;
       }
@@ -1103,10 +1102,12 @@ class ImportCubit extends Cubit<ImportState> {
   }) async {
     final known = <String, MusicTrack>{};
     for (final track in music.repository.library.tracks) {
-      if (track.sourceID case final source?
-          when track.online ||
-              await File(music.repository.pathFor(track)).exists()) {
-        known[source] = track;
+      if (track.sourceIDs.isEmpty) continue;
+      if (track.online ||
+          await File(music.repository.pathFor(track)).exists()) {
+        for (final source in track.sourceIDs) {
+          known[source] = track;
+        }
       }
     }
     final tracks = <MusicTrack>[];
@@ -1570,8 +1571,8 @@ class ImportCubit extends Cubit<ImportState> {
     if (library.isSavedPlaylist(key)) return key;
 
     // Старые версии сохраняли только имя и упорядоченный список треков.
-    final sources = {for (final t in library.tracks) t.id: t.sourceID};
-    final saved = sources.values.toSet();
+    final sources = {for (final t in library.tracks) t.id: t.sourceIDs};
+    final saved = sources.values.expand((keys) => keys).toSet();
     final incoming = <String>[];
     for (final row in rows) {
       final source = 'vk:${row['ownerID']}_${row['id']}';
@@ -1585,7 +1586,10 @@ class ImportCubit extends Cubit<ImportState> {
       (p) =>
           !p.id.startsWith('vk:playlist:') &&
           p.name == name &&
-          listEquals(p.trackIDs.map((id) => sources[id]).toList(), incoming),
+          p.trackIDs.length == incoming.length &&
+          p.trackIDs.indexed.every(
+            (entry) => sources[entry.$2]!.contains(incoming[entry.$1]),
+          ),
     );
     // Если копии уже есть, используем первую, не удаляя остальные.
     return matches.firstOrNull?.id ?? key;

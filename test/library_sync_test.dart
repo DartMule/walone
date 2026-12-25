@@ -702,6 +702,21 @@ void main() {
     },
   );
 
+  test('Второй ключ источника передаётся без повторной отправки аудио', () async {
+    final music = a.app.music;
+    final track = await add(a, 'one');
+    final saved = track.withSources(['soundcloud:123']);
+    await music.accept([saved], playlistID: allMusicID);
+    await sync(a, b);
+    final updated = saved.withSources(['spotify:abc']);
+    await music.accept([updated], playlistID: allMusicID);
+    expect(await sync(a, b), 0);
+    expect(b.app.music.state.library.tracks.single.sourceIDs, [
+      'soundcloud:123',
+      'spotify:abc',
+    ]);
+  });
+
   test('Состав и порядок списков, удаление и повторное добавление', () async {
     final x = await add(a, 'x', playlist: 'Mix');
     final y = await add(a, 'y');

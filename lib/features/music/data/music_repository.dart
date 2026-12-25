@@ -169,7 +169,7 @@ class MusicRepository {
           title: track.title,
           filename: filename,
           duration: track.duration,
-          sourceID: track.sourceID,
+          sourceIDs: [...track.sourceIDs, ...?existing?.sourceIDs],
           artists: [for (final name in track.artists) artists[name] ?? name],
         );
       }
@@ -243,10 +243,7 @@ class MusicRepository {
       final id = digest.toString();
       final existing = library.tracks.where((t) => t.id == id).firstOrNull;
       if (existing != null && await File(pathFor(existing)).exists()) {
-        // Файл без источника получает ключ, чтобы повторный импорт его узнал.
-        return existing.sourceID == null
-            ? existing.copyWith(sourceID: sourceID)
-            : existing;
+        return existing.withSources([?sourceID]);
       }
       final filename = existing?.filename ?? '$id.$extension';
       await temporary.rename(p.join(directory.path, filename));

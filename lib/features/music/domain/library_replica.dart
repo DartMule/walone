@@ -55,11 +55,13 @@ class LibraryVersions {
       if (old == null ||
           old.filename != t.filename ||
           old.duration != t.duration ||
-          old.sourceID != t.sourceID) {
+          !listEquals(old.sourceIDs, t.sourceIDs)) {
         put('file', t.id, {
           'filename': t.filename,
           'duration': t.duration,
           'sourceID': t.sourceID,
+          if (t.sourceIDs.length > 1)
+            'additionalSourceIDs': t.sourceIDs.skip(1).toList(),
         });
       }
       if (old?.title != t.title) put('title', t.id, t.title);

@@ -86,14 +86,18 @@ void main() {
   late MusicRepository repository;
   late MusicCubit music;
   late FakeAudio output;
-  setUp(() async {
-    root = await Directory.systemTemp.createTemp('walone-online-test-');
+  Future<void> openLibrary() async {
     repository = MusicRepository(
       Directory(p.join(root.path, 'Music')),
       audioFactory: () => output = FakeAudio(),
     );
     music = MusicCubit(repository);
     await music.initialize();
+  }
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('walone-online-test-');
+    await openLibrary();
   });
   tearDown(() async {
     await music.close();
@@ -497,6 +501,37 @@ void main() {
     expect(library.playlists.single.trackIDs, [own.id]);
   });
 
+  for (final source in ['soundcloud:123', 'spotify:bbbbbbbbbbbbbbbbbbbbbb']) {
+    test('CSV после перезапуска узнаёт файл из $source', () async {
+      final file = await File(p.join(root.path, 'my.m4a')).writeAsString('10');
+      final own = await repository.prepareFile(file.path, sourceID: source);
+      await music.accept([own], playlistID: allMusicID);
+      final importer = await importCsv();
+      final track = repository.library.tracks.singleWhere((t) => t.online);
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      await repository.online.fetch(track);
+      await importer.downloadOnline({track.id});
+      expect(importer.state.error, isNull);
+      await importer.close();
+      expect(repository.library.playlists.single.trackIDs, [own.id]);
+
+      await music.close();
+      await openLibrary();
+      await (await importCsv()).close();
+      final library = repository.library;
+      expect(library.playlists.single.trackIDs, [own.id]);
+      expect(library.tracks.single.sourceID, source);
+      expect(library.tracks.single.title, own.title);
+      final keys = [source, 'spotify:$spotifyID'];
+      expect(library.tracks.single.sourceIDs, keys);
+      expect(repository.versions.track(own.id).sourceIDs, keys);
+      expect(
+        PlaylistOffer.publicTrack(library.tracks.single).sourceIDs,
+        isEmpty,
+      );
+    });
+  }
+
   for (final sameFile in [true, false]) {
     test(
       'Скачивание из подборки исполнителя: файл ${sameFile ? 'без него' : 'новый'}',
@@ -690,11 +725,21 @@ void main() {
       () => MusicTrack.fromJson({...track.toJson(), 'sourceID': 'online:x'}),
       throwsFormatException,
     );
+    expect(
+      () => MusicTrack.fromJson({
+        ...track.toJson(),
+        'additionalSourceIDs': ['soundcloud:123'],
+      }),
+      throwsFormatException,
+    );
   });
 
   test('Архив и резервная копия сохраняют онлайн-треки', () async {
     final file = await File(p.join(root.path, 'local.wav')).writeAsString('10');
-    final local = await repository.prepareFile(file.path, title: 'Файл');
+    final local = (await repository.prepareFile(
+      file.path,
+      title: 'Файл',
+    )).withSources(['soundcloud:123', 'spotify:$spotifyID']);
     final track = online('a');
     await playlist([local, track]);
 
@@ -707,6 +752,7 @@ void main() {
     await target.importArchive(zip);
     expect(target.library.playlists.single.trackIDs, [local.id, track.id]);
     expect(target.library.track(track.id)!.online, isTrue);
+    expect(target.library.track(local.id)!.sourceIDs, local.sourceIDs);
     await target.close();
 
     final backup = File(p.join(root.path, 'backup'));
@@ -719,11 +765,10 @@ void main() {
       Directory(p.join(root.path, 'Restored')),
       key,
     );
-    expect(
-      MusicLibrary.fromJson(restored['library'] as Map<String, dynamic>)
-          .track(track.id)!
-          .online,
-      isTrue,
+    final library = MusicLibrary.fromJson(
+      restored['library'] as Map<String, dynamic>,
     );
+    expect(library.track(track.id)!.online, isTrue);
+    expect(library.track(local.id)!.sourceIDs, local.sourceIDs);
   });
 }

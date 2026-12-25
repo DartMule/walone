@@ -48,10 +48,12 @@ class MusicTrack {
     required this.title,
     required this.filename,
     required this.duration,
-    this.sourceID,
+    String? sourceID,
+    Iterable<String> sourceIDs = const [],
     String artist = '',
     List<String>? artists,
-  }) : artists = List.unmodifiable(cleanArtistNames(artists ?? [artist]));
+  }) : sourceIDs = List.unmodifiable({?sourceID, ...sourceIDs}),
+       artists = List.unmodifiable(cleanArtistNames(artists ?? [artist]));
 
   /// Запись без файла в медиатеке: аудио находит и временно хранит OnlineAudio.
   /// Формат базы и обмена не меняется: прежние версии видят трек без аудио.
@@ -79,15 +81,23 @@ class MusicTrack {
   final String title;
   final String filename;
   final double duration;
-  final String? sourceID;
+  // Первый ключ остаётся основным для старых версий медиатеки.
+  final List<String> sourceIDs;
+  String? get sourceID => sourceIDs.firstOrNull;
   final List<String> artists;
   String get artist => artists.join(', ');
+
+  MusicTrack withSources(Iterable<String> sources) {
+    if (sources.every(sourceIDs.contains)) return this;
+    return copyWith(additionalSourceIDs: sources);
+  }
 
   MusicTrack copyWith({
     String? title,
     String? artist,
     List<String>? artists,
     String? sourceID,
+    Iterable<String> additionalSourceIDs = const [],
   }) => MusicTrack(
     id: id,
     title: title ?? this.title,
@@ -95,6 +105,7 @@ class MusicTrack {
     filename: filename,
     duration: duration,
     sourceID: sourceID ?? this.sourceID,
+    sourceIDs: [...sourceIDs.skip(1), ...additionalSourceIDs],
   );
 
   factory MusicTrack.fromJson(Map<String, dynamic> row) {
@@ -104,6 +115,8 @@ class MusicTrack {
       filename: row['filename'] as String,
       duration: finiteNumber(row['duration'], min: 0.001),
       sourceID: row['sourceID'] as String?,
+      sourceIDs:
+          (row['additionalSourceIDs'] as List?)?.cast<String>() ?? const [],
       artists: row.containsKey('artists')
           ? (row['artists'] as List<dynamic>).cast<String>()
           : [row['artist'] as String? ?? ''],
@@ -114,7 +127,9 @@ class MusicTrack {
       throw const FormatException('Небезопасное имя файла медиатеки');
     }
     // Чужой архив не должен превращать сохранённый файл в онлайн-трек.
-    if (track.online && track.id != _onlineID(track.sourceID!)) {
+    if (track.online
+        ? track.sourceIDs.length != 1 || track.id != _onlineID(track.sourceID!)
+        : track.sourceIDs.any((key) => key.startsWith('online:'))) {
       throw const FormatException('Повреждён онлайн-трек медиатеки');
     }
     return track;
@@ -126,6 +141,7 @@ class MusicTrack {
     'filename': filename,
     'duration': duration,
     if (sourceID != null) 'sourceID': sourceID,
+    if (sourceIDs.length > 1) 'additionalSourceIDs': sourceIDs.skip(1).toList(),
   };
 }
 

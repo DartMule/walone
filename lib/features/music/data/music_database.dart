@@ -13,6 +13,25 @@ import '../domain/music.dart';
 
 part 'music_database.g.dart';
 
+// Одиночные ключи хранятся как прежде. Для нескольких ключей используем
+// JSON, так как в идентификаторах из CSV могут быть любые разделители.
+const _sourcesPrefix = 'sources:';
+
+String? _encodeSources(MusicTrack track) {
+  if (track.sourceIDs.length < 2 &&
+      !(track.sourceID?.startsWith(_sourcesPrefix) ?? false)) {
+    return track.sourceID;
+  }
+  return '$_sourcesPrefix${jsonEncode(track.sourceIDs)}';
+}
+
+List<String> _decodeSources(String? value) {
+  if (value == null) return const [];
+  if (!value.startsWith(_sourcesPrefix)) return [value];
+  return (jsonDecode(value.substring(_sourcesPrefix.length)) as List)
+      .cast<String>();
+}
+
 class LibraryTracks extends Table {
   TextColumn get id => text()();
   TextColumn get title => text()();
@@ -200,7 +219,7 @@ class MusicDatabase extends _$MusicDatabase {
             title: t.title,
             filename: t.filename,
             duration: t.duration,
-            sourceID: t.sourceId,
+            sourceIDs: _decodeSources(t.sourceId),
             artists: trackArtists[t.id] ?? [],
           ),
       ],
@@ -311,7 +330,8 @@ class MusicDatabase extends _$MusicDatabase {
               old.$2.title != t.title ||
               old.$2.filename != t.filename ||
               old.$2.duration != t.duration ||
-              old.$2.sourceID != t.sourceID) {
+              !listEquals(old.$2.sourceIDs, t.sourceIDs)) {
+            final sourceId = Value(_encodeSources(t));
             b.insert(
               libraryTracks,
               LibraryTracksCompanion.insert(
@@ -319,7 +339,7 @@ class MusicDatabase extends _$MusicDatabase {
                 title: t.title,
                 filename: t.filename,
                 duration: t.duration,
-                sourceId: Value(t.sourceID),
+                sourceId: sourceId,
                 ordinal: i,
               ),
               onConflict: DoUpdate(
@@ -327,7 +347,7 @@ class MusicDatabase extends _$MusicDatabase {
                   title: Value(t.title),
                   filename: Value(t.filename),
                   duration: Value(t.duration),
-                  sourceId: Value(t.sourceID),
+                  sourceId: sourceId,
                   ordinal: Value(i),
                 ),
               ),
