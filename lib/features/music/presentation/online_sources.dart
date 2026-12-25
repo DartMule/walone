@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
+import '../data/mobile_sources.dart';
 import '../data/online_audio.dart';
 import '../domain/import.dart';
 import 'library_sync.dart';
@@ -9,7 +10,10 @@ import 'music_cubit.dart';
 
 /// Порядок, в котором ищется звук онлайн-треков, и вход в YouTube.
 class OnlineSourcesSettings extends StatefulWidget {
-  const OnlineSourcesSettings({super.key});
+  const OnlineSourcesSettings({super.key, this.mobile});
+
+  /// На телефоне: свои источники и вход в VK прямо здесь.
+  final MobileSources? mobile;
 
   @override
   State<OnlineSourcesSettings> createState() => _OnlineSourcesSettingsState();
@@ -33,10 +37,32 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
     if (mounted) setState(() {});
   }
 
+  List<AudioSource> get _order => [
+    for (final source in _online.order)
+      if (widget.mobile?.available.contains(source) ?? true) source,
+  ];
+
   void _move(int from, int to) {
-    final order = [..._online.order];
+    final order = _order;
     order.insert(to, order.removeAt(from));
-    _save(order: order);
+    _save(order: {...order, ..._online.order}.toList());
+  }
+
+  bool _busy = false;
+
+  Future<void> _login(Future<void> Function() action) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      await action();
+    } catch (error) {
+      _error = error is StateError
+          ? error.message
+          : 'Не получилось. Попробуйте ещё раз.';
+    }
+    if (mounted) setState(() => _busy = false);
   }
 
   @override
@@ -45,14 +71,20 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
     final muted = theme.textTheme.bodySmall?.copyWith(
       color: theme.colorScheme.onSurfaceVariant,
     );
-    final vk = context.select<VkSync?, bool>(
-      (sync) => sync?.state.connected ?? false,
-    );
-    final order = _online.order;
-    final off = _online.off;
+    final mobile = widget.mobile;
+    final vk =
+        mobile?.connected.value ??
+        context.select<VkSync?, bool>((sync) => sync?.state.connected ?? false);
+    final order = _order;
+    final off = _online.off.where(order.contains).toSet();
     String note(AudioSource source) => switch (source) {
       AudioSource.soundcloud => 'Без входа. Много ремиксов и редких версий',
-      AudioSource.vk => vk ? 'Вход выполнен' : 'Нужен вход: карточка «VK» выше',
+      AudioSource.vk =>
+        vk
+            ? 'Вход выполнен'
+            : mobile == null
+            ? 'Нужен вход: карточка «VK» выше'
+            : 'Нужен вход',
       AudioSource.youtube =>
         _online.browser == null
             ? 'Без входа часто отказывает'
@@ -141,8 +173,8 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
                               ? null
                               : (value) => _save(
                                   off: value
-                                      ? ({...off}..remove(source))
-                                      : {...off, source},
+                                      ? ({..._online.off}..remove(source))
+                                      : {..._online.off, source},
                                 ),
                         ),
                       ),
@@ -152,7 +184,23 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
               },
             ),
           ),
-          if (!off.contains(AudioSource.youtube)) ...[
+          if (mobile?.vk != null)
+            Align(
+              alignment: Alignment.centerLeft,
+              child: TextButton(
+                onPressed: _busy
+                    ? null
+                    : () => _login(vk ? mobile!.disconnect : mobile!.connect),
+                child: Text(
+                  _busy
+                      ? 'Подождите…'
+                      : vk
+                      ? 'Выйти из VK'
+                      : 'Войти в VK',
+                ),
+              ),
+            ),
+          if (mobile == null && !off.contains(AudioSource.youtube)) ...[
             const SizedBox(height: 12),
             SizedBox(
               width: 260,

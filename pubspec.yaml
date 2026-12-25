@@ -54,9 +54,9 @@ flutter:
     - assets/licenses/
     - assets/atmosphere/
     - assets/timer/
-    - path: assets/catalog.json
-      platforms: [macos, windows]
     - path: assets/import/
+      platforms: [macos, windows, android]
+    - path: assets/catalog.json
       platforms: [macos, windows]
     - path: assets/keyboards/brown/
       platforms: [macos, windows]

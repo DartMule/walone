@@ -7,6 +7,7 @@ import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
 import 'music_process.dart';
+import 'site_window.dart';
 
 class LoginRequired implements Exception {
   const LoginRequired(this.service);
@@ -45,6 +46,9 @@ abstract class WebLibrary {
   String get windowsData;
   bool get safariAgent => false;
 
+  /// Где на Android работает [script].
+  List<String> get origins => const [];
+
   bool get isOpen => _view != null;
 
   /// По заголовку macOS находит окно, поэтому он не повторяется.
@@ -62,7 +66,7 @@ abstract class WebLibrary {
   /// Открывает плеер. С [login] окно видно, пока пользователь не войдёт.
   Future<void> start({bool login = false}) async {
     stop();
-    if (!await WebviewWindow.isWebviewAvailable()) {
+    if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
       );
@@ -71,17 +75,19 @@ abstract class WebLibrary {
     // На macOS плагин всегда показывает новое окно. Для фонового обновления
     // оно создаётся крошечным, а рабочий размер получает уже скрытым.
     final tiny = Platform.isMacOS && !login;
-    final view = await WebviewWindow.create(
-      configuration: CreateConfiguration(
-        title: title,
-        windowWidth: tiny ? 1 : 1000,
-        windowHeight: tiny ? 1 : 760,
-        titleBarHeight: 0,
-        userDataFolderWindows: _windowsData,
-        openHidden: !login,
-        denyCameraAndMicrophone: true,
-      ),
-    );
+    final view = Platform.isAndroid
+        ? await SiteWindow.open(source, origins: origins, visible: login)
+        : await WebviewWindow.create(
+            configuration: CreateConfiguration(
+              title: title,
+              windowWidth: tiny ? 1 : 1000,
+              windowHeight: tiny ? 1 : 760,
+              titleBarHeight: 0,
+              userDataFolderWindows: _windowsData,
+              openHidden: !login,
+              denyCameraAndMicrophone: true,
+            ),
+          );
     _view = view;
     _open.add(this);
     unawaited(
@@ -97,7 +103,9 @@ abstract class WebLibrary {
           ' Version/26.0 Safari/605.1.15',
         );
       }
-      view.addScriptToExecuteOnDocumentCreated(source);
+      if (!Platform.isAndroid) {
+        view.addScriptToExecuteOnDocumentCreated(source);
+      }
       view.launch(login ? loginURL : homeURL);
       final deadline = DateTime.now().add(_loadTimeout);
       var signedOut = 0;
@@ -135,7 +143,7 @@ abstract class WebLibrary {
 
   static Object? _decode(String? raw) {
     final value = jsonDecode(raw ?? 'null');
-    // WebView2 возвращает строку, ещё раз упакованную в JSON.
+    // WebView2 и Android возвращают строку, ещё раз упакованную в JSON.
     return value is String && value.startsWith(RegExp(r'[\[{"]'))
         ? jsonDecode(value)
         : value;
@@ -202,7 +210,9 @@ abstract class WebLibrary {
       });
     } else {
       stopAll();
-      await WebviewWindow.clearAll(userDataFolderWindows: _windowsData);
+      await (Platform.isAndroid
+          ? SiteWindow.clearAll()
+          : WebviewWindow.clearAll(userDataFolderWindows: _windowsData));
     }
   }
 
@@ -278,6 +288,13 @@ class VkLibrary extends WebLibrary {
   String get homeURL => 'https://m.vk.ru/audio?block=my_playlists';
   @override
   String get windowsData => 'VK-WebView2';
+  @override
+  List<String> get origins => const [
+    'https://vk.ru',
+    'https://*.vk.ru',
+    'https://vk.com',
+    'https://*.vk.com',
+  ];
   @override
   bool isPlaylist(String uri) => uri.startsWith('vk:playlist:');
 

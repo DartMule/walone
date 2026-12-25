@@ -373,6 +373,10 @@ String searchTitle(String title) {
   return short.isEmpty ? title : short;
 }
 
+/// Запрос для поиска записи [song].
+String songQuery(Map<String, dynamic> song) =>
+    '${metadataArtistNames(song).join(' ')} ${searchTitle(song['name'] as String)}';
+
 bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
   final title = _matchWords(searchTitle(song['name'] as String));
   final artist = _matchWords(metadataArtistNames(song).join(' '));

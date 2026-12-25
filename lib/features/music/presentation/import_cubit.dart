@@ -13,6 +13,7 @@ import '../data/online_audio.dart';
 import '../data/vk_session.dart';
 import '../data/web_library.dart';
 import '../data/soundcloud_audio.dart';
+import '../data/source_chain.dart';
 import '../data/spotify_catalog.dart';
 import '../data/track_search.dart';
 import '../domain/import.dart';
@@ -1302,7 +1303,7 @@ class ImportCubit extends Cubit<ImportState> {
     bool youtube = false,
   }) async {
     Future<Map<String, dynamic>> search() => _metadata(
-      '${youtube ? 'ytsearch10' : 'scsearch15'}:${_query(song)}',
+      '${youtube ? 'ytsearch10' : 'scsearch15'}:${songQuery(song)}',
       worker,
       root,
       tool,
@@ -1389,67 +1390,29 @@ class ImportCubit extends Cubit<ImportState> {
   )?
   vkSearch;
 
-  /// Сначала сама запись, если трек пришёл из VK, затем похожие.
   Future<void> _loadVk(
     MusicTrack track,
-    Map<String, dynamic> song,
     File target,
     Directory root,
     MusicProcess worker,
     String ffmpeg,
-  ) async {
-    // Зависшее окно VK не должно задерживать остальные источники.
-    const wait = Duration(minutes: 1);
-    final own = music.repository.online.ownID(track, AudioSource.vk);
-    Object? failure;
-    if (own != null) {
-      try {
-        final uri = await vkAudio?.call(own, worker.check).timeout(wait);
-        worker.check();
-        if (uri != null) {
-          await _saveFound(
-            '$uri',
-            track.duration,
-            target,
-            root,
-            worker,
-            ffmpeg,
-            remote: true,
-          );
-          return;
-        }
-      } on ImportCancelled {
-        rethrow;
-      } catch (error) {
-        worker.check();
-        failure = error;
-      }
-    }
-    final found =
-        await vkSearch?.call(_query(song), worker.check).timeout(wait) ??
-        const [];
-    worker.check();
-    for (final row in ownFirst(own, song, found).take(3)) {
-      try {
-        await _saveFound(
-          row['url'] as String,
-          (row['duration'] as num).toDouble(),
-          target,
-          root,
-          worker,
-          ffmpeg,
-          remote: true,
-        );
-        return;
-      } on ImportCancelled {
-        rethrow;
-      } catch (error) {
-        worker.check();
-        failure = error;
-      }
-    }
-    throw failure ?? OnlineUnavailable('записи нет');
-  }
+  ) => loadFromVk(
+    music.repository.online,
+    track,
+    worker,
+    audio: (id) async => vkAudio?.call(id, worker.check),
+    search: (query) async =>
+        await vkSearch?.call(query, worker.check) ?? const [],
+    save: (url, duration) => _saveFound(
+      '$url',
+      duration,
+      target,
+      root,
+      worker,
+      ffmpeg,
+      remote: true,
+    ),
+  );
 
   Future<void> _saveFound(
     String input,
@@ -1484,9 +1447,6 @@ class ImportCubit extends Cubit<ImportState> {
       await probe.dispose();
     }
   }
-
-  String _query(Map<String, dynamic> song) =>
-      '${metadataArtistNames(song).join(' ')} ${searchTitle(song['name'] as String)}';
 
   int _searches = 0;
 
@@ -1523,12 +1483,6 @@ class ImportCubit extends Cubit<ImportState> {
     File target,
     MusicProcess worker,
   ) async {
-    final online = music.repository.online;
-    // Трек, взятый прямо из сервиса, сначала ищется там же.
-    bool own(AudioSource source) =>
-        source != AudioSource.youtube && online.ownID(track, source) != null;
-    final enabled = online.order.where((s) => !online.off.contains(s));
-    final sources = [...enabled.where(own), ...enabled.where((s) => !own(s))];
     final root = await Directory.systemTemp.createTemp('walone-online-');
     try {
       final ffmpeg = await _findTool('ffmpeg', worker: worker);
@@ -1537,59 +1491,18 @@ class ImportCubit extends Cubit<ImportState> {
         'artists': track.artists,
         'duration': track.duration,
       };
-      final reasons = <String>[];
-      Object? temporary;
-      for (final source in sources) {
-        try {
-          await switch (source) {
-            AudioSource.vk => _loadVk(
-              track,
-              song,
-              target,
-              root,
-              worker,
-              ffmpeg,
-            ),
-            AudioSource.soundcloud => _loadSoundcloud(
-              track,
-              target,
-              root,
-              worker,
-              ffmpeg,
-            ),
-            AudioSource.youtube => _loadYoutube(
-              track,
-              song,
-              target,
-              root,
-              worker,
-              ffmpeg,
-            ),
-          };
-          return;
-        } on ImportCancelled {
-          rethrow;
-        } catch (error) {
-          worker.check();
-          // Сбой связи или поиска затронет все треки, а не только этот.
-          if (error is ImportTemporaryFailure ||
-              error is ImportRateLimited ||
-              error is TimeoutException) {
-            temporary ??= error;
-          }
-          reasons.add(
-            '${source.label} — ${switch (error) {
-              LoginRequired() => 'нужен вход',
-              YoutubeAccessRequired() => online.browser == null ? 'нужен вход' : 'не принял вход из браузера',
-              StateError(:final message) => message.replaceFirst(RegExp(r'\.$'), ''),
-              _ => 'запись не загрузилась',
-            }}',
-          );
-        }
-      }
-      if (temporary != null) throw temporary;
-      throw OnlineUnavailable(
-        '«${track.title}» не удалось найти. ${reasons.join(', ')}. Попробуйте «Найти другую запись…» или другие источники в настройках.',
+      await loadFromSources(
+        music.repository.online,
+        track,
+        worker,
+        {
+          AudioSource.vk: () => _loadVk(track, target, root, worker, ffmpeg),
+          AudioSource.soundcloud: () =>
+              _loadSoundcloud(track, target, root, worker, ffmpeg),
+          AudioSource.youtube: () =>
+              _loadYoutube(track, song, target, root, worker, ffmpeg),
+        },
+        advice: 'Попробуйте «Найти другую запись…» или другие источники в настройках.',
       );
     } finally {
       await root.delete(recursive: true);

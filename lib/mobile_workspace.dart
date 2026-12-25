@@ -13,10 +13,13 @@ import 'package:path/path.dart' as p;
 import 'core/design_system.dart';
 import 'features/atmosphere/domain/atmosphere.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
+import 'features/music/data/mobile_sources.dart';
 import 'features/music/data/shared_audio.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/presentation/music_cubit.dart';
+import 'features/music/presentation/online_results.dart';
+import 'features/music/presentation/online_sources.dart';
 import 'features/music/presentation/playlist_exchange.dart';
 import 'features/music/presentation/playlist_shelf.dart';
 import 'features/music/presentation/track_cover.dart';
@@ -352,9 +355,40 @@ class _Home extends StatelessWidget {
   }
 }
 
-class _Library extends StatelessWidget {
+class _Library extends StatefulWidget {
   const _Library({required this.wide});
   final bool wide;
+  @override
+  State<_Library> createState() => _LibraryState();
+}
+
+class _LibraryState extends State<_Library> {
+  final _search = TextEditingController();
+  Map<String, Future<List<MusicTrack>>>? _found;
+
+  @override
+  void dispose() {
+    _search.dispose();
+    super.dispose();
+  }
+
+  // Запрос уходит в сеть только по явному действию, а не с каждой буквой.
+  void _searchOnline() {
+    final sources = context.read<MobileSources?>();
+    final query = _search.text.trim();
+    if (sources == null || query.isEmpty) return;
+    FocusScope.of(context).unfocus();
+    final found = sources.search(query);
+    for (final results in found.values) {
+      results.ignore();
+    }
+    setState(() => _found = found);
+  }
+
+  void _clearSearch() => setState(() {
+    _search.clear();
+    _found = null;
+  });
 
   Future<bool> _confirm(BuildContext context, String message) async =>
       await showDialog<bool>(
@@ -430,7 +464,16 @@ class _Library extends StatelessWidget {
     final selected = library.trackID;
     final saved = library.isSavedPlaylist(library.selectedID);
     final playlist = saved ? library.selectedID! : allMusicID;
-    final tracks = saved ? library.tracksIn(playlist) : library.tracks;
+    final query = _search.text.trim().toLowerCase();
+    final all = saved ? library.tracksIn(playlist) : library.tracks;
+    final tracks = query.isEmpty
+        ? all
+        : all
+              .where(
+                (t) => '${t.title} ${t.artist}'.toLowerCase().contains(query),
+              )
+              .toList();
+    final sources = context.read<MobileSources?>();
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
     final covers = music.repository.covers;
@@ -438,7 +481,36 @@ class _Library extends StatelessWidget {
     final actions = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        if (library.playlists.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: TextField(
+            controller: _search,
+            textInputAction: TextInputAction.search,
+            onChanged: (_) => setState(() => _found = null),
+            onSubmitted: (_) => _searchOnline(),
+            decoration: InputDecoration(
+              hintText: context.text('Найти трек', 'Find a track'),
+              prefixIcon: const Icon(Icons.search),
+              suffixIcon: query.isEmpty
+                  ? sources == null
+                        ? null
+                        : IconButton(
+                            tooltip: context.text(
+                              'Откуда брать звук',
+                              'Audio sources',
+                            ),
+                            onPressed: () => _openSources(context, sources),
+                            icon: const Icon(Icons.tune),
+                          )
+                  : IconButton(
+                      tooltip: context.text('Очистить поиск', 'Clear search'),
+                      onPressed: _clearSearch,
+                      icon: const Icon(Icons.close),
+                    ),
+            ),
+          ),
+        ),
+        if (query.isEmpty && library.playlists.isNotEmpty)
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
             child: Row(
@@ -579,8 +651,15 @@ class _Library extends StatelessWidget {
       ],
     );
     final list = ListView.builder(
-      itemCount: tracks.length,
+      itemCount: tracks.length + (query.isEmpty || sources == null ? 0 : 1),
       itemBuilder: (context, i) {
+        if (i == tracks.length) {
+          return ListTile(
+            leading: const Icon(Icons.travel_explore),
+            title: Text(context.text('Искать в интернете', 'Search online')),
+            onTap: _searchOnline,
+          );
+        }
         final track = tracks[i];
         final current = selected == track.id;
         return ListTile(
@@ -643,12 +722,12 @@ class _Library extends StatelessWidget {
                       ),
                     ),
                   ),
-              if (saved && i > 0)
+              if (saved && query.isEmpty && i > 0)
                 PopupMenuItem(
                   value: 'up',
                   child: Text(context.text('Выше', 'Move up')),
                 ),
-              if (saved && i < tracks.length - 1)
+              if (saved && query.isEmpty && i < tracks.length - 1)
                 PopupMenuItem(
                   value: 'down',
                   child: Text(context.text('Ниже', 'Move down')),
@@ -700,7 +779,8 @@ class _Library extends StatelessWidget {
         );
       },
     );
-    return Flex(
+    final wide = widget.wide;
+    final page = Flex(
       direction: wide ? Axis.horizontal : Axis.vertical,
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -711,11 +791,50 @@ class _Library extends StatelessWidget {
             child: actions,
           ),
         ),
-        Expanded(child: list),
+        Expanded(
+          child: _found == null
+              ? list
+              : CustomScrollView(
+                  slivers: [
+                    OnlineResults(
+                      results: _found!,
+                      music: music,
+                      library: library,
+                      playlist: library.playlist(playlist)!,
+                    ),
+                  ],
+                ),
+        ),
       ],
+    );
+    // «Назад» сначала закрывает поиск, а не приложение.
+    return PopScope(
+      canPop: query.isEmpty,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped) _clearSearch();
+      },
+      child: page,
     );
   }
 }
+
+void _openSources(BuildContext context, MobileSources sources) =>
+    Navigator.push<void>(
+      context,
+      MaterialPageRoute(
+        builder: (context) => Scaffold(
+          appBar: AppBar(
+            title: Text(context.text('Источники', 'Audio sources')),
+          ),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(12),
+              children: [OnlineSourcesSettings(mobile: sources)],
+            ),
+          ),
+        ),
+      ),
+    );
 
 class _Player extends StatelessWidget {
   const _Player();
