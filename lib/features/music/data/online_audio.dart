@@ -115,6 +115,20 @@ class OnlineAudio {
     await prune();
   }
 
+  /// Прежняя запись [track] не подошла: берёт готовую у [found], если она есть.
+  Future<void> adopt(MusicTrack track, Iterable<MusicTrack> found) async {
+    cancel(track.id);
+    for (final other in found.where((t) => t.id != track.id)) {
+      if (await file(track).exists()) await file(track).delete();
+      if (await file(other).exists()) {
+        await file(other).rename(file(track).path);
+        break;
+      }
+    }
+    missing.value = {...missing.value}..remove(track.id);
+    await prune();
+  }
+
   /// Удаляет давние записи сверх лимита и обновляет [cached].
   Future<void> prune({String keep = ''}) async {
     if (!await directory.exists()) return;

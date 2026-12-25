@@ -182,9 +182,11 @@ void main() {
     expect(find.byTooltip('Уже добавлен'), findsNWidgets(2));
     final library = music.repository.library;
     expect(library.tracks, hasLength(2));
+    // Новый трек сверху, а не под всей медиатекой.
+    expect(library.tracks.last.id, spotify.id);
     expect(library.playlist(playlist.id)!.trackIDs, [
+      library.tracks.first.id,
       spotify.id,
-      library.tracks.last.id,
     ]);
 
     await tester.enterText(find.byType(TextField), 'сбой');

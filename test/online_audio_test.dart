@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
@@ -257,6 +258,113 @@ void main() {
       }
       expect(repository.online.cached.value, contains(next));
     }
+  });
+
+  test('Приписка «from» и «feat.» не мешает найти запись', () {
+    expect(searchTitle('Worth It (from Cyberpunk: Edgerunners 2)'), 'Worth It');
+    expect(searchTitle('Enemy - From the series Arcane'), 'Enemy');
+    expect(searchTitle('Песня [feat. Гость] (Remix)'), 'Песня (Remix)');
+    expect(searchTitle('Letter from Home'), 'Letter from Home');
+    expect(searchTitle('(from X)'), '(from X)');
+    final song = {
+      'name': 'Worth It (from Cyberpunk: Edgerunners 2)',
+      'artists': ['Corbin'],
+      'duration': 161,
+    };
+    Map<String, dynamic> row(String title) => {
+      'title': title,
+      'uploader': 'Corbin',
+      'duration': 162,
+    };
+    expect(spotifyMatch(song, row('Worth It')), isTrue);
+    expect(spotifyMatch(song, row('Worth It (Remix)')), isFalse);
+  });
+
+  test('Найденное встаёт наверх и остаётся там после перезапуска', () async {
+    final tracks = [online('a'), online('b')];
+    final id = await playlist(tracks);
+    final added = online('c');
+    await music.accept([added], playlistID: id, onTop: true);
+    final order = [added.id, tracks[0].id, tracks[1].id];
+    expect(repository.library.playlist(id)!.trackIDs, order);
+    expect(repository.library.tracks.map((t) => t.id), order);
+    final reopened = MusicRepository(repository.directory);
+    await reopened.initialize();
+    expect(reopened.library.tracks.map((t) => t.id), order);
+    await reopened.close();
+  });
+
+  test('Другая запись сливается с дублем и сохраняет ключ Spotify', () async {
+    final old = online('Worth It (from Cyberpunk)');
+    final other = online('b');
+    final found = MusicTrack.online(
+      key: 'youtube:x',
+      title: 'Worth It',
+      artists: ['Corbin'],
+      duration: 162,
+    );
+    final id = await playlist([old, other, found]);
+    repository.online.loader = (track, target, _) =>
+        target.writeAsString(track.id == found.id ? '162' : '1');
+    await repository.online.fetch(old);
+    await repository.online.fetch(found);
+    await music.play(trackID: found.id, playlistID: id);
+    await until((s) => s.playing);
+
+    await music.replaceOnline(old.id, found);
+    expect(music.state.error, isNull);
+    final library = repository.library;
+    expect(library.playlist(id)!.trackIDs, [old.id, other.id]);
+    expect(library.tracks, hasLength(2));
+    expect(library.track(old.id)!.title, 'Worth It');
+    expect(library.track(old.id)!.artists, ['Corbin']);
+    expect(library.track(old.id)!.sourceID, old.sourceID);
+    expect(library.trackID, old.id);
+    // Прежняя запись не подошла: звучит уже загруженная у найденного трека.
+    expect(await repository.online.file(old).readAsString(), '162');
+    expect(await repository.online.ready(found), isFalse);
+
+    // Повторный импорт из Spotify не возвращает заменённый трек.
+    await music.accept([old], playlistID: id);
+    expect(repository.library.tracks, hasLength(2));
+    expect(repository.library.track(old.id)!.title, 'Worth It');
+  });
+
+  testWidgets('Прыжок по списку не строит строки по пути', (tester) async {
+    final tracks = [for (var i = 0; i < 1200; i++) online('t$i')];
+    await tester.runAsync(() => playlist(tracks));
+    final importer = ImportCubit(music, FakeVkSession(root));
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('desktop_drop'),
+      (_) async => null,
+    );
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: music),
+          BlocProvider.value(value: importer),
+        ],
+        child: const MaterialApp(home: MusicPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    var built = 0;
+    final previous = debugOnRebuildDirtyWidget;
+    debugOnRebuildDirtyWidget = (element, _) {
+      if (element.widget is MusicTrackTile) built++;
+    };
+    final scroll = tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!;
+    final end = scroll.position.maxScrollExtent;
+    scroll.jumpTo(end);
+    await tester.pump();
+    debugOnRebuildDirtyWidget = previous;
+    expect(find.text('t1199'), findsOneWidget);
+    expect(built, inInclusiveRange(1, 60));
+    expect(scroll.position.maxScrollExtent, end);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(importer.close);
   });
 
   test('Кэш вытесняет старые записи по лимиту', () async {

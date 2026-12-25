@@ -11,6 +11,7 @@ import '../../../core/storage.dart';
 import '../data/music_repository.dart';
 import '../data/music_waveform.dart';
 import '../data/online_audio.dart';
+import '../data/track_search.dart';
 import '../data/playlist_offer.dart';
 import '../domain/music.dart';
 import '../domain/library_replica.dart';
@@ -396,6 +397,67 @@ class MusicCubit extends Cubit<MusicState> {
     _history = [];
   });
 
+  /// Ставит найденную запись на место онлайн-трека. Ключ Spotify остаётся
+  /// прежним, поэтому повторный импорт не вернёт трек, а дубль сливается с ним.
+  Future<void> replaceOnline(String id, MusicTrack found) => _run(() async {
+    if (_importing) return;
+    final library = repository.library;
+    final old = library.track(id);
+    if (old == null || !old.online) return;
+    final key = old.sourceID!.substring('online:'.length);
+    final same = TrackSearch.inLibrary(
+      found,
+      library.copyWith(
+        tracks: library.tracks.where((t) => t.id != id).toList(),
+      ),
+    );
+    final saved =
+        same != null &&
+        !same.online &&
+        await File(repository.pathFor(same)).exists();
+    final MusicTrack result;
+    final MusicTrack? removed;
+    if (saved) {
+      result = same.withSources([key]);
+      removed = old;
+    } else {
+      result = MusicTrack.online(
+        key: key,
+        title: found.title,
+        artists: found.artists,
+        duration: found.duration,
+      );
+      removed = same != null && same.online ? same : null;
+    }
+    final stops = {id, same?.id}.contains(library.trackID);
+    if (stops) await _reset();
+    String swap(String id) => id == removed?.id ? result.id : id;
+    await _commitAccepted(
+      library.copyWith(
+        tracks: [
+          for (final track in library.tracks)
+            if (track.id == result.id)
+              result
+            else if (track.id != removed?.id)
+              track,
+        ],
+        playlists: [
+          for (final list in library.playlists)
+            list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
+        ],
+        trackID: library.trackID == null ? null : swap(library.trackID!),
+        position: stops ? 0 : library.position,
+      ),
+    );
+    _remaining = [];
+    _history = [];
+    if (saved) {
+      await repository.online.remove(old);
+    } else {
+      await repository.online.adopt(result, [found, ?removed]);
+    }
+  });
+
   Future<void> reorder(String playlistID, int from, int to) => _run(() async {
     if (_importing) return;
     final library = repository.library;
@@ -696,6 +758,7 @@ class MusicCubit extends Cubit<MusicState> {
     String? replacing,
     String? replacingOnline,
     bool repairMissingArtists = false,
+    bool onTop = false,
   }) => _transaction(() async {
     final library = await _replaceOnline(tracks, replacingOnline);
     final known = {for (final t in library.tracks) t.id: t};
@@ -712,10 +775,18 @@ class MusicCubit extends Cubit<MusicState> {
         known[track.id] = previous.withSources(track.sourceIDs);
       }
     }
+    final accepted = tracks.map((t) => t.id).toSet();
+    final all = onTop
+        ? [
+            for (final id in accepted)
+              if (library.track(id) == null) known[id]!,
+            for (final track in library.tracks) known[track.id]!,
+          ]
+        : known.values.toList();
     final id = playlistID ?? importPlaylistID ?? const Uuid().v4();
     if (id == allMusicID ||
         library.artists.any((a) => artistMusicID(a) == id)) {
-      await _commitAccepted(library.copyWith(tracks: known.values.toList()));
+      await _commitAccepted(library.copyWith(tracks: all));
       return;
     }
     final existing = library.playlist(id);
@@ -727,7 +798,7 @@ class MusicCubit extends Cubit<MusicState> {
       throw StateError('Исходный трек больше не находится в плейлисте');
     }
     final insert = replacing == null
-        ? members.length
+        ? (onTop ? 0 : members.length)
         : members.indexOf(replacing);
     if (replacing != null) members.remove(replacing);
     final additions = tracks
@@ -750,7 +821,7 @@ class MusicCubit extends Cubit<MusicState> {
     _history = [];
     await _commitAccepted(
       library.copyWith(
-        tracks: known.values.toList(),
+        tracks: all,
         playlists: existing == null
             ? [...library.playlists, playlist]
             : library.playlists.map((p) => p.id == id ? playlist : p).toList(),

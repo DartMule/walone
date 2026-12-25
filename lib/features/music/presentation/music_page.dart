@@ -9,6 +9,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/widgets.dart';
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
 import '../data/track_search.dart';
+import '../domain/import.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
 import 'music_cubit.dart';
@@ -61,6 +62,7 @@ class MusicPageState extends State<MusicPage> {
   Future<List<MusicTrack>>? _found;
   final _selected = <String>{};
   String _query = '';
+  MusicTrack? _replacing;
   bool _selecting = false;
   String? _selectionView;
   int? _anchor;
@@ -155,6 +157,15 @@ class MusicPageState extends State<MusicPage> {
     _query = '';
     _found = null;
     _search.clear();
+  }
+
+  void _findOther(MusicTrack track) {
+    _replacing = track;
+    _query = _search.text = [
+      ?track.artists.firstOrNull,
+      searchTitle(track.title),
+    ].join(' ');
+    _searchOnline();
   }
 
   // Запрос уходит в сеть только по явному действию, а не с каждой буквой.
@@ -559,6 +570,7 @@ class MusicPageState extends State<MusicPage> {
               )
               .toList();
     final online = _found != null;
+    if (!online) _replacing = null;
     final reorderable = savedPlaylist && query.isEmpty && !_selecting;
     final select = DesktopSelect<String>(
       value: playlist.id,
@@ -671,7 +683,9 @@ class MusicPageState extends State<MusicPage> {
                   ),
                 if (online)
                   Text(
-                    'Названия из YouTube Music, звук найдётся при запуске на SoundCloud или YouTube.',
+                    _replacing == null
+                        ? 'Названия из YouTube Music, звук найдётся при запуске на SoundCloud или YouTube.'
+                        : 'Выберите запись вместо «${_replacing!.title}». Она займёт его место во всех плейлистах.',
                     style: muted,
                   )
                 else if (all.isNotEmpty)
@@ -776,6 +790,8 @@ class MusicPageState extends State<MusicPage> {
                     music: cubit,
                     library: library,
                     playlist: playlist,
+                    replacing: _replacing,
+                    onReplaced: () => setState(_clearSearch),
                   )
                 else if (tracks.isEmpty)
                   SliverToBoxAdapter(
@@ -793,6 +809,13 @@ class MusicPageState extends State<MusicPage> {
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     sliver: SliverReorderableList(
                       itemCount: tracks.length,
+                      // Без общей высоты резкая прокрутка строит все строки по пути.
+                      prototypeItem: const ListTile(
+                        dense: true,
+                        leading: SizedBox(height: 48),
+                        title: Text(''),
+                        subtitle: Text(''),
+                      ),
                       onReorderItem: (from, to) {
                         if (reorderable) {
                           cubit.reorder(
@@ -818,6 +841,7 @@ class MusicPageState extends State<MusicPage> {
                           onSelect: (value) => _toggle(tracks, index, value),
                           index: index,
                           state: state,
+                          onFindOther: () => _findOther(tracks[index]),
                         ),
                       ),
                     ),
@@ -847,7 +871,9 @@ class MusicTrackTile extends StatelessWidget {
     this.selecting = false,
     this.selected = false,
     this.onSelect,
+    this.onFindOther,
   });
+  final VoidCallback? onFindOther;
   final bool reorderable, selecting, selected;
   final ValueChanged<bool>? onSelect;
   final MusicTrack track;
@@ -903,23 +929,36 @@ class MusicTrackTile extends StatelessWidget {
         ),
         subtitle: track.artists.isEmpty
             ? const Text('Исполнитель не указан')
-            : Wrap(
-                spacing: 4,
-                children: [
-                  for (var i = 0; i < track.artists.length; i++)
-                    InkWell(
-                      onTap: () =>
-                          cubit.select(artistMusicID(track.artists[i])),
-                      child: Text(
-                        '${track.artists[i]}${i + 1 < track.artists.length ? ',' : ''}',
-                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
-                          color: highlighted
-                              ? scheme.onPrimaryContainer
-                              : scheme.onSurfaceVariant,
+            : Text.rich(
+                TextSpan(
+                  children: [
+                    for (var i = 0; i < track.artists.length; i++) ...[
+                      if (i > 0) const TextSpan(text: ' '),
+                      WidgetSpan(
+                        alignment: PlaceholderAlignment.baseline,
+                        baseline: TextBaseline.alphabetic,
+                        child: InkWell(
+                          onTap: () =>
+                              cubit.select(artistMusicID(track.artists[i])),
+                          child: Text(
+                            '${track.artists[i]}${i + 1 < track.artists.length ? ',' : ''}',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall
+                                ?.copyWith(
+                                  color: highlighted
+                                      ? scheme.onPrimaryContainer
+                                      : scheme.onSurfaceVariant,
+                                ),
+                          ),
                         ),
                       ),
-                    ),
-                ],
+                    ],
+                  ],
+                ),
+                // Все строки списка одной высоты.
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
               ),
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
@@ -945,7 +984,7 @@ class MusicTrackTile extends StatelessWidget {
                         : switch (online.missing.value[track.id]) {
                             final error? => (
                               Icons.cloud_off_outlined,
-                              '${error.message}\nОчередь его пропускает. Нажмите на трек, чтобы поискать ещё раз.',
+                              '${error.message}\nОчередь его пропускает. Нажмите на трек, чтобы поискать ещё раз, или выберите в меню «Найти другую запись…».',
                             ),
                             null => (
                               Icons.cloud_queue,
@@ -1003,6 +1042,12 @@ class MusicTrackTile extends StatelessWidget {
                     label: 'Скачать',
                     icon: Icons.download_outlined,
                   ),
+                if (track.online && onFindOther != null)
+                  DesktopMenuItem(
+                    value: 'other',
+                    label: 'Найти другую запись…',
+                    icon: Icons.swap_horiz,
+                  ),
                 DesktopMenuItem(
                   value: 'edit',
                   label: 'Изменить трек…',
@@ -1030,6 +1075,8 @@ class MusicTrackTile extends StatelessWidget {
               ],
               onSelected: (action) async {
                 switch (action) {
+                  case 'other':
+                    onFindOther!();
                   case 'download':
                     await context.read<ImportCubit>().downloadOnline({
                       track.id,

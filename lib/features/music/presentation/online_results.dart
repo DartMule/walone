@@ -17,11 +17,17 @@ class OnlineResults extends StatefulWidget {
     required this.music,
     required this.library,
     required this.playlist,
+    this.replacing,
+    this.onReplaced,
   });
   final Future<List<MusicTrack>>? results;
   final MusicCubit music;
   final MusicLibrary library;
   final MusicPlaylist playlist;
+
+  /// Онлайн-трек, которому ищут другую запись.
+  final MusicTrack? replacing;
+  final VoidCallback? onReplaced;
 
   @override
   State<OnlineResults> createState() => _OnlineResultsState();
@@ -202,17 +208,30 @@ class _OnlineResultsState extends State<OnlineResults> {
           const SizedBox(width: 12),
           TrackTime(found.duration),
           const SizedBox(width: 8),
-          IconButton(
-            tooltip: added
-                ? 'Уже добавлен'
-                : 'Добавить «${found.title}» в «${playlist.name}»',
-            onPressed: added
-                ? null
-                : () => widget.music.accept([
-                    saved ?? found,
-                  ], playlistID: playlist.id),
-            icon: Icon(added ? Icons.check : Icons.add),
-          ),
+          if (widget.replacing case final old?)
+            IconButton(
+              tooltip: 'Заменить на «${found.title}»',
+              onPressed: () async {
+                setState(_stop);
+                await widget.music.replaceOnline(old.id, found);
+                if (mounted) widget.onReplaced?.call();
+              },
+              icon: const Icon(Icons.swap_horiz),
+            )
+          else
+            IconButton(
+              tooltip: added
+                  ? 'Уже добавлен'
+                  : 'Добавить «${found.title}» в «${playlist.name}»',
+              onPressed: added
+                  ? null
+                  : () => widget.music.accept(
+                      [saved ?? found],
+                      playlistID: playlist.id,
+                      onTop: true,
+                    ),
+              icon: Icon(added ? Icons.check : Icons.add),
+            ),
         ],
       ),
     );
