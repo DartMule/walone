@@ -489,6 +489,7 @@ class MusicCubit extends Cubit<MusicState> {
         await repository.online.remove(old);
       } else {
         await repository.online.adopt(result, [found, ?removed]);
+        await repository.online.choose(result, found.sourceID!);
       }
       String swap(String other) =>
           other == id || other == removed?.id ? result.id : other;

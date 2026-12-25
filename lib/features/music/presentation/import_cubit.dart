@@ -20,15 +20,6 @@ import '../domain/music.dart';
 import '../domain/track_list.dart';
 import 'music_cubit.dart';
 
-class _NotFound implements Exception {
-  const _NotFound();
-}
-
-class _SearchFailed implements Exception {
-  const _SearchFailed(this.cause);
-  final Object cause;
-}
-
 class ImportState {
   const ImportState({this.busy = false, this.status = '', this.error});
   final bool busy;
@@ -46,7 +37,9 @@ class ImportCubit extends Cubit<ImportState> {
     this.spotifyPlaylistLoader = SpotifyCatalog.playlist,
     this.workerFactory = MusicProcess.new,
     this.toolInstaller = ImportTools.install,
-  }) : super(const ImportState()) {
+    SoundcloudAudio? soundcloud,
+  }) : soundcloud = soundcloud ?? SoundcloudAudio(),
+       super(const ImportState()) {
     music.repository.online.loader = loadOnline;
   }
   final Future<List<Map<String, dynamic>>> Function(
@@ -56,6 +49,7 @@ class ImportCubit extends Cubit<ImportState> {
     void Function(String),
   )
   spotifyPlaylistLoader;
+  final SoundcloudAudio soundcloud;
   final Future<String> Function(String)? toolFinder;
   Future<String> _findTool(
     String name, {
@@ -1306,7 +1300,6 @@ class ImportCubit extends Cubit<ImportState> {
     String tool,
     List<String> args, {
     bool youtube = false,
-    bool quiet = false,
   }) async {
     Future<Map<String, dynamic>> search() => _metadata(
       '${youtube ? 'ytsearch10' : 'scsearch15'}:${_query(song)}',
@@ -1319,7 +1312,7 @@ class ImportCubit extends Cubit<ImportState> {
     );
     final result = youtube
         ? await search()
-        : await _soundcloudRetry(worker, search, quiet: quiet);
+        : await _soundcloudRetry(worker, search);
     final id = RegExp(youtube ? r'^[A-Za-z0-9_-]{11}$' : r'^\d+$');
     return rankedSpotifyMatches(
       song,
@@ -1386,11 +1379,9 @@ class ImportCubit extends Cubit<ImportState> {
     ].join('\n');
   });
 
-  /// Ищет запись на SoundCloud, затем на YouTube, и сохраняет её в [target].
   /// Адрес аудио записи VK, если вход выполнен. Его даёт синхронизация.
   Future<Uri?> Function(String id, void Function() check)? vkAudio;
 
-  /// Треки VK играют прямо оттуда. Без адреса их ищут как остальные.
   /// Поиск по VK: `title`, `artist`, `duration`, `url`.
   Future<List<Map<String, dynamic>>> Function(
     String query,
@@ -1407,17 +1398,24 @@ class ImportCubit extends Cubit<ImportState> {
     MusicProcess worker,
     String ffmpeg,
   ) async {
-    const prefix = 'online:vk:';
+    // Зависшее окно VK не должно задерживать остальные источники.
+    const wait = Duration(minutes: 1);
+    final own = music.repository.online.ownID(track, AudioSource.vk);
     Object? failure;
-    if (track.sourceID!.startsWith(prefix)) {
+    if (own != null) {
       try {
-        final uri = await vkAudio?.call(
-          track.sourceID!.substring(prefix.length),
-          worker.check,
-        );
+        final uri = await vkAudio?.call(own, worker.check).timeout(wait);
         worker.check();
         if (uri != null) {
-          await _saveVk(uri, track.duration, target, root, worker, ffmpeg);
+          await _saveFound(
+            '$uri',
+            track.duration,
+            target,
+            root,
+            worker,
+            ffmpeg,
+            remote: true,
+          );
           return;
         }
       } on ImportCancelled {
@@ -1427,21 +1425,20 @@ class ImportCubit extends Cubit<ImportState> {
         failure = error;
       }
     }
-    final found = await vkSearch?.call(_query(song), worker.check) ?? const [];
+    final found =
+        await vkSearch?.call(_query(song), worker.check).timeout(wait) ??
+        const [];
     worker.check();
-    for (final row in ownFirst(
-      track,
-      'vk',
-      rankedSpotifyMatches(song, found),
-    ).take(3)) {
+    for (final row in ownFirst(own, song, found).take(3)) {
       try {
-        await _saveVk(
-          Uri.parse(row['url'] as String),
+        await _saveFound(
+          row['url'] as String,
           (row['duration'] as num).toDouble(),
           target,
           root,
           worker,
           ffmpeg,
+          remote: true,
         );
         return;
       } on ImportCancelled {
@@ -1451,28 +1448,29 @@ class ImportCubit extends Cubit<ImportState> {
         failure = error;
       }
     }
-    throw failure ?? const _NotFound();
+    throw failure ?? OnlineUnavailable('записи нет');
   }
 
-  Future<void> _saveVk(
-    Uri uri,
+  Future<void> _saveFound(
+    String input,
     double duration,
     File target,
     Directory root,
     MusicProcess worker,
-    String ffmpeg,
-  ) async {
-    final folder = await root.createTemp('vk-');
+    String ffmpeg, {
+    bool remote = false,
+  }) async {
+    final folder = await root.createTemp('found-');
     final probe = music.repository.audioFactory();
     try {
       final output = await _render(
-        '$uri',
-        AudioSection(0, duration, 'VK'),
+        input,
+        AudioSection(0, duration, 'Walone'),
         folder,
         worker,
         ffmpeg,
         0,
-        remote: true,
+        remote: remote,
       );
       final actual = await probe
           .load(output)
@@ -1490,8 +1488,11 @@ class ImportCubit extends Cubit<ImportState> {
   String _query(Map<String, dynamic> song) =>
       '${metadataArtistNames(song).join(' ')} ${searchTitle(song['name'] as String)}';
 
+  int _searches = 0;
+
   /// Поиск новых треков сразу в нескольких сервисах, каждый отвечает сам.
   Map<String, Future<List<MusicTrack>>> search(String query) {
+    _searches++;
     final online = music.repository.online;
     return {
       for (final source in online.order)
@@ -1500,14 +1501,20 @@ class ImportCubit extends Cubit<ImportState> {
         else if (!online.off.contains(source))
           source.label: source == AudioSource.vk
               ? _searchVk(query)
-              : SoundcloudAudio().search(query),
+              : soundcloud.search(query),
     };
   }
 
   Future<List<MusicTrack>> _searchVk(String query) async {
     final find = vkSearch;
     if (find == null) throw const LoginRequired('VK');
-    return [for (final row in await find(query, () {})) ?foundTrack('vk', row)];
+    final request = _searches;
+    // Прежний поиск не занимает очередь перед новым и перед плеером.
+    void check() {
+      if (request != _searches) throw ImportCancelled();
+    }
+
+    return [for (final row in await find(query, check)) ?foundTrack('vk', row)];
   }
 
   /// Перебирает источники в порядке из настроек.
@@ -1519,8 +1526,7 @@ class ImportCubit extends Cubit<ImportState> {
     final online = music.repository.online;
     // Трек, взятый прямо из сервиса, сначала ищется там же.
     bool own(AudioSource source) =>
-        source != AudioSource.youtube &&
-        track.sourceID!.startsWith('online:${source.name}:');
+        source != AudioSource.youtube && online.ownID(track, source) != null;
     final enabled = online.order.where((s) => !online.off.contains(s));
     final sources = [...enabled.where(own), ...enabled.where((s) => !own(s))];
     final root = await Directory.systemTemp.createTemp('walone-online-');
@@ -1535,9 +1541,31 @@ class ImportCubit extends Cubit<ImportState> {
       Object? temporary;
       for (final source in sources) {
         try {
-          await (source == AudioSource.vk
-              ? _loadVk(track, song, target, root, worker, ffmpeg)
-              : _loadFound(source, track, song, target, root, worker, ffmpeg));
+          await switch (source) {
+            AudioSource.vk => _loadVk(
+              track,
+              song,
+              target,
+              root,
+              worker,
+              ffmpeg,
+            ),
+            AudioSource.soundcloud => _loadSoundcloud(
+              track,
+              target,
+              root,
+              worker,
+              ffmpeg,
+            ),
+            AudioSource.youtube => _loadYoutube(
+              track,
+              song,
+              target,
+              root,
+              worker,
+              ffmpeg,
+            ),
+          };
           return;
         } on ImportCancelled {
           rethrow;
@@ -1546,13 +1574,11 @@ class ImportCubit extends Cubit<ImportState> {
           // Сбой связи или поиска затронет все треки, а не только этот.
           if (error is ImportTemporaryFailure ||
               error is ImportRateLimited ||
-              error is TimeoutException ||
-              error is _SearchFailed) {
-            temporary ??= error is _SearchFailed ? error.cause : error;
+              error is TimeoutException) {
+            temporary ??= error;
           }
           reasons.add(
             '${source.label} — ${switch (error) {
-              _NotFound() => 'записи нет',
               LoginRequired() => 'нужен вход',
               YoutubeAccessRequired() => online.browser == null ? 'нужен вход' : 'не принял вход из браузера',
               StateError(:final message) => message.replaceFirst(RegExp(r'\.$'), ''),
@@ -1570,8 +1596,28 @@ class ImportCubit extends Cubit<ImportState> {
     }
   }
 
-  Future<void> _loadFound(
-    AudioSource source,
+  Future<void> _loadSoundcloud(
+    MusicTrack track,
+    File target,
+    Directory root,
+    MusicProcess worker,
+    String ffmpeg,
+  ) async {
+    final file = File(p.join(root.path, 'soundcloud'));
+    final duration = await _soundcloudRetry(
+      worker,
+      () => soundcloud.load(
+        track,
+        file,
+        worker,
+        own: music.repository.online.ownID(track, AudioSource.soundcloud),
+      ),
+      quiet: true,
+    );
+    await _saveFound(file.path, duration, target, root, worker, ffmpeg);
+  }
+
+  Future<void> _loadYoutube(
     MusicTrack track,
     Map<String, dynamic> song,
     File target,
@@ -1579,63 +1625,49 @@ class ImportCubit extends Cubit<ImportState> {
     MusicProcess worker,
     String ffmpeg,
   ) async {
-    final youtube = source == AudioSource.youtube;
-    final String tool;
-    final List<String> args;
-    final List<Map<String, dynamic>> candidates;
-    try {
-      tool = await _findTool('yt-dlp', worker: worker);
-      args = await _arguments(
-        youtube ? ImportProvider.youtube : ImportProvider.soundcloud,
-        youtube ? music.repository.online.browser : null,
-        worker: worker,
-      );
-      candidates = await _candidates(
-        song,
-        worker,
-        root,
-        tool,
-        args,
-        youtube: youtube,
-        quiet: true,
-      );
-    } on ImportCancelled {
-      rethrow;
-    } on YoutubeAccessRequired {
-      rethrow;
-    } catch (error) {
-      worker.check();
-      if (youtube) rethrow;
-      throw _SearchFailed(error);
-    }
+    final online = music.repository.online;
+    final tool = await _findTool('yt-dlp', worker: worker);
+    final args = await _arguments(
+      ImportProvider.youtube,
+      online.browser,
+      worker: worker,
+    );
     Object? failure;
-    for (final match in ownFirst(track, source.name, candidates).take(2)) {
-      Future<void> load() => _loadMatch(
-        song,
-        '${match['id']}',
-        target,
-        root,
-        worker,
-        tool,
-        ffmpeg,
-        args,
-        youtube: youtube,
-      );
-      try {
-        await (youtube ? load() : _soundcloudRetry(worker, load, quiet: true));
-        return;
-      } on ImportCancelled {
-        rethrow;
-      } on ImportRateLimited {
-        rethrow;
-      } on YoutubeAccessRequired {
-        rethrow;
-      } catch (error) {
-        worker.check();
-        failure = error;
+    Future<bool> first(Iterable<String> ids) async {
+      for (final id in ids) {
+        try {
+          await _loadMatch(song, id, target, root, worker, tool, ffmpeg, args);
+          return true;
+        } on ImportCancelled {
+          rethrow;
+        } on ImportRateLimited {
+          rethrow;
+        } on YoutubeAccessRequired {
+          rethrow;
+        } catch (error) {
+          worker.check();
+          failure = error;
+        }
       }
+      return false;
     }
-    throw failure ?? const _NotFound();
+
+    final own = online.ownID(track, AudioSource.youtube);
+    if (own != null &&
+        RegExp(r'^[\w-]{11}$').hasMatch(own) &&
+        await first([own])) {
+      return;
+    }
+    final candidates = await _candidates(
+      song,
+      worker,
+      root,
+      tool,
+      args,
+      youtube: true,
+    );
+    if (await first(candidates.take(2).map((row) => '${row['id']}'))) return;
+    throw failure ?? OnlineUnavailable('записи нет');
   }
 
   Future<void> _loadMatch(
@@ -1646,29 +1678,26 @@ class ImportCubit extends Cubit<ImportState> {
     MusicProcess worker,
     String tool,
     String ffmpeg,
-    List<String> args, {
-    required bool youtube,
-  }) async {
+    List<String> args,
+  ) async {
     final folder = await root.createTemp('track-');
     final probe = music.repository.audioFactory();
     try {
       final row = await _metadata(
-        youtube
-            ? 'https://www.youtube.com/watch?v=$id'
-            : 'https://api.soundcloud.com/tracks/$id',
+        'https://www.youtube.com/watch?v=$id',
         worker,
         folder,
         tool,
         args,
       );
-      final duration = _checkedDuration(row, id, youtube: youtube, song: song);
+      final duration = _checkedDuration(row, id, youtube: true, song: song);
       final input = await _download(
         row,
         worker,
         folder,
         tool,
         args,
-        soundcloud: !youtube,
+        soundcloud: false,
       );
       final output = await _render(
         input,

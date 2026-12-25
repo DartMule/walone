@@ -189,6 +189,8 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         throw StateError(error);
       }
       await session.start(login: login);
+      // После входа может найтись то, чего раньше не было.
+      if (login) importer.music.repository.online.missing.value = const {};
       _emit(state.copyWith(connected: true, status: 'Читаем плейлисты…'));
       final rows = await session.library();
       final known = {

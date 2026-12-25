@@ -115,6 +115,10 @@ void main() {
     await music.play(trackID: track.id, playlistID: allMusicID);
     await pumpEventQueue();
     expect(music.state.loading, isTrue);
+    await controls.playbackState.firstWhere(
+      (s) => s.processingState == AudioProcessingState.loading,
+    );
+    expect(controls.playbackState.value.speed, 0);
     expect(controls.mediaItem.value!.id, track.id);
     expect(seen, everyElement(isTrue));
     await controls.pause();

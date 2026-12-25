@@ -145,9 +145,14 @@ class MobileAudioHandler extends BaseAudioHandler {
         ? Duration(milliseconds: (m.position * 1000).round())
         : Duration.zero;
     if (changed) mediaItem.add(item);
+    // Пока трек загружается, полоса в шторке не должна бежать.
+    final state = useMusic && m.loading
+        ? AudioProcessingState.loading
+        : AudioProcessingState.ready;
     if (playing != previous.playing) {
       unawaited(_focus(playing));
     } else if (!changed &&
+        state == previous.processingState &&
         (!useMusic ||
             (position - previous.position).abs() <
                 const Duration(milliseconds: 500))) {
@@ -155,7 +160,7 @@ class MobileAudioHandler extends BaseAudioHandler {
     }
     playbackState.add(
       PlaybackState(
-        processingState: AudioProcessingState.ready,
+        processingState: state,
         playing: playing,
         controls: [
           if (useMusic) MediaControl.skipToPrevious,
@@ -164,7 +169,7 @@ class MobileAudioHandler extends BaseAudioHandler {
         ],
         systemActions: {if (useMusic) MediaAction.seek},
         updatePosition: position,
-        speed: useMusic ? 1 : 0,
+        speed: useMusic && !m.loading ? 1 : 0,
       ),
     );
   }

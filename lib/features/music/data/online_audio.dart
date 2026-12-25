@@ -41,6 +41,24 @@ class OnlineAudio {
   /// Браузер, из которого берётся вход в YouTube.
   String? browser;
 
+  /// Записи, выбранные вручную: ID трека и ключ записи. Ключ самого трека
+  /// остаётся от Spotify, чтобы импорт его узнавал.
+  // ponytail: выбор не синхронизируется между устройствами: прежние версии
+  // отвергнут онлайн-трек со вторым ключом.
+  Map<String, String> _chosen = const {};
+
+  Future<void> choose(MusicTrack track, String key) {
+    _chosen = {..._chosen, track.id: key};
+    return _save();
+  }
+
+  /// ID записи сервиса, которую означает трек.
+  String? ownID(MusicTrack track, AudioSource source) {
+    final key = _chosen[track.id] ?? track.sourceID!;
+    final prefix = 'online:${source.name}:';
+    return key.startsWith(prefix) ? key.substring(prefix.length) : null;
+  }
+
   /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
   Future<void> setLimit(int value) async {
     await _save(limit: value);
@@ -75,6 +93,7 @@ class OnlineAudio {
     'off': [for (final source in off ?? this.off) source.name],
     // Пустой [browser] вместе с [order] означает выход.
     'browser': order == null ? this.browser : browser,
+    'chosen': _chosen,
   });
 
   /// Лежит рядом с кэшем: внутри его удалила бы очистка.
@@ -89,6 +108,11 @@ class OnlineAudio {
     };
     order = {...sources(saved?['sources']), ...AudioSource.values}.toList();
     off = sources(saved?['off']);
+    _chosen = {
+      if (saved?['chosen'] case final Map<dynamic, dynamic> rows)
+        for (final MapEntry(:key, :value) in rows.entries)
+          if (key is String && value is String) key: value,
+    };
     final login = saved?['browser'];
     browser = youtubeBrowsers.containsKey(login) ? login as String : null;
   }
@@ -178,6 +202,10 @@ class OnlineAudio {
   Future<void> reset(MusicTrack track) async {
     cancel(track.id);
     missing.value = {...missing.value}..remove(track.id);
+    if (_chosen.containsKey(track.id)) {
+      _chosen = {..._chosen}..remove(track.id);
+      await _save();
+    }
     await remove(track);
   }
 

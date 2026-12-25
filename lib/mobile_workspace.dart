@@ -476,7 +476,6 @@ class _Library extends StatelessWidget {
                     saved
                         ? library.playlist(playlist)!.name
                         : context.text('Все треки', 'All tracks'),
-                    key: const ValueKey('playlist-title'),
                     style: text.titleLarge,
                     maxLines: 2,
                     overflow: TextOverflow.ellipsis,

@@ -213,6 +213,7 @@ class _OnlineResultsState extends State<OnlineResults> {
             null => tracks.isEmpty ? 'Ничего не нашлось' : null,
             LoginRequired() =>
               'Чтобы искать здесь, войдите в $name в настройках.',
+            StateError(:final message) => message,
             _ =>
               'Не ответил. Проверьте интернет и нажмите Enter в строке поиска.',
           };

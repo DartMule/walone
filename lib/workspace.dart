@@ -19,6 +19,7 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
+import 'features/music/data/online_audio.dart';
 import 'features/music/data/soundcloud_audio.dart';
 import 'features/music/data/vk_session.dart';
 import 'features/music/data/web_library.dart';
@@ -106,7 +107,22 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
       if (!mounted || _closing != null) return;
       final session = _session = PlaybackSession(active, keyboard: keyboard);
       if (widget.mobile) {
-        session.music.repository.online.loader = SoundcloudAudio().load;
+        final online = session.music.repository.online;
+        final soundcloud = SoundcloudAudio();
+        online.loader = (track, target, worker) async {
+          try {
+            await soundcloud.load(
+              track,
+              target,
+              worker,
+              own: online.ownID(track, AudioSource.soundcloud),
+            );
+          } on OnlineUnavailable catch (error) {
+            throw OnlineUnavailable(
+              '«${track.title}», SoundCloud: ${error.message}. Скачайте трек на компьютере и синхронизируйте.',
+            );
+          }
+        };
       }
       _backups = ProfileBackups(directory, session);
       if (!widget.mobile) session.music.setVisualizationVisible(_windowVisible);

@@ -17,11 +17,13 @@ class SoundcloudAudio {
   SoundcloudAudio({this._client = HttpClient.new});
   final HttpClient Function() _client;
 
+  HttpClient _connect() => _client()
+    ..connectionTimeout = const Duration(seconds: 10)
+    ..userAgent = 'Mozilla/5.0';
+
   /// Записи SoundCloud, которые можно сыграть: без отрывков и защищённых.
   Future<List<MusicTrack>> search(String query) async {
-    final client = _client()
-      ..connectionTimeout = const Duration(seconds: 10)
-      ..userAgent = 'Mozilla/5.0';
+    final client = _connect();
     try {
       final found = await _api(client, MusicProcess(), '/search/tracks', {
         'q': query,
@@ -38,10 +40,15 @@ class SoundcloudAudio {
     }
   }
 
-  Future<void> load(MusicTrack track, File target, MusicProcess worker) async {
-    final client = _client()
-      ..connectionTimeout = const Duration(seconds: 10)
-      ..userAgent = 'Mozilla/5.0';
+  /// Сохраняет запись и возвращает её длительность. Выбранная вручную
+  /// запись [own] берётся по ID, похожие ищутся только после неё.
+  Future<double> load(
+    MusicTrack track,
+    File target,
+    MusicProcess worker, {
+    String? own,
+  }) async {
+    final client = _connect();
     // Отмена обрывает и зависшее соединение.
     worker.onCancel = () => client.close(force: true);
     try {
@@ -50,43 +57,53 @@ class SoundcloudAudio {
         'artists': track.artists,
         'duration': track.duration,
       };
+      Future<double?> first(Iterable<Map<String, dynamic>> rows) async {
+        for (final row in rows) {
+          for (final format in soundcloudFormats(row['media'])) {
+            worker.check();
+            try {
+              await _save(client, worker, row, format, target);
+              return (row['duration'] as num).toDouble();
+            } on _Rejected {
+              // Эту запись или формат не отдали: пробуем следующий.
+            }
+          }
+        }
+        return null;
+      }
+
+      if (own != null && RegExp(r'^\d+$').hasMatch(own)) {
+        try {
+          final row = await _api(client, worker, '/tracks/$own', const {});
+          final exact = soundcloudRows({
+            'collection': [row],
+          }).where((r) => r['is_preview'] != true);
+          if (await first(exact) case final duration?) return duration;
+        } on _Rejected {
+          // Выбранную запись удалили: остаются похожие.
+        }
+      }
       final found = await _api(client, worker, '/search/tracks', {
         'q': '${track.artists.join(' ')} ${searchTitle(track.title)}'.trim(),
         'limit': '20',
       });
-      final matches = ownFirst(
-        track,
-        'soundcloud',
-        rankedSpotifyMatches(song, soundcloudRows(found)),
-      );
+      final matches = rankedSpotifyMatches(song, soundcloudRows(found));
       // Защищённые записи не должны занимать попытки у открытых копий.
       final open = matches.where(
         (m) => soundcloudFormats(m['media']).isNotEmpty,
       );
-      for (final match in open.take(3)) {
-        for (final format in soundcloudFormats(match['media'])) {
-          worker.check();
-          try {
-            await _save(client, worker, match, format, target);
-            return;
-          } on ImportCancelled {
-            rethrow;
-          } on _Rejected {
-            // Эту запись или формат не отдали: пробуем следующий.
-          }
-        }
-      }
+      if (await first(open.take(3)) case final duration?) return duration;
       throw OnlineUnavailable(
         matches.isEmpty
-            ? '«${track.title}»: на SoundCloud нет полной записи.'
+            ? 'записи нет'
             : open.isEmpty
-            ? '«${track.title}»: на SoundCloud запись защищена, другой полной копии нет. Скачайте трек на компьютере и синхронизируйте.'
-            : '«${track.title}»: запись не загрузилась. Повторите позже.',
+            ? 'запись защищена, другой полной копии нет'
+            : 'запись не загрузилась',
       );
     } catch (error) {
       worker.check();
       if (error is StateError) rethrow;
-      throw StateError(
+      throw ImportTemporaryFailure(
         error is IOException || error is TimeoutException
             ? 'Нет связи с SoundCloud. Проверьте интернет и повторите.'
             : 'SoundCloud ответил непонятно: возможно, сайт изменился.',
@@ -193,7 +210,9 @@ class SoundcloudAudio {
       final key = RegExp(r'client_id[:=]"?([A-Za-z0-9]{32})').firstMatch(code);
       if (key != null) return key[1]!;
     }
-    throw StateError('SoundCloud изменил сайт: поиск пока не работает');
+    throw ImportTemporaryFailure(
+      'SoundCloud изменил сайт: поиск пока не работает',
+    );
   }
 
   Future<List<int>> _bytes(
@@ -293,16 +312,16 @@ MusicTrack? foundTrack(String service, Map<String, dynamic> row) {
   );
 }
 
-/// Запись, которую выбрали в поиске, пробуется раньше похожих.
+/// Выбранная запись [own] идёт первой и без сверки названия: её уже
+/// подтвердил пользователь.
 List<Map<String, dynamic>> ownFirst(
-  MusicTrack track,
-  String service,
-  List<Map<String, dynamic>> matches,
-) {
-  bool own(Map<String, dynamic> row) =>
-      track.sourceID == 'online:$service:${row['id']}';
-  return [...matches.where(own), ...matches.where((m) => !own(m))];
-}
+  String? own,
+  Map<String, dynamic> song,
+  List<Map<String, dynamic>> found,
+) => [
+  ...found.where((row) => row['id'] == own),
+  ...rankedSpotifyMatches(song, found.where((row) => row['id'] != own)),
+];
 
 /// Открытые форматы: сначала MP3 одним файлом, затем части. Защищённые
 /// потоки и отрывки пропускаются.

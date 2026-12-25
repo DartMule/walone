@@ -6,6 +6,8 @@ import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import 'music_process.dart';
+
 class LoginRequired implements Exception {
   const LoginRequired(this.service);
   final String service;
@@ -122,7 +124,9 @@ abstract class WebLibrary {
         signedOut = state == 'login' ? signedOut + 1 : 0;
         if (!login && signedOut >= 6) throw LoginRequired(service);
       }
-      throw StateError('$service не ответил. Проверьте соединение.');
+      throw ImportTemporaryFailure(
+        '$service не ответил. Проверьте соединение.',
+      );
     } catch (_) {
       stop();
       rethrow;
@@ -160,16 +164,18 @@ abstract class WebLibrary {
       if (result['value'] case final value?) return value;
       throw switch (result['error']) {
         'login' => LoginRequired(service),
-        'limit' => StateError(
+        'limit' => ImportTemporaryFailure(
           '$service просит подождать. Попробуйте обновить позже.',
         ),
-        'changed' => StateError(
+        'changed' => ImportTemporaryFailure(
           '$service изменил сайт. Синхронизация заработает после обновления Walone.',
         ),
-        _ => StateError('Не удалось прочитать $service. Попробуйте ещё раз.'),
+        _ => ImportTemporaryFailure(
+          'Не удалось прочитать $service. Попробуйте ещё раз.',
+        ),
       };
     }
-    throw StateError('$service не ответил. Попробуйте ещё раз.');
+    throw ImportTemporaryFailure('$service не ответил. Попробуйте ещё раз.');
   }
 
   /// Плейлисты сервиса без главного списка: `uri` и `name`.
@@ -371,7 +377,13 @@ class VkLibrary extends WebLibrary {
       }
       _idle?.cancel();
       _idle = Timer(const Duration(minutes: 5), stop);
-      return action();
+      try {
+        return await action();
+      } on LoginRequired {
+        // Открытое окно держало бы устаревший вход и после нового.
+        stop();
+        rethrow;
+      }
     });
     _last = result.then((_) {}, onError: (_) {});
     return result;

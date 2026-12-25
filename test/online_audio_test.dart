@@ -96,6 +96,29 @@ class SearchProcess extends MusicProcess {
   }
 }
 
+/// Берёт записи из [SearchProcess], чтобы тесты не ходили в сеть.
+class FakeSoundcloud extends SoundcloudAudio {
+  @override
+  Future<double> load(
+    MusicTrack track,
+    File target,
+    MusicProcess worker, {
+    String? own,
+  }) async {
+    final process = worker as SearchProcess;
+    process.searches.add('scsearch');
+    if (process.soundcloudError case final error?) throw error;
+    final row = ownFirst(own, {
+      'name': track.title,
+      'artists': track.artists,
+      'duration': track.duration,
+    }, process.soundcloud).firstOrNull;
+    if (row == null) throw OnlineUnavailable('записи нет');
+    await target.writeAsString('${row['id']}');
+    return (row['duration'] as num).toDouble();
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   late Directory root;
@@ -652,7 +675,11 @@ void main() {
   testWidgets('Прыжок по списку не строит строки по пути', (tester) async {
     final tracks = [for (var i = 0; i < 1200; i++) online('t$i')];
     await tester.runAsync(() => playlist(tracks));
-    final importer = ImportCubit(music, FakeVkSession(root));
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+    );
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
       const MethodChannel('desktop_drop'),
       (_) async => null,
@@ -734,6 +761,7 @@ void main() {
       final importer = ImportCubit(
         music,
         FakeVkSession(root),
+        soundcloud: FakeSoundcloud(),
         toolFinder: (name) async => name,
       );
       final track = online('song', title: 'Песня', duration: 200);
@@ -762,6 +790,7 @@ void main() {
         ImportCubit(
             music,
             FakeVkSession(root),
+            soundcloud: FakeSoundcloud(),
             toolFinder: (name) async => name,
           )
           ..vkSearch = (query, _) async {
@@ -785,13 +814,7 @@ void main() {
     expect(asked, ['Автор Песня']);
     expect(worker.searches, isEmpty);
 
-    // Запись, выбранная в VK, берётся по своему ID раньше похожих.
-    final chosen = foundTrack('vk', vkRows.last)!;
-    expect(chosen.sourceID, 'online:vk:1_2');
-    expect(ownFirst(chosen, 'vk', vkRows).map((row) => row['id']), [
-      '1_2',
-      '1_1',
-    ]);
+    expect(foundTrack('vk', vkRows.last)!.sourceID, 'online:vk:1_2');
 
     await cache.setSources(off: {AudioSource.vk, AudioSource.youtube});
     worker = process();
@@ -868,6 +891,7 @@ void main() {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => name,
     );
     await expectLater(
@@ -885,13 +909,14 @@ void main() {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => name,
     );
     await expectLater(
       importer.loadOnline(
         online('song', title: 'Песня'),
         File(p.join(root.path, 'target.m4a')),
-        SearchProcess(soundcloudError: StateError('Нужна полная сборка')),
+        SearchProcess(soundcloudError: ImportTemporaryFailure('Нет связи')),
       ),
       throwsA(isNot(isA<OnlineUnavailable>())),
     );
@@ -903,6 +928,7 @@ void main() {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => name,
       workerFactory: () => worker,
       spotifyPlaylistLoader: (_, _, _, _) async => [
@@ -935,7 +961,11 @@ void main() {
       'spotify:track:1234567890123456789012,"Песня, ""та самая""",Автор;Гость,185000,\r\n'
       ',Без длительности,Автор,,\r\n',
     );
-    final importer = ImportCubit(music, FakeVkSession(root));
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+    );
     for (var i = 0; i < 2; i++) {
       await importer.importTrackList(csv.path);
       expect(importer.state.error, isNull);
@@ -977,6 +1007,7 @@ void main() {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => throw StateError('Сеть не нужна'),
     );
     // b уже в кэше, поэтому поиск и инструменты не нужны.
@@ -1047,6 +1078,7 @@ void main() {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => throw StateError('Сеть не нужна'),
     );
     await importer.importTrackList(csv.path);
@@ -1189,6 +1221,7 @@ void main() {
         final importer = ImportCubit(
           music,
           FakeVkSession(root),
+          soundcloud: FakeSoundcloud(),
           toolFinder: (name) async => name,
           workerFactory: () => worker,
           spotifyPlaylistLoader: (_, _, _, _) async => [
@@ -1224,10 +1257,72 @@ void main() {
     );
   }
 
+  test('Выбранная вручную запись переживает кэш и перезапуск', () async {
+    final row = {
+      'id': '1_2',
+      // Скобки со словом live не проходят обычную сверку версии.
+      'title': 'Песня (with Live Band)',
+      'artist': 'Автор',
+      'duration': 200,
+      'url': 'https://example.com/1_2.mp3',
+    };
+    final other = {...row, 'id': '1_1', 'title': 'Песня', 'duration': 201};
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+      toolFinder: (name) async => name,
+    )..vkSearch = (_, _) async => [other, row];
+    final old = online('old', title: 'Песня', duration: 201);
+    await playlist([old]);
+    final worker = SearchProcess(
+      soundcloud: [
+        {'id': '100', 'title': 'Песня', 'uploader': 'Автор', 'duration': 201},
+      ],
+    );
+    expect(await music.replaceOnline(old.id, foundTrack('vk', row)!), isTrue);
+    final track = repository.library.track(old.id)!;
+    final target = File(p.join(root.path, 'target.m4a'));
+    // SoundCloud стоит раньше, но пользователь выбрал запись VK.
+    await importer.loadOnline(track, target, worker);
+    expect(worker.searches, isEmpty);
+    expect(await target.readAsString(), '200.0');
+
+    final reopened = OnlineAudio(repository.online.directory);
+    await reopened.loadSettings();
+    expect(reopened.ownID(track, AudioSource.vk), '1_2');
+
+    // Другое устройство заменило запись: прежний выбор больше не действует.
+    await repository.online.reset(track);
+    expect(repository.online.ownID(track, AudioSource.vk), isNull);
+    await importer.loadOnline(track, target, worker);
+    expect(worker.searches, ['scsearch']);
+    await importer.close();
+  });
+
+  test('Лимит VK не помечает трек ненайденным', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+      toolFinder: (name) async => name,
+    )..vkSearch = (_, _) => throw ImportTemporaryFailure('VK просит подождать');
+    await expectLater(
+      importer.loadOnline(
+        online('song', title: 'Песня'),
+        File(p.join(root.path, 'target.m4a')),
+        SearchProcess(),
+      ),
+      throwsA(isA<ImportTemporaryFailure>()),
+    );
+    await importer.close();
+  });
+
   test('Подменённый ответ с чужим ID не загружается', () async {
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => name,
     );
     final target = File(p.join(root.path, 'result.m4a'));
@@ -1236,12 +1331,12 @@ void main() {
         online('a', title: 'Песня'),
         target,
         SearchProcess(
-          returnedID: '999',
-          soundcloud: [
+          returnedID: 'zzzzzzzzzzz',
+          youtube: [
             {
-              'id': '100',
-              'title': 'Песня',
-              'uploader': 'Автор',
+              'id': 'abcdefghijk',
+              'title': 'Автор - Песня',
+              'uploader': 'Другой',
               'duration': 10,
             },
           ],
@@ -1273,7 +1368,11 @@ void main() {
     await csv.writeAsString(
       'Track Name,Artist Name(s),Track Duration (ms)\nПесня,Автор,1000\n',
     );
-    final importer = ImportCubit(music, FakeVkSession(root));
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+    );
     await importer.importTrackList(csv.path);
     expect(importer.state.error, isNull);
     final json = jsonDecode(jsonEncode(repository.versions.toJson()));
