@@ -93,6 +93,15 @@ class _ExchangeState extends State<_Exchange> {
   }
 
   Future<String?> send(PlaylistTransfer active, bool nearby) async {
+    if (audio &&
+        widget.music.repository.library
+            .tracksIn(selected)
+            .any((track) => track.online)) {
+      return t(
+        'В плейлисте есть онлайн-треки без файлов. Скачайте их или отправьте плейлист без аудио.',
+        'This playlist has online tracks without files. Download them or send it without audio.',
+      );
+    }
     final offer = await PlaylistOffer.prepare(
       widget.music.repository,
       selected!,

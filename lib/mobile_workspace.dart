@@ -586,10 +586,15 @@ class _Library extends StatelessWidget {
               } else if (action == 'delete') {
                 if (await _confirm(
                   context,
-                  context.text(
-                    'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
-                    'Move “${track.title}” to trash for 30 days? Deletion will sync.',
-                  ),
+                  track.online
+                      ? context.text(
+                          'Удалить онлайн-трек «${track.title}»? У него нет файла, восстановить из корзины его нельзя. Удаление передастся при обмене.',
+                          'Delete online track “${track.title}”? It has no file and cannot be restored from trash. Deletion will sync.',
+                        )
+                      : context.text(
+                          'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
+                          'Move “${track.title}” to trash for 30 days? Deletion will sync.',
+                        ),
                 )) {
                   await music.removeTracks({track.id});
                 }

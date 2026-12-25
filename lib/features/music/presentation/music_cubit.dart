@@ -26,6 +26,9 @@ class MusicState {
   });
   final MusicLibrary library;
   final bool playing;
+
+  /// Играет или готовится: нажатие должно ставить на паузу.
+  bool get active => playing || loading;
   final double position;
   final bool loading;
   final bool importing;
@@ -598,6 +601,43 @@ class MusicCubit extends Cubit<MusicState> {
     }
   }
 
+  // Файл той же записи встаёт на место онлайн-трека во всех плейлистах.
+  MusicLibrary _replaceOnline(List<MusicTrack> files, String? replacing) {
+    final library = repository.library;
+    final sources = {for (final t in files) 'online:${t.sourceID}': t};
+    final swaps = {
+      for (final track in library.tracks)
+        if (track.online)
+          if (track.id == replacing ? files.single : sources[track.sourceID]
+              case final file?)
+            if (!file.online) track.id: file,
+    };
+    if (swaps.isEmpty) return library;
+    String? swap(String? id) => swaps[id]?.id ?? id;
+    _loaded = swap(_loaded);
+    _remaining = [];
+    _history = [];
+    final known = library.tracks.map((t) => t.id).toSet();
+    return library.copyWith(
+      tracks: [
+        for (final track in library.tracks)
+          if (swaps[track.id] case final file?) ...[
+            // Правки названия и исполнителей пользователя сохраняются.
+            if (known.add(file.id))
+              file.copyWith(title: track.title, artists: track.artists),
+          ] else
+            track,
+      ],
+      playlists: [
+        for (final list in library.playlists)
+          list.copyWith(
+            trackIDs: {for (final id in list.trackIDs) swap(id)!}.toList(),
+          ),
+      ],
+      trackID: swap(library.trackID),
+    );
+  }
+
   // Импорт готовых файлов фиксируется одной транзакцией, в том числе при нарезке.
   Future<void> accept(
     List<MusicTrack> tracks, {
@@ -605,9 +645,10 @@ class MusicCubit extends Cubit<MusicState> {
     String? newPlaylistName,
     String? importPlaylistID,
     String? replacing,
+    String? replacingOnline,
     bool repairMissingArtists = false,
   }) => _transaction(() async {
-    final library = repository.library;
+    final library = _replaceOnline(tracks, replacingOnline);
     final known = {for (final t in library.tracks) t.id: t};
     for (final track in tracks) {
       final previous = known[track.id];
@@ -871,11 +912,15 @@ class MusicCubit extends Cubit<MusicState> {
       await _run(() async {
         if (revision != _fetchRevision) return;
         _fetching = null;
-        if (!_intent || repository.library.trackID != track.id) return;
-        if (failure == null) return _start();
+        if (!_intent) return;
+        // Другой id здесь значит, что трек тем временем скачали файлом.
+        if (failure == null || repository.library.trackID != track.id) {
+          return _start();
+        }
         if (failure is OnlineUnavailable &&
             _advanced &&
             _skipped < 3 &&
+            playbackQueue.length > 1 &&
             repository.library.repeatMode != MusicRepeat.track) {
           _skipped++;
           return _next(automatic: true, unavailable: true);

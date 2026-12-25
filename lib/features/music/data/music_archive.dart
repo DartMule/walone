@@ -63,7 +63,8 @@ class MusicArchive {
     };
     final json = jsonEncode({
       'format': 'walone-music',
-      'version': 2,
+      // Прежние версии требуют файл для каждого трека.
+      'version': library.tracks.any((t) => t.online) ? 3 : 2,
       'library': library.toJson(),
       'files': files,
       'playlistFiles': playlists,
@@ -156,7 +157,7 @@ class MusicArchive {
       }
       final json = jsonMap(jsonDecode(utf8.decode(bytes)));
       if (json['format'] != 'walone-music' ||
-          ![1, 2].contains(json['version'])) {
+          ![1, 2, 3].contains(json['version'])) {
         throw const FormatException('Неизвестная версия архива Walone');
       }
       final library = MusicLibrary.fromJson(jsonMap(json['library']));
@@ -170,7 +171,7 @@ class MusicArchive {
       final paths = {...files.values, ...playlists.values, manifest};
       if (files.length != stored.length ||
           stored.any((t) => !files.containsKey(t.id)) ||
-          json['version'] == 2 &&
+          json['version'] != 1 &&
               (playlists.length != library.playlists.length ||
                   library.playlists.any((p) => !playlists.containsKey(p.id))) ||
           files.values.any((path) => !path.startsWith('audio/')) ||

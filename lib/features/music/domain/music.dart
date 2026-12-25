@@ -54,7 +54,7 @@ class MusicTrack {
   }) : artists = List.unmodifiable(cleanArtistNames(artists ?? [artist]));
 
   /// Запись без файла в медиатеке: аудио находит и временно хранит OnlineAudio.
-  /// Формат базы и обмена не меняется, для старых версий это трек без аудио.
+  /// Формат базы и обмена не меняется: прежние версии видят трек без аудио.
   factory MusicTrack.online({
     required String key,
     required String title,
@@ -62,7 +62,7 @@ class MusicTrack {
     required double duration,
   }) {
     final sourceID = 'online:$key';
-    final id = sha256.convert(utf8.encode(sourceID)).toString();
+    final id = _onlineID(sourceID);
     return MusicTrack(
       id: id,
       title: title,
@@ -72,6 +72,8 @@ class MusicTrack {
       artists: artists,
     );
   }
+  static String _onlineID(String sourceID) =>
+      sha256.convert(utf8.encode(sourceID)).toString();
   bool get online => sourceID?.startsWith('online:') ?? false;
   final String id;
   final String title;
@@ -106,6 +108,10 @@ class MusicTrack {
         !RegExp('^${track.id}\\.[a-zA-Z0-9]{1,10}\$')
             .hasMatch(track.filename)) {
       throw const FormatException('Небезопасное имя файла медиатеки');
+    }
+    // Чужой архив не должен превращать сохранённый файл в онлайн-трек.
+    if (track.online && track.id != _onlineID(track.sourceID!)) {
+      throw const FormatException('Повреждён онлайн-трек медиатеки');
     }
     return track;
   }

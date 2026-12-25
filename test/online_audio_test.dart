@@ -2,16 +2,21 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:walone/features/music/data/music_process.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/data/online_audio.dart';
+import 'package:walone/features/music/data/playlist_offer.dart';
 import 'package:walone/features/music/domain/import.dart';
+import 'package:walone/features/music/domain/library_replica.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/domain/track_list.dart';
 import 'package:walone/features/music/presentation/import_cubit.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/features/music/presentation/music_page.dart';
 import 'package:walone/features/profile/data/backup_file.dart';
 
 import 'media_fakes.dart';
@@ -215,6 +220,10 @@ void main() {
     expect(await cache.ready(tracks[0]), isTrue);
     expect(await cache.ready(tracks[1]), isFalse);
     expect(await cache.ready(tracks[2]), isTrue);
+    expect(cache.cached.value, {tracks[0].id, tracks[2].id});
+    final reopened = OnlineAudio(cache.directory);
+    await reopened.prune();
+    expect(reopened.cached.value, cache.cached.value);
   });
 
   for (final (name, soundcloud, found) in [
@@ -331,6 +340,10 @@ void main() {
       await importer.importTrackList(csv.path);
       expect(importer.state.error, isNull);
       expect(importer.state.status, contains('Пропущено: 1'));
+      expect(
+        importer.state.status,
+        contains('Новых онлайн-треков: ${i == 0 ? 2 : 0}'),
+      );
       final library = repository.library;
       expect(library.tracks, hasLength(2));
       expect(library.tracks.first.title, 'Песня, "та самая"');
@@ -347,6 +360,127 @@ void main() {
   test('CSV без нужных колонок и с незакрытой кавычкой отклоняется', () {
     expect(() => parseTrackList('a,b\n1,2', 'x'), throwsFormatException);
     expect(() => parseCsv('"a'), throwsFormatException);
+  });
+
+  test('Скачивание заменяет онлайн-трек файлом на его месте', () async {
+    final tracks = [
+      online('a'),
+      online('b', title: 'Моё название'),
+      online('c'),
+    ];
+    repository.online.loader = (track, target, _) => target.writeAsString(
+      '${10 + tracks.indexWhere((t) => t.id == track.id)}',
+    );
+    final id = await playlist(tracks);
+    await music.play(trackID: tracks[1].id, playlistID: id);
+    await until((s) => s.playing);
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      toolFinder: (name) async => throw StateError('Сеть не нужна'),
+    );
+    // b уже в кэше, поэтому поиск и инструменты не нужны.
+    await importer.downloadOnline({tracks[1].id});
+    expect(importer.state.error, isNull);
+    final library = repository.library;
+    final saved = library.tracks[1];
+    expect(saved.online, isFalse);
+    expect(saved.title, 'Моё название');
+    expect(saved.sourceID, 'spotify:b');
+    expect(await File(repository.pathFor(saved)).exists(), isTrue);
+    expect(library.playlist(id)!.trackIDs, [
+      tracks[0].id,
+      saved.id,
+      tracks[2].id,
+    ]);
+    expect(library.trackID, saved.id);
+    expect(music.state.playing, isTrue);
+    await importer.close();
+  });
+
+  test('Скачанный во время поиска трек начинает играть из файла', () async {
+    final track = online('a');
+    final gate = Completer<void>();
+    repository.online.loader = (_, _, _) => gate.future;
+    final id = await playlist([track]);
+    await music.play(trackID: track.id, playlistID: id);
+    final file = await File(p.join(root.path, 'a.m4a')).writeAsString('10');
+    final saved = await repository.prepareFile(
+      file.path,
+      sourceID: 'spotify:a',
+    );
+    await music.accept([saved], playlistID: allMusicID);
+    expect(repository.library.tracks.single.id, saved.id);
+    gate.completeError(OnlineUnavailable('Не найдено'));
+    await until((s) => s.playing);
+    expect(music.state.error, isNull);
+  });
+
+  test('Последний ненайденный трек очереди показывает причину', () async {
+    final tracks = [online('a'), online('missing')];
+    repository.online.loader = (track, target, _) async {
+      if (track.title == 'missing') throw OnlineUnavailable('Не найдено');
+      await target.writeAsString('10');
+    };
+    final id = await playlist(tracks);
+    await music.play(trackID: tracks.first.id, playlistID: id);
+    await until((s) => s.playing);
+    output.complete.add(null);
+    await until((s) => s.error != null);
+    expect(music.state.error, contains('Не найдено'));
+    expect(music.state.active, isFalse);
+  });
+
+  test('Длинное имя CSV не ломает обмен медиатекой', () async {
+    final csv = File(p.join(root.path, '${'歌' * 60}.csv'));
+    await csv.writeAsString(
+      'Track Name,Artist Name(s),Track Duration (ms)\nПесня,Автор,1000\n',
+    );
+    final importer = ImportCubit(music, FakeVkSession(root));
+    await importer.importTrackList(csv.path);
+    expect(importer.state.error, isNull);
+    final json = jsonDecode(jsonEncode(repository.versions.toJson()));
+    LibraryVersions.fromJson(json as Map<String, dynamic>);
+    await importer.close();
+  });
+
+  testWidgets('Метка трека меняется, когда он попадает в кэш', (tester) async {
+    final track = online('a');
+    late String id;
+    await tester.runAsync(() async => id = await playlist([track]));
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: BlocProvider.value(
+            value: music,
+            child: MusicTrackTile(
+              track: track,
+              playlist: repository.library.playlist(id)!,
+              index: 0,
+              state: music.state,
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.cloud_queue), findsOneWidget);
+    repository.online.loader = (_, target, _) => target.writeAsString('10');
+    await tester.runAsync(() => repository.online.fetch(track));
+    await tester.pump();
+    expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
+    await tester.tap(find.byTooltip('Действия с треком'));
+    await tester.pumpAndSettle();
+    expect(find.text('Скачать'), findsOneWidget);
+    expect(find.text('Разделить на треки…'), findsNothing);
+  });
+
+  test('Получатель плейлиста сохраняет онлайн-трек, подделка отклоняется', () {
+    final track = online('a');
+    expect(PlaylistOffer.publicTrack(track).online, isTrue);
+    expect(
+      () => MusicTrack.fromJson({...track.toJson(), 'sourceID': 'online:x'}),
+      throwsFormatException,
+    );
   });
 
   test('Архив и резервная копия сохраняют онлайн-треки', () async {

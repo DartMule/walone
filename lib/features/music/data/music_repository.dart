@@ -38,6 +38,11 @@ class MusicRepository {
     await cleanTrash();
     await PartialAudio(directory).prune();
     await PartialAudio.playlists(directory).prune();
+    try {
+      await online.prune();
+    } on FileSystemException {
+      // Недоступный кэш не мешает открыть медиатеку.
+    }
   });
 
   Future<void> _initialize() async {

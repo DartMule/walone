@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
@@ -1066,7 +1067,8 @@ class ImportCubit extends Cubit<ImportState> {
     return '$label: добавлено $added, пропущено $skipped.';
   }
 
-  Future<void> _addOnline(
+  /// Возвращает число новых для медиатеки треков.
+  Future<int> _addOnline(
     List<Map<String, dynamic>> songs, {
     required String name,
     String? playlistID,
@@ -1092,12 +1094,14 @@ class ImportCubit extends Cubit<ImportState> {
             ),
       );
     }
+    final before = music.repository.library.tracks.map((t) => t.id).toSet();
     await music.accept(
       tracks,
       playlistID: playlistID,
       importPlaylistID: importPlaylistID,
       newPlaylistName: String.fromCharCodes(name.trim().runes.take(80)),
     );
+    return tracks.map((t) => t.id).toSet().difference(before).length;
   }
 
   /// Онлайн-треки из CSV: личные плейлисты и «Любимые треки» Spotify
@@ -1121,16 +1125,98 @@ class ImportCubit extends Cubit<ImportState> {
       );
       var added = 0;
       for (final MapEntry(key: name, value: songs) in list.playlists.entries) {
-        await _addOnline(
+        added += await _addOnline(
           songs,
           name: name,
-          importPlaylistID: 'online:csv:${Uri.encodeComponent(name)}',
+          importPlaylistID: 'online:csv:${sha256.convert(utf8.encode(name))}',
         );
-        added += songs.length;
       }
-      return 'Добавлено онлайн: $added. Плейлистов: ${list.playlists.length}. Пропущено: ${list.skipped}.';
+      return 'Новых онлайн-треков: $added. Плейлистов: ${list.playlists.length}. Пропущено: ${list.skipped}.';
     });
   }
+
+  Future<List<Map<String, dynamic>>> _candidates(
+    Map<String, dynamic> song,
+    MusicProcess worker,
+    Directory root,
+    String tool,
+    List<String> args, {
+    bool youtube = false,
+    bool quiet = false,
+  }) async {
+    Future<Map<String, dynamic>> search() => _metadata(
+      '${youtube ? 'ytsearch10' : 'scsearch15'}:${metadataArtistNames(song).join(' ')} ${song['name']}',
+      worker,
+      root,
+      tool,
+      args,
+      flat: true,
+      limit: 15,
+    );
+    final result = youtube
+        ? await search()
+        : await _soundcloudRetry(worker, search, quiet: quiet);
+    final id = RegExp(youtube ? r'^[A-Za-z0-9_-]{11}$' : r'^\d+$');
+    return rankedSpotifyMatches(
+      song,
+      (result['entries'] as List<dynamic>? ?? [])
+          .whereType<Map<String, dynamic>>()
+          .where((row) => id.hasMatch('${row['id']}')),
+    );
+  }
+
+  /// Сохраняет онлайн-треки файлами: они остаются на своих местах в плейлистах.
+  Future<void> downloadOnline(Set<String> ids) => _run((worker, root) async {
+    final repository = music.repository;
+    final tracks = repository.library.tracks
+        .where((t) => t.online && ids.contains(t.id))
+        .toList();
+    if (tracks.isEmpty) throw StateError('Нет онлайн-треков для скачивания');
+    var saved = 0;
+    final failures = <String>[];
+    for (var i = 0; i < tracks.length; i++) {
+      worker.check();
+      final track = tracks[i];
+      _status('Скачиваем ${i + 1} из ${tracks.length}: ${track.title}');
+      final file = File(p.join(root.path, track.filename));
+      MusicTrack? prepared;
+      try {
+        if (await repository.online.ready(track)) {
+          await repository.online.file(track).copy(file.path);
+        } else {
+          await loadOnline(track, file, worker);
+        }
+        prepared = await repository.prepareFile(
+          file.path,
+          title: track.title,
+          sourceID: track.sourceID!.substring('online:'.length),
+          artists: track.artists,
+        );
+        worker.check();
+        await music.accept(
+          [prepared],
+          playlistID: allMusicID,
+          replacingOnline: track.id,
+        );
+        saved++;
+      } on ImportCancelled {
+        rethrow;
+      } on ImportRateLimited {
+        rethrow;
+      } catch (error) {
+        worker.check();
+        failures.add(error is StateError ? error.message : '$error');
+      } finally {
+        if (prepared != null) await repository.discard([prepared]);
+        if (await file.exists()) await file.delete();
+      }
+    }
+    if (saved == 0) throw StateError(failures.take(5).join('\n'));
+    return [
+      'Скачано: $saved из ${tracks.length}.',
+      ...failures.take(5),
+    ].join('\n');
+  });
 
   /// Ищет запись на SoundCloud, затем на YouTube, и сохраняет её в [target].
   Future<void> loadOnline(
@@ -1154,51 +1240,35 @@ class ImportCubit extends Cubit<ImportState> {
         ImportProvider.youtube,
       ]) {
         final youtube = provider == ImportProvider.youtube;
-        Future<T> attempt<T>(Future<T> Function() operation) => youtube
-            ? operation()
-            : _soundcloudRetry(worker, operation, quiet: true);
         try {
           final args = await _arguments(provider, null, worker: worker);
-          final search = await attempt(
-            () => _metadata(
-              '${youtube ? 'ytsearch10' : 'scsearch15'}:${track.artists.join(' ')} ${track.title}',
-              worker,
-              root,
-              tool,
-              args,
-              flat: true,
-              limit: 15,
-            ),
-          );
-          final candidates = rankedSpotifyMatches(
+          final candidates = await _candidates(
             song,
-            (search['entries'] as List<dynamic>? ?? [])
-                .whereType<Map<String, dynamic>>()
-                .where(
-                  (row) =>
-                      (youtube
-                              ? RegExp(r'^[A-Za-z0-9_-]{11}$')
-                              : RegExp(r'^\d+$'))
-                          .hasMatch('${row['id']}'),
-                ),
+            worker,
+            root,
+            tool,
+            args,
+            youtube: youtube,
+            quiet: true,
           );
           for (final match in candidates.take(2)) {
             try {
-              await attempt(
-                () => _loadMatch(
-                  song,
-                  youtube
-                      ? 'https://www.youtube.com/watch?v=${match['id']}'
-                      : 'https://api.soundcloud.com/tracks/${match['id']}',
-                  target,
-                  root,
-                  worker,
-                  tool,
-                  ffmpeg,
-                  args,
-                  soundcloud: !youtube,
-                ),
+              Future<void> load() => _loadMatch(
+                song,
+                youtube
+                    ? 'https://www.youtube.com/watch?v=${match['id']}'
+                    : 'https://api.soundcloud.com/tracks/${match['id']}',
+                target,
+                root,
+                worker,
+                tool,
+                ffmpeg,
+                args,
+                soundcloud: !youtube,
               );
+              await (youtube
+                  ? load()
+                  : _soundcloudRetry(worker, load, quiet: true));
               return;
             } on ImportCancelled {
               rethrow;
@@ -1232,6 +1302,8 @@ class ImportCubit extends Cubit<ImportState> {
             ? '«${track.title}»: запись найдена, но не загрузилась. Повторите позже.'
             : failure is YoutubeAccessRequired
             ? '«${track.title}»: на SoundCloud нет полной записи, а YouTube требует проверку «не бот». Повторите позже или импортируйте трек по ссылке YouTube.'
+            : failure is StateError
+            ? '«${track.title}»: на SoundCloud нет полной записи. ${failure.message}'
             : '«${track.title}»: подходящая запись не найдена на SoundCloud и YouTube.',
       );
     } finally {
@@ -1348,13 +1420,13 @@ class ImportCubit extends Cubit<ImportState> {
             song,
       ];
       if (valid.isEmpty) throw StateError('Spotify не вернул список треков');
-      await _addOnline(
+      final added = await _addOnline(
         valid,
         playlistID: link.playlist ? null : destination,
         importPlaylistID: link.playlist ? 'online:${link.id}' : null,
         name: valid.first['list_name'] as String? ?? 'Spotify',
       );
-      return 'Spotify: добавлено онлайн ${valid.length}, пропущено ${songs.length - valid.length}.';
+      return 'Spotify: новых онлайн-треков $added, пропущено ${songs.length - valid.length}.';
     }
     var added = 0, skipped = 0;
     Object? lastError;
@@ -1387,24 +1459,7 @@ class ImportCubit extends Cubit<ImportState> {
         continue;
       }
       try {
-        final search = await _soundcloudRetry(
-          worker,
-          () => _metadata(
-            'scsearch15:${metadataArtistNames(song).join(' ')} ${song['name']}',
-            worker,
-            root,
-            tool,
-            args,
-            flat: true,
-            limit: 15,
-          ),
-        );
-        final candidates = rankedSpotifyMatches(
-          song,
-          (search['entries'] as List<dynamic>? ?? [])
-              .whereType<Map<String, dynamic>>()
-              .where((row) => RegExp(r'^\d+$').hasMatch('${row['id']}')),
-        );
+        final candidates = await _candidates(song, worker, root, tool, args);
         var imported = false;
         Object? candidateError;
         for (final match in candidates.take(3)) {
