@@ -8,7 +8,7 @@ import '../../sensor/presentation/sensor_panel.dart';
 import '../../keyboard/presentation/keyboard_cubit.dart';
 import '../../keyboard/presentation/keyboard_page.dart';
 import '../../music/presentation/music_storage.dart';
-import '../../music/presentation/spotify_sync.dart';
+import '../../music/presentation/library_sync.dart';
 import '../../profile/presentation/profile_page.dart';
 import 'settings_cubit.dart';
 import 'theme_colors.dart';
@@ -178,7 +178,9 @@ class SettingsPage extends StatelessWidget {
             ),
             const SizedBox(height: 16),
             if (context.read<SpotifySync?>() != null) ...const [
-              SpotifySettings(),
+              LibrarySyncSettings<SpotifySync>(),
+              SizedBox(height: 16),
+              LibrarySyncSettings<VkSync>(),
               SizedBox(height: 16),
             ],
             const MusicStorageSettings(),

@@ -5,13 +5,13 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/storage.dart';
 import '../../../core/widgets.dart';
-import '../data/spotify_session.dart';
+import '../data/web_library.dart';
 import 'import_cubit.dart';
 import 'playlist_shelf.dart';
 
-/// Плейлист Spotify и то, что о нём уже известно Walone.
-class SpotifyList {
-  const SpotifyList({
+/// Плейлист сервиса и то, что о нём уже известно Walone.
+class SyncList {
+  const SyncList({
     required this.uri,
     required this.name,
     this.enabled = false,
@@ -28,7 +28,7 @@ class SpotifyList {
   /// Треки, которые уже были предложены: удалённое в Walone не возвращается.
   final Set<String> seen;
 
-  factory SpotifyList.fromJson(Map<String, dynamic> row) => SpotifyList(
+  factory SyncList.fromJson(Map<String, dynamic> row) => SyncList(
     uri: row['uri'] as String,
     name: row['name'] as String,
     enabled: row['enabled'] as bool,
@@ -44,8 +44,8 @@ class SpotifyList {
   };
 }
 
-class SpotifySyncState {
-  const SpotifySyncState({
+class LibrarySyncState {
+  const LibrarySyncState({
     this.connected = false,
     this.busy = false,
     this.lists = const [],
@@ -55,19 +55,19 @@ class SpotifySyncState {
   });
   final bool connected;
   final bool busy;
-  final List<SpotifyList> lists;
+  final List<SyncList> lists;
   final DateTime? checked;
   final String status;
   final String? error;
 
-  SpotifySyncState copyWith({
+  LibrarySyncState copyWith({
     bool? connected,
     bool? busy,
-    List<SpotifyList>? lists,
+    List<SyncList>? lists,
     DateTime? checked,
     String status = '',
     String? error,
-  }) => SpotifySyncState(
+  }) => LibrarySyncState(
     connected: connected ?? this.connected,
     busy: busy ?? this.busy,
     lists: lists ?? this.lists,
@@ -77,12 +77,12 @@ class SpotifySyncState {
   );
 }
 
-/// Подтягивает новые треки из Spotify. Удалённое в Spotify остаётся в Walone.
-class SpotifySync extends Cubit<SpotifySyncState> {
-  SpotifySync(this.importer, this.session, this.store)
-    : super(const SpotifySyncState());
+/// Подтягивает новые треки из сервиса. Удалённое в нём остаётся в Walone.
+abstract class LibrarySync extends Cubit<LibrarySyncState> {
+  LibrarySync(this.importer, this.session, this.store)
+    : super(const LibrarySyncState());
   final ImportCubit importer;
-  final SpotifySession session;
+  final WebLibrary session;
   final JsonStore store;
   static const interval = Duration(hours: 6);
   Timer? _timer;
@@ -92,12 +92,12 @@ class SpotifySync extends Cubit<SpotifySyncState> {
     try {
       if (await store.read() case final row?) {
         emit(
-          SpotifySyncState(
+          LibrarySyncState(
             connected: row['connected'] as bool,
             checked: DateTime.tryParse(row['checked'] as String? ?? ''),
             lists: [
               for (final list in row['lists'] as List<dynamic>)
-                SpotifyList.fromJson(jsonMap(list)),
+                SyncList.fromJson(jsonMap(list)),
             ],
           ),
         );
@@ -105,8 +105,9 @@ class SpotifySync extends Cubit<SpotifySyncState> {
     } catch (_) {
       store.protect();
       emit(
-        const SpotifySyncState(
-          error: 'Настройки Spotify повреждены. Синхронизация выключена.',
+        LibrarySyncState(
+          error:
+              'Настройки ${session.service} повреждены. Синхронизация выключена.',
         ),
       );
       return;
@@ -137,7 +138,7 @@ class SpotifySync extends Cubit<SpotifySyncState> {
     return _task = _sync(login);
   }
 
-  void _emit(SpotifySyncState next) {
+  void _emit(LibrarySyncState next) {
     if (!isClosed) emit(next);
   }
 
@@ -145,7 +146,9 @@ class SpotifySync extends Cubit<SpotifySyncState> {
     _emit(
       state.copyWith(
         busy: true,
-        status: login ? 'Войдите в открывшемся окне…' : 'Открываем Spotify…',
+        status: login
+            ? 'Войдите в открывшемся окне…'
+            : 'Открываем ${session.service}…',
       ),
     );
     try {
@@ -157,17 +160,17 @@ class SpotifySync extends Cubit<SpotifySyncState> {
         state.copyWith(
           status: 'Читаем плейлисты…',
           lists: [
-            known[SpotifySession.likedURI] ??
-                const SpotifyList(
-                  uri: SpotifySession.likedURI,
-                  name: 'Любимые треки',
+            known[session.likedURI] ??
+                SyncList(
+                  uri: session.likedURI,
+                  name: session.likedName,
                   enabled: true,
                 ),
             for (final row in rows)
               if ((row['uri'], row['name'])
                   case (final String uri, final String name)
-                  when uri.startsWith('spotify:playlist:'))
-                SpotifyList(
+                  when session.isPlaylist(uri))
+                SyncList(
                   uri: uri,
                   name: name,
                   enabled: known[uri]?.enabled ?? false,
@@ -179,9 +182,17 @@ class SpotifySync extends Cubit<SpotifySyncState> {
       );
       await _save();
       var added = 0;
+      final skipped = <String>[];
       for (final list in state.lists.where((l) => l.enabled)) {
         _emit(state.copyWith(status: 'Проверяем «${list.name}»…'));
-        final (:count, :updated) = await _update(list);
+        final int count;
+        final SyncList updated;
+        try {
+          (:count, :updated) = await _update(list);
+        } on ListUnavailable {
+          skipped.add('«${list.name}»');
+          continue;
+        }
         added += count;
         _emit(
           state.copyWith(
@@ -197,13 +208,18 @@ class SpotifySync extends Cubit<SpotifySyncState> {
         state.copyWith(
           busy: false,
           checked: DateTime.now(),
-          status: added == 0
-              ? 'Новых треков нет'
-              : 'Добавлено: ${trackCount(added)}',
+          status: [
+            if (added == 0)
+              'Новых треков нет.'
+            else
+              'Добавлено: ${trackCount(added)}.',
+            if (skipped.isNotEmpty)
+              '${session.service} не отдал: ${skipped.join(', ')}.',
+          ].join(' '),
         ),
       );
       await _save();
-    } on SpotifyLoginRequired catch (error) {
+    } on LoginRequired catch (error) {
       _emit(state.copyWith(busy: false, connected: false, error: '$error'));
       await _save();
     } catch (error) {
@@ -218,17 +234,21 @@ class SpotifySync extends Cubit<SpotifySyncState> {
     }
   }
 
-  Future<({int count, SpotifyList updated})> _update(SpotifyList list) async {
+  Future<({int count, SyncList updated})> _update(SyncList list) async {
     final library = importer.music.repository.library;
     if (list.playlistID != null && library.playlist(list.playlistID) == null) {
       // Плейлист удалён в Walone: сам он не возвращается.
-      return (count: 0, updated: SpotifyList(uri: list.uri, name: list.name));
+      return (count: 0, updated: SyncList(uri: list.uri, name: list.name));
     }
     final tracks = await session.tracks(list.uri);
-    final liked = list.uri == SpotifySession.likedURI;
+    final liked = list.uri == session.likedURI;
     final target =
         list.playlistID ??
-        importer.spotifyPlaylistID(list.name, list.uri.split(':').last);
+        importer.syncPlaylistID(
+          session.service,
+          list.name,
+          list.uri.split(':').last,
+        );
     final fresh = [
       for (final track in tracks)
         if (!list.seen.contains(track['id']))
@@ -236,20 +256,22 @@ class SpotifySync extends Cubit<SpotifySyncState> {
             'song_id': track['id'],
             'name': track['name'],
             'artists': track['artists'],
+            'artist': track['artist'],
             'duration': track['duration'],
           },
     ];
     final count = fresh.isEmpty
         ? 0
-        : await importer.addSpotify(
+        : await importer.addSynced(
             fresh,
+            service: session.service,
             playlistID: target,
             name: list.name,
             onTop: liked,
           );
     return (
       count: count,
-      updated: SpotifyList(
+      updated: SyncList(
         uri: list.uri,
         name: list.name,
         enabled: true,
@@ -268,7 +290,7 @@ class SpotifySync extends Cubit<SpotifySyncState> {
         lists: [
           for (final list in state.lists)
             if (list.uri == uri)
-              SpotifyList(
+              SyncList(
                 uri: uri,
                 name: list.name,
                 enabled: enabled,
@@ -297,7 +319,11 @@ class SpotifySync extends Cubit<SpotifySyncState> {
     try {
       await action();
     } catch (_) {
-      _emit(state.copyWith(error: 'Не удалось сохранить настройки Spotify.'));
+      _emit(
+        state.copyWith(
+          error: 'Не удалось сохранить настройки ${session.service}.',
+        ),
+      );
     }
   }
 
@@ -312,15 +338,43 @@ class SpotifySync extends Cubit<SpotifySyncState> {
   }
 }
 
-class SpotifySettings extends StatelessWidget {
-  const SpotifySettings({super.key});
+class SpotifySync extends LibrarySync {
+  SpotifySync(super.importer, SpotifySession super.session, super.store);
+}
+
+class VkSync extends LibrarySync {
+  VkSync(super.importer, VkLibrary super.session, super.store, this.player) {
+    importer.vkAudio = _audio;
+  }
+  final VkLibrary player;
+
+  Future<Uri?> _audio(String id) async {
+    if (!state.connected) return null;
+    final lists = state.lists.where((l) => l.seen.contains(id));
+    return lists.isEmpty ? null : player.audio(id, lists.map((l) => l.uri));
+  }
 
   @override
-  Widget build(
-    BuildContext context,
-  ) => BlocBuilder<SpotifySync, SpotifySyncState>(
+  Future<void> disconnect() async {
+    player.stop();
+    await super.disconnect();
+  }
+
+  @override
+  Future<void> close() {
+    player.stop();
+    return super.close();
+  }
+}
+
+class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
+  const LibrarySyncSettings({super.key});
+
+  @override
+  Widget build(BuildContext context) => BlocBuilder<T, LibrarySyncState>(
     builder: (context, state) {
-      final sync = context.read<SpotifySync>();
+      final sync = context.read<T>();
+      final service = sync.session.service;
       final theme = Theme.of(context);
       final checked = state.checked?.toLocal();
       final time = checked == null
@@ -330,12 +384,12 @@ class SpotifySettings extends StatelessWidget {
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            Text('Spotify', style: theme.textTheme.titleMedium),
+            Text(service, style: theme.textTheme.titleMedium),
             const SizedBox(height: 8),
             Text(
               state.connected
-                  ? 'Новые треки из отмеченных плейлистов добавляются сами. Удалённое в Spotify остаётся в Walone.${time == null ? '' : ' Обновлено $time.'}'
-                  : 'Войдите, и «Любимые треки» и плейлисты будут появляться в Walone сами. В Spotify ничего не меняется. Это неофициальный способ: он может перестать работать, если Spotify изменит сайт.',
+                  ? 'Новые треки из отмеченных плейлистов добавляются сами. Удалённое в $service остаётся в Walone.${time == null ? '' : ' Обновлено $time.'}'
+                  : 'Войдите, и «${sync.session.likedName}» и плейлисты будут появляться в Walone сами. В $service ничего не меняется. Это неофициальный способ: он может перестать работать, если $service изменит сайт.',
             ),
             if (state.connected && state.lists.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -388,7 +442,7 @@ class SpotifySettings extends StatelessWidget {
                 ] else
                   TextButton(
                     onPressed: sync.connect,
-                    child: const Text('Войти в Spotify…'),
+                    child: Text('Войти в $service…'),
                   ),
               ],
             ),

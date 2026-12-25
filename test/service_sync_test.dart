@@ -6,11 +6,11 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:walone/core/storage.dart';
 import 'package:walone/features/music/data/music_repository.dart';
-import 'package:walone/features/music/data/spotify_session.dart';
+import 'package:walone/features/music/data/web_library.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/import_cubit.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
-import 'package:walone/features/music/presentation/spotify_sync.dart';
+import 'package:walone/features/music/presentation/library_sync.dart';
 
 import 'media_fakes.dart';
 
@@ -33,8 +33,7 @@ class FakeSpotify extends SpotifySession {
   @override
   Future<List<Map<String, dynamic>>> library() async => [
     for (final uri in content.keys)
-      if (uri != SpotifySession.likedURI)
-        {'uri': uri, 'name': uri.split(':').last},
+      if (uri != likedURI) {'uri': uri, 'name': uri.split(':').last},
   ];
   @override
   Future<List<Map<String, dynamic>>> tracks(String uri) async => [
@@ -48,9 +47,46 @@ class FakeSpotify extends SpotifySession {
   ];
 }
 
+class FakeVkLibrary extends VkLibrary {
+  FakeVkLibrary(super.directory) : super(player: true);
+  final asked = <String>[];
+  Object? failure;
+  Uri? address = Uri.parse('https://example.com/a.mp3');
+
+  @override
+  Future<void> start({bool login = false}) async {}
+  @override
+  void stop() {}
+  @override
+  Future<List<Map<String, dynamic>>> library() async => [
+    {'uri': 'vk:playlist:1_5_key', 'name': 'Закрытый'},
+    {'uri': 'vk:playlist:1_6', 'name': 'Открытый'},
+  ];
+  @override
+  Future<List<Map<String, dynamic>>> tracks(String uri) async {
+    if (uri.contains('1_5')) throw ListUnavailable('нет доступа');
+    return [
+      {
+        'id': '1_10',
+        'name': 'Песня a',
+        'artist': 'Автор & Гость',
+        'duration': 201,
+      },
+      {'id': '1_11', 'name': 'Только VK', 'artist': 'Автор', 'duration': 90},
+    ];
+  }
+
+  @override
+  Future<Uri?> audio(String id, Iterable<String> lists) async {
+    asked.add('$id ${lists.join(' ')}');
+    if (failure case final error?) throw error;
+    return address;
+  }
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
-  const liked = SpotifySession.likedURI;
+  const liked = 'spotify:collection:tracks';
   late Directory root;
   late MusicCubit music;
   late ImportCubit importer;
@@ -158,11 +194,42 @@ void main() {
 
   test('Потерянный вход выключает обновление и не трогает медиатеку', () async {
     await sync.connect();
-    spotify.failure = const SpotifyLoginRequired();
+    spotify.failure = const LoginRequired('Spotify');
     await sync.sync();
     expect(sync.state.connected, isFalse);
     expect(sync.state.error, contains('Войдите снова'));
     expect(library().tracks, hasLength(2));
+  });
+
+  test('VK: общая песня не двоится, закрытый список не мешает', () async {
+    await sync.connect();
+    final web = FakeVkLibrary(root);
+    final vk = VkSync(
+      importer,
+      web,
+      JsonStore(File(p.join(root.path, 'vk.json'))),
+      web,
+    );
+    await vk.initialize();
+    expect(await importer.vkAudio!('1_11'), isNull, reason: 'Входа ещё нет');
+    await vk.connect();
+    expect(vk.state.error, isNull);
+    expect(titles('online:vk:_all'), ['a', 'VK']);
+    expect(library().tracks, hasLength(3));
+
+    await vk.setEnabled('vk:playlist:1_5_key', true);
+    await vk.setEnabled('vk:playlist:1_6', true);
+    await vk.sync();
+    expect(vk.state.error, isNull);
+    expect(vk.state.status, contains('«Закрытый»'));
+    expect(titles('online:vk:1_6'), ['a', 'VK']);
+    expect(library().tracks, hasLength(3));
+
+    // Запись ищется в тех списках, где она встречалась.
+    expect(await importer.vkAudio!('1_11'), web.address);
+    expect(web.asked.single, '1_11 vk:playlist:_all vk:playlist:1_6');
+    expect(await importer.vkAudio!('9_9'), isNull);
+    await vk.close();
   });
 
   testWidgets('Карточка настроек показывает плейлисты после входа', (
@@ -172,7 +239,9 @@ void main() {
       MaterialApp(
         home: BlocProvider.value(
           value: sync,
-          child: const SingleChildScrollView(child: SpotifySettings()),
+          child: const SingleChildScrollView(
+            child: LibrarySyncSettings<SpotifySync>(),
+          ),
         ),
       ),
     );
