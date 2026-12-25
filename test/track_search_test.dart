@@ -43,6 +43,80 @@ void main() {
     expect(() => TrackSearch.parse('[]'), throwsFormatException);
   });
 
+  test('YouTube Music: исполнители, длительность и лишние строки', () async {
+    Map<String, dynamic> column(List<String> runs) => {
+      'musicResponsiveListItemFlexColumnRenderer': {
+        'text': {
+          'runs': [
+            for (final text in runs) {'text': text},
+          ],
+        },
+      },
+    };
+    Map<String, dynamic> song(String id, String title, List<String> details) =>
+        {
+          'musicResponsiveListItemRenderer': {
+            'playlistItemData': {'videoId': id},
+            'flexColumns': [
+              column([title]),
+              column(details),
+            ],
+          },
+        };
+    final tracks = TrackSearch.parseYoutube(
+      jsonEncode({
+        'contents': {
+          'shelf': [
+            song('a', 'Enemy', [
+              'Imagine Dragons',
+              ' и ',
+              'JID',
+              ' • ',
+              'Arcane',
+              ' • ',
+              '2:54',
+            ]),
+            song('b', 'Enemy', [
+              'Imagine Dragons',
+              ' и ',
+              'JID',
+              ' • ',
+              '2:54',
+            ]),
+            song('c', 'Микс', ['Автор', ' • ', '1:02:03']),
+            song('d', 'Без времени', ['Автор', ' • ', 'Альбом']),
+            {'musicResponsiveListItemRenderer': <String, dynamic>{}},
+          ],
+        },
+      }),
+    );
+    expect(tracks.map((t) => t.title), ['Enemy', 'Микс']);
+    expect(tracks.first.artists, ['Imagine Dragons', 'JID']);
+    expect(tracks.map((t) => t.duration), [174, 3723]);
+    expect(tracks.first.sourceID, 'online:youtube:a');
+    expect(MusicTrack.fromJson(tracks.first.toJson()).online, isTrue);
+    final saved = MusicTrack.online(
+      key: 'spotify:a',
+      title: 'Enemy',
+      artists: ['Imagine Dragons'],
+      duration: 173.4,
+    );
+    expect(
+      TrackSearch.inLibrary(tracks.first, MusicLibrary(tracks: [saved])),
+      saved,
+    );
+    expect(() => TrackSearch.parseYoutube('{}'), throwsFormatException);
+
+    // Запасной каталог нужен при сбое и при пустом ответе основного.
+    Future<List<MusicTrack>> broken() async => throw const FormatException();
+    Future<List<MusicTrack>> empty() async => [];
+    Future<List<MusicTrack>> works() async => tracks;
+    expect(await TrackSearch.firstAvailable([broken, works]), tracks);
+    expect(await TrackSearch.firstAvailable([empty, works]), tracks);
+    expect(await TrackSearch.firstAvailable([empty, broken]), isEmpty);
+    expect(TrackSearch.firstAvailable([broken, broken]), throwsFormatException);
+  });
+
   testWidgets('Найденный трек добавляется в плейлист без дублей', (
     tester,
   ) async {

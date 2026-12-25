@@ -671,7 +671,7 @@ class MusicPageState extends State<MusicPage> {
                   ),
                 if (online)
                   Text(
-                    'Названия из каталога iTunes, звук найдётся при запуске на SoundCloud или YouTube.',
+                    'Названия из YouTube Music, звук найдётся при запуске на SoundCloud или YouTube.',
                     style: muted,
                   )
                 else if (all.isNotEmpty)
