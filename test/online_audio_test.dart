@@ -35,7 +35,9 @@ class SearchProcess extends MusicProcess {
     this.soundcloud = const [],
     this.youtube = const [],
     this.soundcloudError,
+    this.returnedID,
   });
+  final String? returnedID;
   final Object? soundcloudError;
   final List<Map<String, dynamic>> soundcloud, youtube;
   final searches = <String>[];
@@ -65,12 +67,13 @@ class SearchProcess extends MusicProcess {
       });
     }
     if (arguments.contains('--dump-single-json')) {
-      return jsonEncode(
-        [
+      return jsonEncode({
+        ...[
           ...soundcloud,
           ...youtube,
         ].firstWhere((r) => target.contains(r['id'] as String)),
-      );
+        'id': ?returnedID,
+      });
     }
     await File(p.join(directory.path, 'source.m4a')).writeAsString('10');
     return '';
@@ -411,9 +414,116 @@ void main() {
     );
     await music.accept([saved], playlistID: allMusicID);
     expect(repository.library.tracks.single.id, saved.id);
+    // Файл играет сразу, хотя поиск ещё не ответил.
+    expect(music.state.playing, isTrue);
+    expect(output.source, repository.pathFor(saved));
     gate.completeError(OnlineUnavailable('Не найдено'));
-    await until((s) => s.playing);
+    await pumpEventQueue();
+    expect(music.state.playing, isTrue);
     expect(music.state.error, isNull);
+  });
+
+  test('Файл не начинает играть, если поиск поставили на паузу', () async {
+    final track = online('a');
+    final gate = Completer<void>();
+    repository.online.loader = (_, _, _) => gate.future;
+    final id = await playlist([track]);
+    await music.play(trackID: track.id, playlistID: id);
+    await music.pause();
+    final file = await File(p.join(root.path, 'a.m4a')).writeAsString('10');
+    await music.accept([
+      await repository.prepareFile(file.path, sourceID: 'spotify:a'),
+    ], playlistID: allMusicID);
+    gate.complete();
+    await pumpEventQueue();
+    expect(music.state.playing, isFalse);
+    expect(music.state.loading, isFalse);
+  });
+
+  const spotifyID = 'aaaaaaaaaaaaaaaaaaaaaa';
+  Future<ImportCubit> importCsv() async {
+    final csv = File(p.join(root.path, 'Из Spotify.csv'));
+    await csv.writeAsString(
+      'Track URI,Track Name,Artist Name(s),Track Duration (ms)\n'
+      'spotify:track:$spotifyID,Песня,Автор,10000\n',
+    );
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      toolFinder: (name) async => throw StateError('Сеть не нужна'),
+    );
+    await importer.importTrackList(csv.path);
+    expect(importer.state.error, isNull);
+    return importer;
+  }
+
+  test('CSV не меняет онлайн-трек на запись без файла', () async {
+    final track = online(spotifyID, title: 'Песня');
+    final lost = MusicTrack(
+      id: 'f' * 64,
+      title: 'Песня',
+      filename: '${'f' * 64}.m4a',
+      duration: 10,
+      sourceID: 'spotify:$spotifyID',
+      artists: ['Автор'],
+    );
+    final id = await playlist([track]);
+    await music.accept([lost], playlistID: allMusicID);
+    expect(repository.library.playlist(id)!.trackIDs, [track.id]);
+    final importer = await importCsv();
+    final library = repository.library;
+    expect(library.playlist(id)!.trackIDs, [track.id]);
+    expect(library.playlists.last.trackIDs, [track.id]);
+    expect(library.track(track.id)!.online, isTrue);
+    await importer.close();
+  });
+
+  test('CSV после скачивания в уже добавленный файл не даёт дубля', () async {
+    final file = await File(p.join(root.path, 'my.m4a')).writeAsString('10');
+    final own = await repository.prepareFile(file.path);
+    await music.accept([own], playlistID: allMusicID);
+    final importer = await importCsv();
+    final track = repository.library.tracks.singleWhere((t) => t.online);
+    repository.online.loader = (_, target, _) => target.writeAsString('10');
+    await repository.online.fetch(track);
+    await importer.downloadOnline({track.id});
+    expect(importer.state.error, isNull);
+    await importer.close();
+    await (await importCsv()).close();
+    final library = repository.library;
+    expect(library.tracks.single.id, own.id);
+    expect(library.tracks.single.title, own.title);
+    expect(library.tracks.single.sourceID, 'spotify:$spotifyID');
+    expect(library.playlists.single.trackIDs, [own.id]);
+  });
+
+  test('Подменённый ответ с чужим ID не загружается', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      toolFinder: (name) async => name,
+    );
+    final target = File(p.join(root.path, 'result.m4a'));
+    await expectLater(
+      importer.loadOnline(
+        online('a', title: 'Песня'),
+        target,
+        SearchProcess(
+          returnedID: '999',
+          soundcloud: [
+            {
+              'id': '100',
+              'title': 'Песня',
+              'uploader': 'Автор',
+              'duration': 10,
+            },
+          ],
+        ),
+      ),
+      throwsA(isA<OnlineUnavailable>()),
+    );
+    expect(await target.exists(), isFalse);
+    await importer.close();
   });
 
   test('Последний ненайденный трек очереди показывает причину', () async {

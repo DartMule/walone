@@ -923,6 +923,32 @@ class ImportCubit extends Cubit<ImportState> {
     });
   }
 
+  /// Общая проверка записи перед загрузкой: та самая, полная и нужная песня.
+  double _checkedDuration(
+    Map<String, dynamic> track,
+    String id, {
+    required bool youtube,
+    Map<String, dynamic>? song,
+  }) {
+    if ('${track['id']}' != id) {
+      throw StateError(
+        '${youtube ? 'YouTube' : 'SoundCloud'} вернул другой трек',
+      );
+    }
+    if (!youtube && soundcloudPreviewOnly(track)) {
+      throw StateError(
+        'SoundCloud отдаёт только превью. Для импорта нужна ссылка на полную запись.',
+      );
+    }
+    final duration = _duration(track);
+    if (song != null && !spotifyMatch(song, track)) {
+      throw StateError(
+        'Название, исполнитель, версия или длительность найденной записи не совпадают',
+      );
+    }
+    return duration;
+  }
+
   Future<String> _onlineEntries(
     MusicLink link,
     List<dynamic> entries,
@@ -978,25 +1004,18 @@ class ImportCubit extends Cubit<ImportState> {
               final track = cached
                   ? row
                   : await _metadata(url, worker, folder, tool, args);
-              if ('${track['id']}' != id) {
-                throw StateError('$label вернул другой трек');
-              }
-              if (!youtube && soundcloudPreviewOnly(track)) {
-                throw StateError(
-                  'SoundCloud отдаёт только превью. Для импорта нужна ссылка на полную запись.',
-                );
-              }
-              final duration = _duration(track);
-              if (row['spotifyID'] is String &&
-                  !spotifyMatch({
-                    'name': row['spotifyTitle'],
-                    'artists': row['spotifyArtists'],
-                    'duration': row['spotifyDuration'],
-                  }, track)) {
-                throw StateError(
-                  'Название, исполнитель, версия или длительность найденной записи не совпадают',
-                );
-              }
+              final duration = _checkedDuration(
+                track,
+                id,
+                youtube: youtube,
+                song: row['spotifyID'] is String
+                    ? {
+                        'name': row['spotifyTitle'],
+                        'artists': row['spotifyArtists'],
+                        'duration': row['spotifyDuration'],
+                      }
+                    : null,
+              );
               final details = trackDetails(track);
               final artists =
                   details.artists.isEmpty &&
@@ -1074,10 +1093,14 @@ class ImportCubit extends Cubit<ImportState> {
     String? playlistID,
     String? importPlaylistID,
   }) async {
-    final known = {
-      for (final track in music.repository.library.tracks)
-        if (track.sourceID != null) track.sourceID!: track,
-    };
+    final known = <String, MusicTrack>{};
+    for (final track in music.repository.library.tracks) {
+      if (track.sourceID case final source?
+          when track.online ||
+              await File(music.repository.pathFor(track)).exists()) {
+        known[source] = track;
+      }
+    }
     final tracks = <MusicTrack>[];
     for (final song in songs) {
       _worker?.check();
@@ -1255,16 +1278,14 @@ class ImportCubit extends Cubit<ImportState> {
             try {
               Future<void> load() => _loadMatch(
                 song,
-                youtube
-                    ? 'https://www.youtube.com/watch?v=${match['id']}'
-                    : 'https://api.soundcloud.com/tracks/${match['id']}',
+                '${match['id']}',
                 target,
                 root,
                 worker,
                 tool,
                 ffmpeg,
                 args,
-                soundcloud: !youtube,
+                youtube: youtube,
               );
               await (youtube
                   ? load()
@@ -1313,30 +1334,35 @@ class ImportCubit extends Cubit<ImportState> {
 
   Future<void> _loadMatch(
     Map<String, dynamic> song,
-    String url,
+    String id,
     File target,
     Directory root,
     MusicProcess worker,
     String tool,
     String ffmpeg,
     List<String> args, {
-    required bool soundcloud,
+    required bool youtube,
   }) async {
     final folder = await root.createTemp('track-');
     final probe = music.repository.audioFactory();
     try {
-      final row = await _metadata(url, worker, folder, tool, args);
-      if (!spotifyMatch(song, row)) {
-        throw StateError('Найденная запись не совпадает с треком.');
-      }
-      final duration = _duration(row);
+      final row = await _metadata(
+        youtube
+            ? 'https://www.youtube.com/watch?v=$id'
+            : 'https://api.soundcloud.com/tracks/$id',
+        worker,
+        folder,
+        tool,
+        args,
+      );
+      final duration = _checkedDuration(row, id, youtube: youtube, song: song);
       final input = await _download(
         row,
         worker,
         folder,
         tool,
         args,
-        soundcloud: soundcloud,
+        soundcloud: !youtube,
       );
       final output = await _render(
         input,

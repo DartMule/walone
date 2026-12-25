@@ -602,15 +602,24 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   // Файл той же записи встаёт на место онлайн-трека во всех плейлистах.
-  MusicLibrary _replaceOnline(List<MusicTrack> files, String? replacing) {
+  Future<MusicLibrary> _replaceOnline(
+    List<MusicTrack> tracks,
+    String? replacing,
+  ) async {
     final library = repository.library;
+    // Запись без файла не лучше онлайн-трека, который можно слушать.
+    final files = [
+      for (final track in tracks)
+        if (!track.online && await File(repository.pathFor(track)).exists())
+          track,
+    ];
     final sources = {for (final t in files) 'online:${t.sourceID}': t};
     final swaps = {
       for (final track in library.tracks)
         if (track.online)
-          if (track.id == replacing ? files.single : sources[track.sourceID]
-              case final file?)
-            if (!file.online) track.id: file,
+          track.id: ?(track.id == replacing
+              ? files.singleOrNull
+              : sources[track.sourceID]),
     };
     if (swaps.isEmpty) return library;
     String? swap(String? id) => swaps[id]?.id ?? id;
@@ -638,6 +647,26 @@ class MusicCubit extends Cubit<MusicState> {
     );
   }
 
+  Future<void> _commitAccepted(MusicLibrary next) async {
+    final previous = repository.library.trackID;
+    await repository.commit(next);
+    if (_fetching == null ||
+        _fetching != previous ||
+        next.trackID == previous) {
+      return;
+    }
+    // Вместо искомого трека появился файл: ответ сети больше не нужен.
+    repository.online.keepOnly(const {});
+    _fetching = null;
+    _fetchRevision++;
+    try {
+      await _start();
+    } catch (error) {
+      // Сбой плеера не отменяет уже сохранённый импорт.
+      _error = '$error';
+    }
+  }
+
   // Импорт готовых файлов фиксируется одной транзакцией, в том числе при нарезке.
   Future<void> accept(
     List<MusicTrack> tracks, {
@@ -648,7 +677,7 @@ class MusicCubit extends Cubit<MusicState> {
     String? replacingOnline,
     bool repairMissingArtists = false,
   }) => _transaction(() async {
-    final library = _replaceOnline(tracks, replacingOnline);
+    final library = await _replaceOnline(tracks, replacingOnline);
     final known = {for (final t in library.tracks) t.id: t};
     for (final track in tracks) {
       final previous = known[track.id];
@@ -659,12 +688,14 @@ class MusicCubit extends Cubit<MusicState> {
               previous.artists.isEmpty &&
               track.artists.isNotEmpty) {
         known[track.id] = track;
+      } else if (previous.sourceID == null && track.sourceID != null) {
+        known[track.id] = previous.copyWith(sourceID: track.sourceID);
       }
     }
     final id = playlistID ?? importPlaylistID ?? const Uuid().v4();
     if (id == allMusicID ||
         library.artists.any((a) => artistMusicID(a) == id)) {
-      await repository.commit(library.copyWith(tracks: known.values.toList()));
+      await _commitAccepted(library.copyWith(tracks: known.values.toList()));
       return;
     }
     final existing = library.playlist(id);
@@ -695,7 +726,9 @@ class MusicCubit extends Cubit<MusicState> {
         library.playingID == id &&
         library.trackID == replacing;
     if (stops) await _reset();
-    await repository.commit(
+    _remaining = [];
+    _history = [];
+    await _commitAccepted(
       library.copyWith(
         tracks: known.values.toList(),
         playlists: existing == null
@@ -708,8 +741,6 @@ class MusicCubit extends Cubit<MusicState> {
         position: stops ? 0 : library.position,
       ),
     );
-    _remaining = [];
-    _history = [];
     _publish();
   });
 
@@ -913,10 +944,7 @@ class MusicCubit extends Cubit<MusicState> {
         if (revision != _fetchRevision) return;
         _fetching = null;
         if (!_intent) return;
-        // Другой id здесь значит, что трек тем временем скачали файлом.
-        if (failure == null || repository.library.trackID != track.id) {
-          return _start();
-        }
+        if (failure == null) return _start();
         if (failure is OnlineUnavailable &&
             _advanced &&
             _skipped < 3 &&

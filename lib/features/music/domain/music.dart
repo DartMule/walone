@@ -83,15 +83,19 @@ class MusicTrack {
   final List<String> artists;
   String get artist => artists.join(', ');
 
-  MusicTrack copyWith({String? title, String? artist, List<String>? artists}) =>
-      MusicTrack(
-        id: id,
-        title: title ?? this.title,
-        artists: artists ?? (artist == null ? this.artists : [artist]),
-        filename: filename,
-        duration: duration,
-        sourceID: sourceID,
-      );
+  MusicTrack copyWith({
+    String? title,
+    String? artist,
+    List<String>? artists,
+    String? sourceID,
+  }) => MusicTrack(
+    id: id,
+    title: title ?? this.title,
+    artists: artists ?? (artist == null ? this.artists : [artist]),
+    filename: filename,
+    duration: duration,
+    sourceID: sourceID ?? this.sourceID,
+  );
 
   factory MusicTrack.fromJson(Map<String, dynamic> row) {
     final track = MusicTrack(

@@ -446,7 +446,7 @@ class MusicPageState extends State<MusicPage> {
                             label: const Text('Импорт по ссылке'),
                           ),
                           Tooltip(
-                            message: 'Список треков Spotify из Exportify. Треки играют онлайн, файлы не сохраняются.',
+                            message: 'Список треков Spotify из Exportify. Файлы не сохраняются: при запуске трека и заранее для следующего\nназвание и исполнители отправляются в поиск SoundCloud, а если записи там нет — YouTube.',
                             child: OutlinedButton.icon(
                               onPressed: state.importing
                                   ? null
@@ -572,27 +572,33 @@ class MusicPageState extends State<MusicPage> {
                                 if (library.tracks.any(
                                   (t) => t.online && _selected.contains(t.id),
                                 ))
-                                  const PopupMenuItem(
+                                  DesktopMenuItem(
                                     value: 'download',
-                                    child: Text('Скачать онлайн-треки'),
+                                    label: 'Скачать онлайн-треки',
+                                    icon: Icons.download_outlined,
                                   ),
                                 if (library.playlists.isNotEmpty)
-                                  const PopupMenuItem(
+                                  DesktopMenuItem(
                                     value: 'add',
-                                    child: Text('Добавить в плейлист'),
+                                    label: 'Добавить в плейлист',
+                                    icon: Icons.playlist_add,
                                   ),
-                                const PopupMenuItem(
+                                DesktopMenuItem(
                                   value: 'artist',
-                                  child: Text('Назначить исполнителей'),
+                                  label: 'Назначить исполнителей',
+                                  icon: Icons.person_outline,
                                 ),
                                 if (savedPlaylist)
-                                  const PopupMenuItem(
+                                  DesktopMenuItem(
                                     value: 'remove',
-                                    child: Text('Убрать из плейлиста'),
+                                    label: 'Убрать из плейлиста',
+                                    icon: Icons.playlist_remove,
                                   ),
-                                const PopupMenuItem(
+                                DesktopMenuItem(
                                   value: 'delete',
-                                  child: Text('Удалить из медиатеки'),
+                                  label: 'Удалить из медиатеки',
+                                  icon: Icons.delete_outline_rounded,
+                                  destructive: true,
                                 ),
                               ],
                               child: const Padding(
