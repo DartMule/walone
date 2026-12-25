@@ -177,7 +177,7 @@ void main() {
       await waitFor(find.text('Разрешить'));
       await tester.pump(const Duration(milliseconds: 400));
       await tester.tap(find.text('Разрешить'));
-      await waitFor(find.text('Синхронизировать'));
+      await waitFor(find.text('Синхронизировать статистику'));
       expect(receiver.addresses, isNotEmpty);
       final sender = await start(second, 30);
       await sender.permit(
@@ -204,9 +204,9 @@ void main() {
           ),
         ),
       );
-      await waitFor(find.text('Синхронизировать'));
+      await waitFor(find.text('Синхронизировать статистику'));
       Future<void> runSync(String label) async {
-        final button = find.text('Синхронизировать');
+        final button = find.text('Синхронизировать статистику');
         await tester.ensureVisible(button);
         await tester.pump(const Duration(milliseconds: 400));
         await tester.tap(button);

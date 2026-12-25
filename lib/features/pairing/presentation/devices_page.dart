@@ -33,6 +33,7 @@ class DevicesPage extends StatefulWidget {
 class _DevicesPageState extends State<DevicesPage> {
   String t(String ru, String en) => widget.russian ? ru : en;
   bool loaded = false;
+  bool adding = false;
   PairingSession? session;
   PairInvite? invite;
   LocalProfile? candidate, paired;
@@ -64,6 +65,7 @@ class _DevicesPageState extends State<DevicesPage> {
     final active = PairingSession(widget.devices);
     setState(() {
       session = active;
+      paired = null;
       status = null;
     });
     Future<bool> confirm(LocalProfile peer, String check) {
@@ -111,9 +113,10 @@ class _DevicesPageState extends State<DevicesPage> {
           });
         }, confirm);
       }
+      adding = false;
       status = t(
-        'Устройства сопряжены. Данные профилей сохранены раздельно.',
-        'Devices paired. Profile data remains separate.',
+        'Устройство подключено. Выберите, чем обмениваться на обоих устройствах.',
+        'Device paired. Choose what to share on both devices.',
       );
     } on DeviceRevoked {
       status = t(
@@ -229,6 +232,7 @@ class _DevicesPageState extends State<DevicesPage> {
     );
     if (remove != true || !mounted) return;
     try {
+      paired = null;
       if (widget.sync.busy) throw StateError('Sync busy');
       if (revoke) {
         await widget.devices.revoke(peer.deviceId);
@@ -260,7 +264,8 @@ class _DevicesPageState extends State<DevicesPage> {
     final peer = candidate;
     final qr = invite;
     final canScan = Platform.isIOS || Platform.isAndroid || Platform.isMacOS;
-    final scanFirst = widget.setup && canScan;
+    final scanFirst = canScan && (widget.setup || !Platform.isMacOS);
+    final hasDevices = !widget.setup && widget.sync.links.isNotEmpty;
     final scanLabel = t('Сканировать QR-код', 'Scan QR code');
     final showLabel = t('Показать QR-код', 'Show QR code');
     if (paired case final device? when widget.setup && !busy) {
@@ -284,7 +289,7 @@ class _DevicesPageState extends State<DevicesPage> {
               key: ValueKey((peer != null, qr != null, busy)),
               padding: const EdgeInsets.all(20),
               children: [
-                if (widget.setup)
+                if (widget.setup || peer != null || qr != null)
                   SetupHeader(
                     step: peer == null ? 1 : 2,
                     icon: peer != null
@@ -298,6 +303,12 @@ class _DevicesPageState extends State<DevicesPage> {
                         ? t('1 из 3 · QR-код', '1 of 3 · QR code')
                         : t('1 из 3 · Ваш QR-код', '1 of 3 · Your QR code'),
                   ),
+                if (!widget.setup && paired != null && status != null && !busy)
+                  SetupHeader(
+                    step: 3,
+                    title: t('3 из 3 · Синхронизация', '3 of 3 · Sync'),
+                    icon: Icons.sync_rounded,
+                  ),
                 if (status != null)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 16),
@@ -309,7 +320,27 @@ class _DevicesPageState extends State<DevicesPage> {
                           )
                         : Text(status!),
                   ),
-                if (!busy && loaded) ...[
+                if (!busy && loaded && hasDevices)
+                  OutlinedButton.icon(
+                    icon: Icon(adding ? Icons.arrow_back : Icons.add),
+                    label: Text(
+                      adding
+                          ? t('К моим устройствам', 'Back to my devices')
+                          : t('Добавить устройство', 'Add device'),
+                    ),
+                    onPressed: () => setState(() {
+                      adding = !adding;
+                      status = null;
+                    }),
+                  ),
+                if (!busy && loaded && !widget.setup && !adding)
+                  StatisticsPanel(
+                    sync: widget.sync,
+                    owner: widget.devices.owner,
+                    russian: widget.russian,
+                    remove: _remove,
+                  ),
+                if (!busy && loaded && (!hasDevices || adding)) ...[
                   if (widget.setup)
                     SetupPanel(
                       child: Column(
@@ -329,25 +360,22 @@ class _DevicesPageState extends State<DevicesPage> {
                           ),
                           const Divider(height: 32),
                           Text(
-                            t(
-                              'Где найти QR-код на Mac',
-                              'Find the QR code on Mac',
-                            ),
+                            t('На компьютере', 'On your computer'),
                             style: theme.textTheme.titleMedium,
                           ),
                           const SizedBox(height: 8),
                           SetupNote(
                             t(
-                              'В настройках нажмите значок профиля. Если профиля нет, создайте его.',
-                              'In Settings, tap the profile icon. Create a profile if needed.',
+                              'Откройте «Настройки» → «Мои устройства». При необходимости создайте профиль или нажмите «Добавить устройство».',
+                              'Open Settings → My devices. Create a profile or select Add device if needed.',
                             ),
-                            icon: Icons.account_circle_outlined,
+                            icon: Icons.devices_rounded,
                           ),
                           const SizedBox(height: 12),
                           SetupNote(
                             t(
-                              'Выберите «Мои устройства» → «Показать QR-код».',
-                              'Choose My devices → Show QR code.',
+                              'Нажмите «Показать QR-код» и отсканируйте его здесь.',
+                              'Select Show QR code and scan it here.',
                             ),
                             icon: Icons.qr_code_rounded,
                           ),
@@ -355,11 +383,38 @@ class _DevicesPageState extends State<DevicesPage> {
                       ),
                     )
                   else ...[
-                    Text(
+                    const SizedBox(height: 16),
+                    SetupHeader(
+                      title: t('Подключить устройство', 'Connect a device'),
+                      icon: Icons.devices_rounded,
+                    ),
+                    SetupNote(
                       t(
-                        'Откройте Walone на обоих устройствах в одной сети Wi-Fi. Сопряжение не переносит музыку и статистику.',
-                        'Open Walone on both devices on the same Wi-Fi. Pairing does not transfer music or statistics.',
+                        'Откройте Walone на обоих устройствах в одной сети Wi-Fi.',
+                        'Open Walone on both devices on the same Wi-Fi.',
                       ),
+                      icon: Icons.wifi_rounded,
+                    ),
+                    const SizedBox(height: 12),
+                    SetupNote(
+                      scanFirst
+                          ? t(
+                              'На втором устройстве нажмите «Показать QR-код». Отсканируйте его здесь и сверьте шесть цифр.',
+                              'Select Show QR code on the other device. Scan it here and compare all six digits.',
+                            )
+                          : t(
+                              'Покажите QR-код здесь. На втором устройстве выберите «Сканировать QR-код» и сверьте шесть цифр.',
+                              'Show a QR code here. Select Scan QR code on your other device and compare all six digits.',
+                            ),
+                      icon: Icons.qr_code_scanner,
+                    ),
+                    const SizedBox(height: 12),
+                    SetupNote(
+                      t(
+                        'После подключения отдельно разрешите обмен музыкой или статистикой на обоих устройствах.',
+                        'After pairing, enable music or statistics sharing on both devices.',
+                      ),
+                      icon: Icons.sync,
                     ),
                     const SizedBox(height: 8),
                     Text(
@@ -442,14 +497,7 @@ class _DevicesPageState extends State<DevicesPage> {
                           ),
                           onTap: () => setState(() => paired = link.peer),
                         ),
-                      )
-                  else
-                    StatisticsPanel(
-                      sync: widget.sync,
-                      owner: widget.devices.owner,
-                      russian: widget.russian,
-                      remove: _remove,
-                    ),
+                      ),
                 ] else if (peer != null) ...[
                   Text(
                     '${widget.devices.owner.name} ↔ ${peer.name}',
@@ -544,7 +592,15 @@ class _DevicesPageState extends State<DevicesPage> {
                   ),
                   ExpansionTile(
                     title: Text(t('Без камеры', 'Without a camera')),
-                    children: [SelectableText(qr.text)],
+                    children: [
+                      Text(
+                        t(
+                          'Скопируйте текст и выберите «Вставить приглашение» на втором устройстве.',
+                          'Copy the text and select Paste invitation on the other device.',
+                        ),
+                      ),
+                      SelectableText(qr.text),
+                    ],
                   ),
                 ] else if (busy || !loaded && status == null)
                   const LinearProgressIndicator(),
