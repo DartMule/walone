@@ -560,7 +560,12 @@ class WorkspaceSidebar extends StatelessWidget {
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(22, 24, 16, 24),
+                padding: EdgeInsets.fromLTRB(
+                  22,
+                  12 + MediaQuery.paddingOf(context).top,
+                  16,
+                  16,
+                ),
                 child: Row(
                   children: [
                     if (music != null)

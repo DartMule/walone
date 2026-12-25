@@ -47,24 +47,31 @@ class ProfileButton extends StatelessWidget {
 void openDeviceSetup(
   BuildContext context,
   ProfileBackups backups,
-  bool russian,
-) {
+  bool russian, {
+  bool manage = false,
+}) {
   Navigator.push<void>(
     context,
     MaterialPageRoute(
-      builder: (_) =>
-          _ProfilePage(backups: backups, russian: russian, setup: true),
+      builder: (_) => _ProfilePage(
+        backups: backups,
+        russian: russian,
+        mode: manage ? _ProfileMode.devices : _ProfileMode.pairing,
+      ),
     ),
   );
 }
+
+enum _ProfileMode { profile, devices, pairing }
 
 class _ProfilePage extends StatefulWidget {
   const _ProfilePage({
     required this.backups,
     required this.russian,
-    this.setup = false,
+    this.mode = _ProfileMode.profile,
   });
-  final bool setup;
+  final _ProfileMode mode;
+  bool get setup => mode != _ProfileMode.profile;
   final ProfileBackups backups;
   final bool russian;
   @override
@@ -322,7 +329,7 @@ class _ProfilePageState extends State<_ProfilePage> {
         devices: PairedDevices(backups.profile, profile!),
         sync: backups.session.sync,
         russian: widget.russian,
-        setup: true,
+        setup: widget.mode == _ProfileMode.pairing,
       );
     }
     return _form(context);

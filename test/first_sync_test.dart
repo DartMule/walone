@@ -17,7 +17,33 @@ class _Sync extends ChangeNotifier implements StatisticsService {
   bool musicEnabled = false, statsEnabled = false;
 
   @override
-  bool get busy => false;
+  bool busy = false;
+
+  void setBusy(bool value) {
+    busy = value;
+    notifyListeners();
+  }
+
+  @override
+  bool get unavailable => false;
+  @override
+  ExchangeState get state => ExchangeState.idle;
+  @override
+  List<String> get interfaces => [];
+  @override
+  Null get music => null;
+  @override
+  Null get player => null;
+  @override
+  bool automatic(DeviceLink link) => false;
+  @override
+  String? endpoint(DeviceLink link) => address;
+  String? address;
+  void discover() {
+    address = '192.168.1.10';
+    notifyListeners();
+  }
+
   @override
   Future<void> refresh() async {}
   @override
@@ -80,6 +106,42 @@ void main() {
     await tester.tap(find.text(label));
     await tester.pumpAndSettle();
   }
+
+  testWidgets('Повторная синхронизация без QR после обнаружения устройства', (
+    tester,
+  ) async {
+    sync = _Sync()..statsEnabled = true;
+    addTearDown(sync.dispose);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: DevicesPage(
+          devices: PairedDevices(ProfileStore(Directory.systemTemp), peer),
+          sync: sync,
+          russian: true,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Показать QR-код'), findsNothing);
+    expect(find.text('Ищем устройство в сети Wi-Fi…'), findsOneWidget);
+    const label = 'Синхронизировать статистику';
+    await tap(tester, label);
+    expect(sync.calls, isEmpty);
+    sync.discover();
+    await tester.pumpAndSettle();
+    await tap(tester, label);
+    expect(sync.calls, ['stats']);
+    sync.setBusy(true);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Добавить устройство');
+    expect(find.text(label), findsOneWidget);
+    sync.setBusy(false);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Добавить устройство');
+    expect(find.text('Показать QR-код'), findsOneWidget);
+    await tap(tester, 'К моим устройствам');
+    expect(find.text(label), findsOneWidget);
+  });
 
   testWidgets('Знакомое устройство можно выбрать без QR и отложить обмен', (
     tester,

@@ -263,6 +263,13 @@ void main() {
         await tester.pumpAndSettle();
       }
 
+      const desktop = MethodChannel('dev.soyjanks.walone/desktop');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(desktop, (call) async {
+        expect(call.method, 'isMaximized');
+        return false;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(desktop, null));
       tester.view.physicalSize = const Size(560, 680);
       tester.view.devicePixelRatio = 1;
       addTearDown(tester.view.resetPhysicalSize);

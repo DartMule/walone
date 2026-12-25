@@ -33,6 +33,26 @@ class SettingsPage extends StatelessWidget {
             WaloneDesign.pagePadding + MediaQuery.paddingOf(context).bottom,
           ),
           children: [
+            if (context.read<ProfileAccess?>() case final access?) ...[
+              SectionCard(
+                child: ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.devices_rounded),
+                  title: const Text('Мои устройства'),
+                  subtitle: const Text(
+                    'Синхронизация музыки и статистики по Wi-Fi',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () => openDeviceSetup(
+                    context,
+                    access.backups,
+                    true,
+                    manage: true,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+            ],
             const AppearanceSettings(),
             if (Platform.isWindows) const WindowsUpdatePanel(),
             if (Platform.isMacOS) ...[

@@ -1,14 +1,47 @@
 import base64
+import hashlib
 from pathlib import Path
 import plistlib
 import tempfile
 import unittest
+from unittest.mock import patch
 import xml.etree.ElementTree as ET
 
 from tool import publish_macos as release
 
 
 class PublicationTest(unittest.TestCase):
+    def test_signed_apk_and_dmg_share_release_and_checksums(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            archive = directory / 'Walone-0.1.15-20-macos.dmg'
+            archive.write_bytes(b'dmg')
+            signed = directory / 'Walone-0.1.15+20.apk'
+            signed.write_bytes(b'signed')
+            with patch.object(release, 'run') as run, patch.object(
+                    release, 'sign_release', return_value=signed) as sign:
+                result = release.prepare_android('flutter', 'store', directory, '0.1.15', 20,
+                                                 skip_build=False)
+                self.assertEqual(run.call_args_list[0].args, ('flutter', 'build', 'apk', '--release'))
+                sign.assert_called_once_with('store', 'walone-release', release.ANDROID_CERT,
+                                             directory / 'android', keychain=True)
+            assets = release.release_assets(archive, result, '0.1.15', 20)
+            self.assertEqual(assets, [archive.name, 'Walone-0.1.15-20-android.apk',
+                                      'appcast.xml', 'SHA256SUMS'])
+            self.assertEqual((directory / assets[1]).read_bytes(), b'signed')
+            self.assertEqual((directory / 'SHA256SUMS').read_text().splitlines(), [
+                f'{hashlib.sha256(data).hexdigest()}  {name}'
+                for name, data in zip(assets, [b'dmg', b'signed'])
+            ])
+
+    def test_skip_build_still_rejects_mismatched_android_version(self):
+        with patch.object(release, 'run') as run, patch.object(
+                release, 'sign_release', return_value=Path('Walone-0.1.15+19.apk')):
+            with self.assertRaisesRegex(RuntimeError, 'Версии APK'):
+                release.prepare_android('flutter', 'store', Path('.'), '0.1.15', 20,
+                                        skip_build=True)
+            run.assert_called_once_with(release.sys.executable, '-m', 'tool.check_mobile_privacy')
+
     def test_metadata_rejects_wrong_feed_key_and_build(self):
         with tempfile.TemporaryDirectory() as temporary:
             app = Path(temporary) / 'Walone.app'

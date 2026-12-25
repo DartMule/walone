@@ -1,4 +1,4 @@
-# Как выпускать обновления Walone для macOS
+# Как выпускать обновления Walone для macOS и Android
 
 GitHub хранит установщики и ленту обновлений Sparkle. Пользователи получают
 новую версию из последнего стабильного GitHub Release. Собственный сервер
@@ -7,6 +7,11 @@ GitHub хранит установщики и ленту обновлений Sp
 **Push запускает CI, но не выпускает релиз.** Подпись Developer ID,
 нотариализация Apple и подпись Sparkle выполняются на Mac владельца, где
 в Keychain хранятся сертификат и ключи. Затем готовые файлы загружаются на GitHub.
+В тот же релиз входит подписанный APK для тестирования на Android 10+.
+Для него нужны Python 3.11+, JDK 21, Android SDK с Build Tools 36.0.0 и
+[ключ выпуска Android и пароль в Keychain](mobile-release-check.md#подпись-android-на-macos).
+По умолчанию используется `~/.android/walone/walone-release.p12`. Другой путь
+можно передать через `--android-keystore`. Сертификат должен остаться прежним.
 Сборка установщика и обновления Windows описаны в [отдельной инструкции](windows-releasing.md).
 
 ## 1. Что уже настроено и что нужно сохранить
@@ -19,7 +24,7 @@ GitHub хранит установщики и ленту обновлений Sp
 | Account ключа Sparkle в Keychain | `dev.soyjanks.walone.flutter` |
 | Инструменты Sparkle | Версия 2.10.0, каталог `bin/` официального дистрибутива |
 | Flutter | Версия из `.fvmrc`, локальный SDK `.fvm/flutter_sdk` |
-| Последний выпуск при написании инструкции | `0.1.1+2`, тег `v0.1.1` |
+| Последний выпуск при написании инструкции | `0.1.14+19`, тег `v0.1.14` |
 
 Для следующих выпусков на этом Mac повторная настройка Apple Account не нужна,
 пока сертификат, профиль и ключи действуют. На новом Mac понадобятся сертификат
@@ -40,28 +45,29 @@ Flutter и авторизованный GitHub CLI.
 ## 2. Подготовить новую версию
 
 Все команды ниже выполняются из корня Walone в одном терминале.
-Пример следующего выпуска — **0.1.2, сборка 3**. Перед каждым выпуском проверьте
+Пример следующего выпуска — **0.1.15, сборка 20**. Перед каждым выпуском проверьте
 [последний релиз](https://github.com/DartMule/walone/releases/latest) и выберите
 новые номера. Оба номера должны расти; номер после `+` никогда не обнуляется.
-Например: `0.1.1+2` → `0.1.2+3` → `0.2.0+4`.
+Например: `0.1.14+19` → `0.1.15+20` → `0.2.0+21`.
 
 1. Завершите и сохраните изменения приложения.
 2. В `pubspec.yaml` задайте:
 
    ```yaml
-   version: 0.1.2+3
+   version: 0.1.15+20
    ```
 
 3. Добавьте в `CHANGELOG.md` раздел версии с изменениями для пользователя.
 4. Задайте переменные; замените путь `SPARKLE_BIN` на свой:
 
    ```sh
-   VERSION=0.1.2
-   BUILD=3
+   VERSION=0.1.15
+   BUILD=20
    SPARKLE_BIN="/absolute/path/to/Sparkle-2.10.0/bin"
    IDENTITY='Developer ID Application: Kirill Tyudeshev (H8U6D688WD)'
    NOTES="$PWD/.local/release-notes-$VERSION.md"
    OUTPUT="$PWD/dist/macos/$VERSION+$BUILD"
+   APK="Walone-$VERSION-$BUILD-android.apk"
    ARCHIVE="Walone-$VERSION-$BUILD-macos.dmg"
    ```
 
@@ -128,9 +134,10 @@ Flutter-тесты и сборку macOS. Затем убедитесь, что 
 Собирайте из того же коммита, который будет указан в релизе; не меняйте исходники
 между сборкой и публикацией.
 
-## 4. Собрать подписанный установщик
+## 4. Собрать подписанные DMG и APK
 
 ```sh
+export JAVA_HOME="/Applications/Android Studio.app/Contents/jbr/Contents/Home"
 python3 tool/resource_queue.py python3 -m tool.publish_macos \
   --flutter "$PWD/.fvm/flutter_sdk/bin/flutter" \
   --sparkle-tools "$SPARKLE_BIN" \
@@ -139,16 +146,20 @@ python3 tool/resource_queue.py python3 -m tool.publish_macos \
   --notes "$NOTES"
 ```
 
-Команда соберёт Release, подпишет приложение и вложенные компоненты, отправит
+Команда соберёт обе платформы, проверит разрешения, подпишет APK и сверит
+его версию, номер сборки, сертификат и выравнивание. Флаг `--skip-build`
+предполагает, что обе release-сборки уже сделаны из этого коммита.
+Затем сборщик подпишет приложение macOS и вложенные компоненты, отправит
 приложение и DMG на нотариализацию, прикрепит tickets, проверит Gatekeeper,
-создаст подписанный `appcast.xml` и контрольную сумму. Ожидание Apple может
+создаст подписанный `appcast.xml` и контрольные суммы. Ожидание Apple может
 занять несколько минут. При ошибке команда завершится без публикации.
 
-Готовые файлы появятся в `dist/macos/0.1.2+3/`:
+Готовые файлы появятся в `dist/macos/0.1.15+20/`:
 
-- `Walone-0.1.2-3-macos.dmg` — первоначальная установка и архив обновления;
+- `Walone-0.1.15-20-macos.dmg` — первоначальная установка и архив обновления;
+- `Walone-0.1.15-20-android.apk` — подписанный установщик Android для тестирования;
 - `appcast.xml` — версия, URL архива и подпись Ed25519;
-- `SHA256SUMS` — контрольная сумма DMG;
+- `SHA256SUMS` — контрольные суммы DMG и APK;
 - файл `.md` — копия описания выпуска, публиковать её отдельным asset необязательно.
 
 Проверьте результат:
@@ -159,12 +170,14 @@ xcrun stapler validate "$OUTPUT/$ARCHIVE"
 ```
 
 Проверьте в `appcast.xml` версию, номер сборки и URL вида
-`https://github.com/DartMule/walone/releases/download/v0.1.2/Walone-0.1.2-3-macos.dmg`.
+`https://github.com/DartMule/walone/releases/download/v0.1.15/Walone-0.1.15-20-macos.dmg`.
 При необходимости откройте DMG и проверьте приложение на тестовом Mac.
 Сборщик сам не заменяет `/Applications/Walone.app` и пользовательские данные.
 
 **Не меняйте DMG после создания appcast:** подпись и контрольная сумма относятся
 к конкретным байтам архива. Не редактируйте `Info.plist` внутри подписанного приложения.
+
+Перед выпуском проверьте [чистую установку APK и обновление с сохранением данных](mobile-release-check.md#перед-раздачей-тестировщикам).
 
 ## 5. Создать черновик и опубликовать
 
@@ -176,14 +189,14 @@ xcrun stapler validate "$OUTPUT/$ARCHIVE"
 gh release create "v$VERSION" --repo DartMule/walone --draft \
   --target "$RELEASE_COMMIT" \
   --title "Walone $VERSION" --notes-file "$NOTES" \
-  "$OUTPUT/$ARCHIVE" "$OUTPUT/appcast.xml" "$OUTPUT/SHA256SUMS"
+  "$OUTPUT/$ARCHIVE" "$OUTPUT/$APK" "$OUTPUT/appcast.xml" "$OUTPUT/SHA256SUMS"
 
 gh release view "v$VERSION" --repo DartMule/walone \
   --json tagName,isDraft,targetCommitish,assets
 ```
 
 `RELEASE_COMMIT` должен содержать **полный SHA**, полученный через `git rev-parse HEAD`.
-Убедитесь, что в черновике правильный коммит и все три файла имеют состояние
+Убедитесь, что в черновике правильный коммит и все четыре файла имеют состояние
 `uploaded`. Пока релиз — draft, пользователи его не получают.
 
 Опубликовать и назначить последним стабильным релизом:
@@ -193,7 +206,7 @@ gh release edit "v$VERSION" --repo DartMule/walone --draft=false --latest
 ```
 
 **С этого момента приложение может скачать обновление в фоне.** GitHub создаст
-тег `v0.1.2`, если его ещё нет. Каждый релиз, назначенный `latest`, должен
+тег `v0.1.15`, если его ещё нет. Каждый релиз, назначенный `latest`, должен
 содержать корректный `appcast.xml`; не назначайте latest посторонним или
 экспериментальным выпускам.
 
@@ -206,7 +219,7 @@ curl --fail --silent --show-error --location \
 cmp "$OUTPUT/appcast.xml" .local/published-appcast.xml
 ```
 
-Проверьте скачивание DMG по ссылке из ленты и его SHA-256. Страница для знакомых
+Проверьте скачивание обоих установщиков и сверьте их SHA-256. Страница для знакомых
 остаётся постоянной: [скачать последнюю версию](https://github.com/DartMule/walone/releases/latest).
 Им не нужен аккаунт GitHub.
 

@@ -41,6 +41,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
     self.contentViewController = flutterViewController
     self.setFrame(windowFrame, display: true)
 
+    styleMask.insert(.fullSizeContentView)
+    titleVisibility = .hidden
+    titlebarAppearsTransparent = true
+    titlebarSeparatorStyle = .none
+
     minSize = NSSize(width: 560, height: 680)
     setContentSize(NSSize(width: 920, height: 820))
     keyboardBridge = KeyboardBridge(controller: flutterViewController)

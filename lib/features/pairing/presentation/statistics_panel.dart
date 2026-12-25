@@ -469,10 +469,6 @@ class StatisticsPanel extends StatelessWidget {
     builder: (context, _) => Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        if (sync.interfaces.isNotEmpty)
-          SelectableText(
-            "${t('Мой IPv4', 'My IPv4')} · ${sync.interfaces.join(', ')}",
-          ),
         if (sync.unavailable)
           Text(
             t(
@@ -559,6 +555,13 @@ class StatisticsPanel extends StatelessWidget {
               ],
             ),
           ),
+          Text(
+            t(
+              'Включите нужные данные на обоих устройствах. Запустите синхронизацию на одном из них.',
+              'Enable the same data on both devices, then start sync on either one.',
+            ),
+            style: Theme.of(context).textTheme.bodyMedium,
+          ),
           SwitchListTile.adaptive(
             contentPadding: EdgeInsets.zero,
             title: Text(t('Обмен статистикой', 'Share statistics')),
@@ -574,6 +577,78 @@ class StatisticsPanel extends StatelessWidget {
                   ? null
                   : (_) => _configure(context, link, library: true),
             ),
+          if (sync.allowed(link) ||
+              link.music ||
+              link.remote && sync.player == null) ...[
+            if (sync.endpoint(link) == null)
+              Text(
+                t(
+                  'Ищем устройство в сети Wi-Fi…',
+                  'Searching for the device on Wi-Fi…',
+                ),
+              ),
+            if (link.music) ...[
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.library_music_outlined),
+                label: Text(t('Синхронизировать музыку', 'Sync music')),
+                onPressed: sync.busy || sync.endpoint(link) == null
+                    ? null
+                    : () => sync.synchronize(link, library: true),
+              ),
+            ],
+            if (sync.allowed(link))
+              FilledButton.tonalIcon(
+                icon: const Icon(Icons.sync),
+                label: Text(
+                  t('Синхронизировать статистику', 'Sync statistics'),
+                ),
+                onPressed: sync.busy || sync.endpoint(link) == null
+                    ? null
+                    : () => sync.synchronize(link),
+              ),
+            if (sync.allowed(link) || link.music) _auto(context, link),
+            ListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                sync.automatic(link)
+                    ? "${t('Найдено в сети', 'Discovered')} · ${sync.endpoint(link)}"
+                    : sync.endpoint(link) ??
+                          t('Указать адрес вручную', 'Enter address manually'),
+              ),
+              subtitle: sync.endpoint(link) == null
+                  ? Text(
+                      t(
+                        'Откройте Walone на втором устройстве или введите его IPv4.',
+                        'Open Walone on the other device or enter its IPv4 address.',
+                      ),
+                    )
+                  : link.lastSyncMs == null
+                  ? null
+                  : Text(
+                      "${t('Статистика', 'Statistics')} · ${_last(link.lastSyncMs!)}",
+                    ),
+              trailing: const Icon(Icons.edit_outlined),
+              enabled: !sync.busy,
+              onTap: () =>
+                  _configure(context, link, editing: true, library: link.music),
+            ),
+            if (link.music) ...[
+              SwitchListTile.adaptive(
+                contentPadding: EdgeInsets.zero,
+                title: Text(
+                  t('Отправлять позицию трека', 'Share playback position'),
+                ),
+                value: link.sharePosition,
+                onChanged: sync.busy
+                    ? null
+                    : (value) => _positionAction(context, link, share: value),
+              ),
+              _playback(context, link),
+              if (link.lastMusicMs != null)
+                Text("${t('Музыка', 'Music')} · ${_last(link.lastMusicMs!)}"),
+            ],
+          ],
+          const Divider(),
           _remote(context, link),
           if (link.remote && sync.player != null)
             SwitchListTile.adaptive(
@@ -624,61 +699,12 @@ class StatisticsPanel extends StatelessWidget {
                       ),
                     ),
             ),
-          if (sync.allowed(link) ||
-              link.music ||
-              link.remote && sync.player == null) ...[
-            if (sync.allowed(link) || link.music) _auto(context, link),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                sync.automatic(link)
-                    ? "${t('Найдено в сети', 'Discovered')} · ${sync.endpoint(link)}"
-                    : sync.endpoint(link) ??
-                          t('Поиск… Указать IPv4', 'Searching… Enter IPv4'),
-              ),
-              subtitle: link.lastSyncMs == null
-                  ? null
-                  : Text(
-                      "${t('Статистика', 'Statistics')} · ${_last(link.lastSyncMs!)}",
-                    ),
-              trailing: const Icon(Icons.edit_outlined),
-              enabled: !sync.busy,
-              onTap: () =>
-                  _configure(context, link, editing: true, library: link.music),
-            ),
-            if (link.music) ...[
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  t('Отправлять позицию трека', 'Share playback position'),
-                ),
-                value: link.sharePosition,
-                onChanged: sync.busy
-                    ? null
-                    : (value) => _positionAction(context, link, share: value),
-              ),
-              _playback(context, link),
-              if (link.lastMusicMs != null)
-                Text("${t('Музыка', 'Music')} · ${_last(link.lastMusicMs!)}"),
-              FilledButton.tonalIcon(
-                icon: const Icon(Icons.library_music_outlined),
-                label: Text(t('Синхронизировать музыку', 'Sync music')),
-                onPressed: sync.busy || sync.endpoint(link) == null
-                    ? null
-                    : () => sync.synchronize(link, library: true),
-              ),
-            ],
-            if (sync.allowed(link))
-              FilledButton.tonalIcon(
-                icon: const Icon(Icons.sync),
-                label: Text(t('Синхронизировать', 'Sync now')),
-                onPressed: sync.busy || sync.endpoint(link) == null
-                    ? null
-                    : () => sync.synchronize(link),
-              ),
-          ],
           const Divider(),
         ],
+        if (sync.interfaces.isNotEmpty)
+          SelectableText(
+            "${t('Мой IPv4', 'My IPv4')} · ${sync.interfaces.join(', ')}",
+          ),
       ],
     ),
   );

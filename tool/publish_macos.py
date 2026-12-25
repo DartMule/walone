@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Собрать подписанный и нотариализированный DMG; --publish выпускает его на GitHub."""
+"""Собрать нотариализированный DMG и подписанный APK; --publish выпускает их на GitHub."""
 
 import argparse
 import base64
@@ -15,9 +15,11 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
+from tool.sign_android import sign_release
 from tool.macos_release import APP_NAME, BUNDLE_ID, PROJECT, identity, run, sign
 
 
+ANDROID_CERT = "bf0f7d46e5a1d4d92f3c22ef336cd862aab4dda79a4587a1c1e9938b1f3c6cfb"
 REPOSITORY = "DartMule/walone"
 FEED_URL = f"https://github.com/{REPOSITORY}/releases/latest/download/appcast.xml"
 SPARKLE_NAMESPACE = "http://www.andymatuschak.org/xml-namespaces/sparkle"
@@ -81,6 +83,31 @@ def notarize(archive, profile):
         raise RuntimeError(f"Apple отклонила архив: {result.get('id')} ({result.get('status')})")
 
 
+def prepare_android(flutter, keystore, staging, version, build, *, skip_build):
+    if not skip_build:
+        # После integration_test Flutter должен обновить регистрацию плагинов.
+        run(flutter, "build", "apk", "--release")
+    run(sys.executable, "-m", "tool.check_mobile_privacy")
+    signed = sign_release(keystore, "walone-release", ANDROID_CERT,
+                          staging / "android", keychain=True)
+    if signed.name != f"Walone-{version}+{build}.apk":
+        raise RuntimeError("Версии APK и DMG не совпадают")
+    return signed
+
+
+def release_assets(archive, signed, version, build):
+    # Sparkle должен видеть только DMG при генерации ленты.
+    directory = archive.parent
+    apk = directory / f"Walone-{version}-{build}-android.apk"
+    shutil.copyfile(signed, apk)
+    checksum = directory / "SHA256SUMS"
+    with checksum.open("w") as sums:
+        for path in (archive, apk):
+            with path.open("rb") as stream:
+                sums.write(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {path.name}\n")
+    return [archive.name, apk.name, "appcast.xml", checksum.name]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--identity", default=os.environ.get("WALONE_SIGNING_IDENTITY"))
@@ -89,7 +116,9 @@ def main():
                         help="Каталог bin официального Sparkle 2.10.0")
     parser.add_argument("--flutter", default=os.environ.get("FLUTTER_BIN", "flutter"))
     parser.add_argument("--notes", type=Path, required=True, help="Описание релиза в Markdown")
-    parser.add_argument("--skip-build", action="store_true")
+    parser.add_argument("--android-keystore", type=Path,
+                        default=Path.home() / ".android/walone/walone-release.p12")
+    parser.add_argument("--skip-build", action="store_true", help="Использовать готовые macOS и Android release-сборки")
     parser.add_argument("--publish", action="store_true", help="Опубликовать готовый релиз на GitHub")
     args = parser.parse_args()
     if sys.platform != "darwin":
@@ -130,6 +159,8 @@ def main():
         staging = Path(temporary)
         if args.publish:
             check_remote_build(build, staging)
+        signed = prepare_android(args.flutter, args.android_keystore, staging, version, build,
+                                 skip_build=args.skip_build)
         image = staging / "image"
         image.mkdir()
         app = image / APP_NAME
@@ -159,16 +190,14 @@ def main():
             "--embed-release-notes", "--download-url-prefix",
             f"https://github.com/{REPOSITORY}/releases/download/v{version}/", archives)
         validate_feed(archives / "appcast.xml", version, build, archive)
+        assets = release_assets(archive, signed, version, build)
         # Перемещаем артефакты только после всех проверок; рабочая установка не меняется.
         shutil.copytree(archives, output)
-    archive = output / archive.name
-    checksum = output / "SHA256SUMS"
-    checksum.write_text(f"{hashlib.sha256(archive.read_bytes()).hexdigest()}  {archive.name}\n")
     if args.publish:
         tag = f"v{version}"
         run("gh", "release", "create", tag, "--repo", REPOSITORY, "--draft",
             "--title", f"Walone {version}", "--notes-file", notes,
-            archive, output / "appcast.xml", checksum)
+            *(output / asset for asset in assets))
         run("gh", "release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest")
     print(f"Готово: {output}")
 
