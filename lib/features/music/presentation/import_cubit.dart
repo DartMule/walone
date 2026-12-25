@@ -1114,19 +1114,34 @@ class ImportCubit extends Cubit<ImportState> {
       }
     }
     // Одна песня из двух сервисов не должна занимать две строки медиатеки.
+    // Разные записи одного сервиса остаются разными.
     final titles = <String, List<MusicTrack>>{};
-    if (source != 'spotify') {
-      for (final track in known.values.toSet()) {
+    for (final track in known.values.toSet()) {
+      if (!track.sourceIDs.any((key) => key.contains('$source:'))) {
         titles.putIfAbsent(track.title.toLowerCase(), () => []).add(track);
       }
     }
     MusicTrack? same(Map<String, dynamic> song) {
-      final artist = metadataArtistNames(song).join(', ').toLowerCase();
+      final names = metadataArtistNames(song);
+      final artists = {
+        for (final name in names) ...[
+          name.toLowerCase(),
+          // VK пишет всех исполнителей одной строкой.
+          ...name.toLowerCase().split(RegExp(r'\s*[,&]\s*')),
+        ],
+      };
       return titles['${song['name']}'.trim().toLowerCase()]
           ?.where(
             (t) =>
                 (t.duration - (song['duration'] as num)).abs() < 3 &&
-                t.artists.any((a) => artist.contains(a.toLowerCase())),
+                t.artists.any(
+                  (a) =>
+                      artists.contains(a.toLowerCase()) ||
+                      a
+                          .toLowerCase()
+                          .split(RegExp(r'\s*[,&]\s*'))
+                          .any(artists.contains),
+                ),
           )
           .firstOrNull;
     }
@@ -1191,6 +1206,11 @@ class ImportCubit extends Cubit<ImportState> {
     required String name,
     required bool onTop,
   }) async {
+    // Ждём импорт пользователя и обновление другого сервиса.
+    while (_task != null) {
+      await _task;
+    }
+    final before = state;
     int? added;
     await _run((_, _) async {
       _status('Обновляем плейлисты $service…');
@@ -1207,7 +1227,11 @@ class ImportCubit extends Cubit<ImportState> {
       );
       return '';
     });
-    if (added case final count?) return count;
+    if (added case final count?) {
+      // Итог прошлого импорта остаётся на экране.
+      if (!isClosed) emit(before);
+      return count;
+    }
     throw StateError(
       state.error ?? 'Идёт другой импорт. Обновите $service после него.',
     );
@@ -1333,7 +1357,7 @@ class ImportCubit extends Cubit<ImportState> {
 
   /// Ищет запись на SoundCloud, затем на YouTube, и сохраняет её в [target].
   /// Адрес аудио записи VK, если вход выполнен. Его даёт синхронизация.
-  Future<Uri?> Function(String id)? vkAudio;
+  Future<Uri?> Function(String id, void Function() check)? vkAudio;
 
   /// Треки VK играют прямо оттуда. Без адреса их ищут как остальные.
   Future<bool> _loadVk(
@@ -1347,7 +1371,10 @@ class ImportCubit extends Cubit<ImportState> {
     if (!track.sourceID!.startsWith(prefix)) return false;
     final probe = music.repository.audioFactory();
     try {
-      final uri = await vkAudio?.call(track.sourceID!.substring(prefix.length));
+      final uri = await vkAudio?.call(
+        track.sourceID!.substring(prefix.length),
+        worker.check,
+      );
       worker.check();
       if (uri == null) return false;
       final output = await _render(

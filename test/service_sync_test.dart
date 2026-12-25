@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -47,6 +48,35 @@ class FakeSpotify extends SpotifySession {
   ];
 }
 
+/// Окно плеера, где первый список закрыт, а запись лежит во втором.
+class VkPlayerPage extends VkLibrary {
+  VkPlayerPage(super.directory) : super(player: true);
+  final listed = <String>[];
+  Completer<void>? opening;
+  int starts = 0;
+  @override
+  bool get isOpen => starts > 0;
+  @override
+  Future<void> start({bool login = false}) async {
+    stop();
+    starts++;
+    await opening?.future;
+  }
+
+  @override
+  Future<List<Map<String, dynamic>>> tracks(String uri) async {
+    listed.add(uri);
+    if (uri == 'закрыт') throw ListUnavailable('нет');
+    return [];
+  }
+
+  @override
+  Future<Object?> read(String expression) async =>
+      expression.contains('Boolean')
+      ? listed.contains('открыт')
+      : <String, dynamic>{'url': 'https://example.com/a.mp3'};
+}
+
 /// Отвечает так, как JSON.stringify на странице: undefined в ответ не попадает.
 class VkPage extends VkLibrary {
   VkPage(super.directory, this.answer) : super(player: true);
@@ -58,6 +88,7 @@ class VkPage extends VkLibrary {
 class FakeVkLibrary extends VkLibrary {
   FakeVkLibrary(super.directory) : super(player: true);
   final asked = <String>[];
+  Completer<void>? gate;
   Object? failure;
   Uri? address = Uri.parse('https://example.com/a.mp3');
 
@@ -73,6 +104,7 @@ class FakeVkLibrary extends VkLibrary {
   @override
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
     if (uri.contains('1_5')) throw ListUnavailable('нет доступа');
+    await gate?.future;
     return [
       {
         'id': '1_10',
@@ -85,7 +117,11 @@ class FakeVkLibrary extends VkLibrary {
   }
 
   @override
-  Future<Uri?> audio(String id, Iterable<String> lists) async {
+  Future<Uri?> audio(
+    String id,
+    Iterable<String> lists, {
+    void Function()? check,
+  }) async {
     asked.add('$id ${lists.join(' ')}');
     if (failure case final error?) throw error;
     return address;
@@ -209,6 +245,113 @@ void main() {
     expect(library().tracks, hasLength(2));
   });
 
+  test('Удалённое не возвращается после пропажи из сервиса', () async {
+    const sad = 'spotify:playlist:sad';
+    spotify.content[sad] = ['x', 'y'];
+    await sync.connect();
+    await sync.setEnabled(sad, true);
+    await sync.sync();
+    await music.removeTracks({
+      for (final t in library().tracks)
+        if (t.title == 'Песня a' || t.title == 'Песня x') t.id,
+    });
+    // Сервис на один раз не показал трек и целый плейлист.
+    spotify.content[liked] = ['b'];
+    spotify.content.remove(sad);
+    await sync.sync();
+    expect(sync.state.lists.last.enabled, isTrue);
+    spotify.content[liked] = ['b', 'a'];
+    spotify.content[sad] = ['x', 'y'];
+    await sync.sync();
+    expect(titles('online:tracks'), ['b']);
+    expect(titles('online:sad'), ['y']);
+  });
+
+  test('Удалённый плейлист возвращается, если отметить его снова', () async {
+    await sync.connect();
+    await music.deletePlaylist('online:tracks');
+    await sync.setEnabled(liked, false);
+    await sync.setEnabled(liked, true);
+    await sync.sync();
+    expect(titles('online:tracks'), ['b', 'a']);
+  });
+
+  test('Обновления двух сервисов ждут друг друга, песни не двоятся', () async {
+    final web = FakeVkLibrary(root);
+    final vk = VkSync(
+      importer,
+      web,
+      JsonStore(File(p.join(root.path, 'vk.json'))),
+      web,
+    );
+    await vk.initialize();
+    await Future.wait([vk.connect(), sync.connect()]);
+    expect([vk.state.error, sync.state.error], [null, null]);
+    expect(library().tracks.map((t) => t.title).toList()..sort(), [
+      'Песня a',
+      'Песня b',
+      'Только VK',
+    ]);
+    await vk.close();
+  });
+
+  test('Часть имени исполнителя не считается совпадением', () async {
+    await music.accept([
+      MusicTrack.online(
+        key: 'spotify:s',
+        title: 'Только VK',
+        artists: ['Авто'],
+        duration: 90,
+      ),
+    ], playlistID: allMusicID);
+    final web = FakeVkLibrary(root);
+    final vk = VkSync(
+      importer,
+      web,
+      JsonStore(File(p.join(root.path, 'vk.json'))),
+      web,
+    );
+    await vk.initialize();
+    await vk.connect();
+    expect(library().tracks.where((t) => t.title == 'Только VK'), hasLength(2));
+    await vk.close();
+  });
+
+  test('Плеер VK обходит закрытый список и закрывает окно', () async {
+    final page = VkPlayerPage(root);
+    Timer? idle;
+    final found = await runZoned(
+      () => page.audio('1_2', ['закрыт', 'открыт']),
+      zoneSpecification: ZoneSpecification(
+        createTimer: (_, parent, zone, duration, action) {
+          final timer = parent.createTimer(zone, duration, action);
+          if (duration.inMinutes == 5) idle = timer;
+          return timer;
+        },
+      ),
+    );
+    expect(found, isNotNull);
+    expect(idle?.isActive, isTrue, reason: 'Окно закроется само');
+    page.shut();
+    expect(idle?.isActive, isFalse);
+  });
+
+  test('Отменённые и закрытые запросы плеера VK не открывают окно', () async {
+    final page = VkPlayerPage(root)..opening = Completer();
+    final first = page.audio('1_2', ['открыт']);
+    final skipped = page.audio('1_3', [
+      'открыт',
+    ], check: () => throw StateError('отменено'));
+    unawaited(expectLater(skipped, throwsStateError));
+    final late = page.audio('1_4', ['открыт']);
+    await Future<void>.delayed(Duration.zero);
+    page.shut();
+    page.opening!.complete();
+    expect(await first, isNull);
+    expect(await late, isNull);
+    expect(page.starts, 1);
+  });
+
   test('VK: успешный ответ страницы без reason читается', () async {
     const uri = 'vk:playlist:_all';
     const track = {'id': '1_2', 'name': 'Песня', 'artist': 'А', 'duration': 9};
@@ -240,7 +383,11 @@ void main() {
       web,
     );
     await vk.initialize();
-    expect(await importer.vkAudio!('1_11'), isNull, reason: 'Входа ещё нет');
+    expect(
+      await importer.vkAudio!('1_11', () {}),
+      isNull,
+      reason: 'Входа ещё нет',
+    );
     await vk.connect();
     expect(vk.state.error, isNull);
     expect(titles('online:vk:_all'), ['a', 'VK']);
@@ -255,9 +402,9 @@ void main() {
     expect(library().tracks, hasLength(3));
 
     // Запись ищется в тех списках, где она встречалась.
-    expect(await importer.vkAudio!('1_11'), web.address);
+    expect(await importer.vkAudio!('1_11', () {}), web.address);
     expect(web.asked.single, '1_11 vk:playlist:_all vk:playlist:1_6');
-    expect(await importer.vkAudio!('9_9'), isNull);
+    expect(await importer.vkAudio!('9_9', () {}), isNull);
     await vk.close();
   });
 

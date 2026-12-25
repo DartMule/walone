@@ -21,18 +21,11 @@ class ListUnavailable extends StateError {
 /// Сайт сервиса во встроенном окне: вход выполняет сам пользователь,
 /// а медиатеку читает страница. Walone ничего не меняет в аккаунте.
 abstract class WebLibrary {
-  WebLibrary(
-    this.directory, {
-    Future<Webview> Function(CreateConfiguration)? createView,
-    this.loadTimeout = const Duration(seconds: 40),
-  }) : _createView =
-           createView ??
-           ((configuration) =>
-               WebviewWindow.create(configuration: configuration));
+  WebLibrary(this.directory);
 
   final Directory directory;
-  final Duration loadTimeout;
-  final Future<Webview> Function(CreateConfiguration) _createView;
+  static const _loadTimeout = Duration(seconds: 40);
+  static final _open = <WebLibrary>{};
   Webview? _view;
 
   /// Имя сервиса в интерфейсе.
@@ -76,8 +69,8 @@ abstract class WebLibrary {
     // На macOS плагин всегда показывает новое окно. Для фонового обновления
     // оно создаётся крошечным, а рабочий размер получает уже скрытым.
     final tiny = Platform.isMacOS && !login;
-    final view = await _createView(
-      CreateConfiguration(
+    final view = await WebviewWindow.create(
+      configuration: CreateConfiguration(
         title: title,
         windowWidth: tiny ? 1 : 1000,
         windowHeight: tiny ? 1 : 760,
@@ -88,6 +81,7 @@ abstract class WebLibrary {
       ),
     );
     _view = view;
+    _open.add(this);
     unawaited(
       view.onClose.then((_) {
         if (identical(_view, view)) _view = null;
@@ -103,7 +97,7 @@ abstract class WebLibrary {
       }
       view.addScriptToExecuteOnDocumentCreated(source);
       view.launch(login ? loginURL : homeURL);
-      final deadline = DateTime.now().add(loadTimeout);
+      final deadline = DateTime.now().add(_loadTimeout);
       var signedOut = 0;
       while (login || DateTime.now().isBefore(deadline)) {
         await Future<void>.delayed(const Duration(milliseconds: 500));
@@ -185,6 +179,9 @@ abstract class WebLibrary {
   /// Треки списка: `id`, `name`, `artists` или `artist`, `duration`.
   Future<List<Map<String, dynamic>>> tracks(String uri);
 
+  /// Постоянная часть адреса списка: по ней он узнаётся в следующий раз.
+  String identity(String uri) => uri;
+
   /// Список входит в синхронизацию: сервис перечисляет и другое содержимое.
   bool isPlaylist(String uri);
 
@@ -195,19 +192,28 @@ abstract class WebLibrary {
         'spotify': service == 'Spotify',
       });
     } else {
+      stopAll();
       await WebviewWindow.clearAll(userDataFolderWindows: _windowsData);
+    }
+  }
+
+  /// На Windows очистка входа закрывает встроенные окна всех сервисов.
+  static void stopAll() {
+    for (final library in _open.toList()) {
+      library.stop();
     }
   }
 
   void stop() {
     final view = _view;
     _view = null;
+    _open.remove(this);
     view?.close();
   }
 }
 
 class SpotifySession extends WebLibrary {
-  SpotifySession(super.directory, {super.createView, super.loadTimeout});
+  SpotifySession(super.directory);
   @override
   String get service => 'Spotify';
   @override
@@ -236,18 +242,14 @@ class SpotifySession extends WebLibrary {
 
 /// «Моя музыка» VK. Окно отдельное от импорта по ссылке, вход у них общий.
 class VkLibrary extends WebLibrary {
-  VkLibrary(
-    super.directory, {
-    this.player = false,
-    super.createView,
-    super.loadTimeout,
-  });
+  VkLibrary(super.directory, {this.player = false});
 
   /// Окно плеера только ищет адреса аудио и не мешает синхронизации.
   final bool player;
   Future<void> _last = Future.value();
   DateTime _opened = DateTime(0);
   Timer? _idle;
+  int _shut = 0;
 
   @override
   String get title => player ? 'Плеер VK — Walone' : super.title;
@@ -269,6 +271,10 @@ class VkLibrary extends WebLibrary {
   String get windowsData => 'VK-WebView2';
   @override
   bool isPlaylist(String uri) => uri.startsWith('vk:playlist:');
+
+  /// Третья часть — ключ доступа, VK может его сменить.
+  @override
+  String identity(String uri) => uri.split('_').take(2).join('_');
 
   @override
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
@@ -311,29 +317,49 @@ class VkLibrary extends WebLibrary {
 
   /// Адрес аудио записи [id] или null, если VK её не отдаёт. Запись ищется
   /// в [lists]: без данных из списка VK адрес не сообщает.
-  Future<Uri?> audio(String id, Iterable<String> lists) {
+  /// [check] прерывает запрос, если трек уже переключили.
+  Future<Uri?> audio(
+    String id,
+    Iterable<String> lists, {
+    void Function()? check,
+  }) {
     // Текущий и следующий треки ищутся в одном окне: по очереди.
-    final result = _last.then((_) => _audio(id, lists));
+    final shut = _shut;
+    final result = _last.then((_) {
+      check?.call();
+      return _shut == shut ? _audio(id, lists, shut) : null;
+    });
     _last = result.then((_) {}, onError: (_) {});
     return result;
   }
 
-  Future<Uri?> _audio(String id, Iterable<String> lists) async {
-    _idle?.cancel();
-    _idle = Timer(const Duration(minutes: 5), stop);
+  /// Закрывает окно плеера и отменяет запросы, которые ещё ждут очереди.
+  void shut() {
+    _shut++;
+    stop();
+  }
+
+  Future<Uri?> _audio(String id, Iterable<String> lists, int shut) async {
     // Данные записей на странице со временем устаревают.
     if (!isOpen ||
         DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
       await start();
+      if (_shut != shut) return null;
       _opened = DateTime.now();
     }
+    _idle?.cancel();
+    _idle = Timer(const Duration(minutes: 5), stop);
     final key = jsonEncode(id);
     Future<bool> known() async =>
         await read('(async () => Boolean(window.__waloneVKRows?.[$key]))()') ==
         true;
     for (final list in lists) {
       if (await known()) break;
-      await tracks(list);
+      try {
+        await tracks(list);
+      } on ListUnavailable {
+        // Запись может найтись в другом списке.
+      }
     }
     if (!await known()) return null;
     final [owner, track] = id.split('_');

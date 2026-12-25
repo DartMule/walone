@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -142,7 +143,10 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     if (!isClosed) emit(next);
   }
 
+  bool _cancelled = false;
+
   Future<void> _sync(bool login) async {
+    _cancelled = false;
     _emit(
       state.copyWith(
         busy: true,
@@ -152,10 +156,19 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
       ),
     );
     try {
+      // Без медиатеки все плейлисты выглядели бы удалёнными.
+      if (importer.music.storageError case final error?) {
+        throw StateError(error);
+      }
       await session.start(login: login);
       _emit(state.copyWith(connected: true, status: 'Читаем плейлисты…'));
       final rows = await session.library();
-      final known = {for (final list in state.lists) list.uri: list};
+      final known = {
+        for (final list in state.lists) session.identity(list.uri): list,
+      };
+      final present = {
+        for (final row in rows) session.identity('${row['uri']}'),
+      };
       _emit(
         state.copyWith(
           status: 'Читаем плейлисты…',
@@ -173,10 +186,16 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
                 SyncList(
                   uri: uri,
                   name: name,
-                  enabled: known[uri]?.enabled ?? false,
-                  playlistID: known[uri]?.playlistID,
-                  seen: known[uri]?.seen ?? const {},
+                  enabled: known[session.identity(uri)]?.enabled ?? false,
+                  playlistID: known[session.identity(uri)]?.playlistID,
+                  seen: known[session.identity(uri)]?.seen ?? const {},
                 ),
+            // Сервис мог не показать плейлист: отметка и история остаются.
+            for (final MapEntry(:key, value: list) in known.entries)
+              if (key != session.likedURI &&
+                  !present.contains(key) &&
+                  (list.enabled || list.seen.isNotEmpty))
+                list,
           ],
         ),
       );
@@ -224,10 +243,12 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
       await _save();
     } catch (error) {
       _emit(
-        state.copyWith(
-          busy: false,
-          error: error is StateError ? error.message : '$error',
-        ),
+        _cancelled
+            ? state.copyWith(busy: false, status: 'Отменено')
+            : state.copyWith(
+                busy: false,
+                error: error is StateError ? error.message : '$error',
+              ),
       );
     } finally {
       session.stop();
@@ -242,13 +263,22 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     }
     final tracks = await session.tracks(list.uri);
     final liked = list.uri == session.likedURI;
-    final target =
+    var target =
         list.playlistID ??
         importer.syncPlaylistID(
           session.service,
           list.name,
           list.uri.split(':').last,
         );
+    // Два плейлиста с одним именем не должны слиться в один.
+    if (list.playlistID == null &&
+        state.lists.any((l) => l.playlistID == target)) {
+      target = importer.syncPlaylistID(
+        session.service,
+        list.uri,
+        list.uri.split(':').last,
+      );
+    }
     final fresh = [
       for (final track in tracks)
         if (!list.seen.contains(track['id']))
@@ -277,13 +307,15 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         enabled: true,
         // Пустой плейлист ещё не создан: запоминать нечего.
         playlistID: fresh.isEmpty ? list.playlistID : target,
-        seen: {for (final track in tracks) track['id'] as String},
+        // Трек мог лишь на время пропасть из сервиса.
+        seen: {...list.seen, for (final track in tracks) track['id'] as String},
       ),
     );
   }
 
   Future<void> setEnabled(String uri, bool enabled) async {
     if (state.busy) return;
+    final library = importer.music.repository.library;
     emit(
       state.copyWith(
         status: enabled ? 'Нажмите «Обновить», чтобы добавить треки' : '',
@@ -294,8 +326,13 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
                 uri: uri,
                 name: list.name,
                 enabled: enabled,
-                playlistID: list.playlistID,
-                seen: list.seen,
+                // Плейлист удалён в Walone и отмечен снова: он нужен целиком.
+                playlistID: library.playlist(list.playlistID)?.id,
+                seen:
+                    list.playlistID != null &&
+                        library.playlist(list.playlistID) == null
+                    ? const {}
+                    : list.seen,
               )
             else
               list,
@@ -308,6 +345,8 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   Future<void> disconnect() async {
     if (state.busy) return;
     await _guard(() async {
+      // Windows при выходе закрывает все встроенные окна разом.
+      if (Platform.isWindows) importer.vk.dispose();
       await session.forget();
       // Отметки и история остаются: после входа дубли не появятся.
       emit(state.copyWith(connected: false, status: 'Вход удалён'));
@@ -327,7 +366,10 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     }
   }
 
-  void cancel() => session.stop();
+  void cancel() {
+    _cancelled = true;
+    session.stop();
+  }
 
   @override
   Future<void> close() async {
@@ -348,21 +390,23 @@ class VkSync extends LibrarySync {
   }
   final VkLibrary player;
 
-  Future<Uri?> _audio(String id) async {
+  Future<Uri?> _audio(String id, void Function() check) async {
     if (!state.connected) return null;
     final lists = state.lists.where((l) => l.seen.contains(id));
-    return lists.isEmpty ? null : player.audio(id, lists.map((l) => l.uri));
+    return lists.isEmpty
+        ? null
+        : player.audio(id, lists.map((l) => l.uri), check: check);
   }
 
   @override
   Future<void> disconnect() async {
-    player.stop();
+    player.shut();
     await super.disconnect();
   }
 
   @override
   Future<void> close() {
-    player.stop();
+    player.shut();
     return super.close();
   }
 }

@@ -175,6 +175,8 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
 
   Future<void> _release() => _releasing ??= () async {
     await _settings?.close();
+    // Синхронизация может ждать конца импорта.
+    await _import?.cancel();
     await _spotify?.close();
     await _vk?.close();
     await _import?.close();
