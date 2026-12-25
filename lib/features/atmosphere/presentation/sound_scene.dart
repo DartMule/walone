@@ -43,7 +43,7 @@ class SoundScene extends StatelessWidget {
   }
 }
 
-/// Обложка набора: четыре его сцены или одна, если звуков меньше.
+/// Обложка набора: до четырёх его сцен.
 class MixCover extends StatelessWidget {
   const MixCover({super.key, required this.mix, required this.size});
   final AtmosphereMix mix;
@@ -54,6 +54,15 @@ class MixCover extends StatelessWidget {
     final layers = mix.layers.entries.where((e) => e.value.enabled).toList();
     Widget scene(MapEntry<String, SoundLayer> e, double size) =>
         SoundScene(id: e.key, size: size, volume: e.value.volume);
+    final half = size / 2;
+    // Сцена во всю высоту, от которой видна середина.
+    Widget tall(MapEntry<String, SoundLayer> e) => ClipRect(
+      child: SizedBox(
+        width: half,
+        height: size,
+        child: OverflowBox(maxWidth: size, child: scene(e, size)),
+      ),
+    );
     return ClipRRect(
       borderRadius: BorderRadius.circular(8),
       child: SizedBox.square(
@@ -64,11 +73,19 @@ class MixCover extends StatelessWidget {
                     .withValues(alpha: 0.08),
                 child: const Icon(Icons.keyboard_outlined),
               )
-            : layers.length < 4
-            ? scene(layers.first, size)
-            : Wrap(
-                children: [for (final e in layers.take(4)) scene(e, size / 2)],
-              ),
+            : switch (layers) {
+                [final one] => scene(one, size),
+                [final a, final b] => Row(children: [tall(a), tall(b)]),
+                [final a, final b, final c] => Row(
+                  children: [
+                    tall(a),
+                    Column(children: [scene(b, half), scene(c, half)]),
+                  ],
+                ),
+                _ => Wrap(
+                  children: [for (final e in layers.take(4)) scene(e, half)],
+                ),
+              },
       ),
     );
   }

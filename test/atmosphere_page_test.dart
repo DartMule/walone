@@ -66,11 +66,41 @@ void main() {
     expect(find.byType(SoundScene), findsNWidgets(ambientTitles.length));
     expect(slider, findsNothing);
 
+    // Набор только с клавиатурой: фоновых звуков нет.
+    await tester.tap(find.text('Сохранить набор'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Клавиатура');
+    await tester.pump();
+    await tap(find.text('Сохранить'));
+    // Сохранение начинается после закрытия окна и пишет настоящий файл.
+    for (var i = 0; i < 50 && atmosphere.state.presets.isEmpty; i++) {
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+      await tester.pump();
+    }
+    expect(atmosphere.state.presets.single.name, 'Клавиатура');
+    await tester.runAsync(
+      () => atmosphere.deletePreset(atmosphere.state.presets.single.id),
+    );
+    await tester.pumpAndSettle();
+
     await tap(find.descendant(of: rain, matching: find.byType(InkWell)));
     expect(atmosphere.state.running, isTrue);
     expect(slider, findsOneWidget);
     expect(find.text('Звучит: 1'), findsOneWidget);
 
+    // Звук, выбранный сразу после «Включить фон», не выключает его.
+    await tester.runAsync(() async {
+      await atmosphere.toggleBackground();
+      expect(atmosphere.state.running, isFalse);
+      await Future.wait([
+        atmosphere.toggleBackground(),
+        atmosphere.setLayer('wind', enabled: true, start: true),
+      ]);
+      expect(atmosphere.state.running, isTrue);
+      await atmosphere.setLayer('wind', enabled: false);
+    });
     // Второй звук подряд не выключает только что включённый фон.
     await tester.runAsync(() async {
       await atmosphere.toggleBackground();
@@ -104,5 +134,30 @@ void main() {
       await music.close();
       await root.delete(recursive: true);
     });
+  });
+
+  testWidgets('Обложка набора показывает до четырёх его сцен', (tester) async {
+    final ids = ambientTitles.keys.take(5).toList();
+    for (final (count, shown) in [(1, 1), (2, 2), (3, 3), (4, 4), (5, 4)]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Center(
+            child: MixCover(
+              size: 128,
+              mix: AtmosphereMix(
+                layers: {
+                  for (final id in ids.take(count))
+                    id: const SoundLayer(enabled: true),
+                },
+              ),
+            ),
+          ),
+        ),
+      );
+      final scenes = tester.widgetList<SoundScene>(find.byType(SoundScene));
+      expect(scenes.map((s) => s.id), ids.take(shown));
+      expect(tester.getSize(find.byType(MixCover)), const Size.square(128));
+      expect(tester.takeException(), isNull);
+    }
   });
 }

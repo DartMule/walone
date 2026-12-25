@@ -151,12 +151,11 @@ class AtmospherePage extends StatelessWidget {
                       overflow: TextOverflow.ellipsis,
                     ),
                   ),
-                if (chosen > 0)
-                  TextButton.icon(
-                    onPressed: () => _save(context),
-                    icon: const Icon(Icons.add),
-                    label: const Text('Сохранить набор'),
-                  ),
+                TextButton.icon(
+                  onPressed: () => _save(context),
+                  icon: const Icon(Icons.add),
+                  label: const Text('Сохранить набор'),
+                ),
                 if (state.canUndo)
                   TextButton(
                     onPressed: cubit.undo,

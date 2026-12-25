@@ -255,14 +255,15 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
       volume: volume?.clamp(0, 1),
     );
     _mix = _mix.copyWith(layers: {..._mix.layers, id: layer});
-    if (start && !_running) {
-      _running = true;
-      _paused = false;
-      _until = null;
-      _timer?.cancel();
-    }
     _publish();
     return _run(() async {
+      // В очереди: более ранний toggleBackground не отменит включение.
+      if (start && !_running) {
+        _running = true;
+        _paused = false;
+        _until = null;
+        _timer?.cancel();
+      }
       await _environment();
       await _save();
     });
