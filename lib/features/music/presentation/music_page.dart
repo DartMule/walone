@@ -14,7 +14,9 @@ import '../domain/music.dart';
 import 'import_cubit.dart';
 import 'music_cubit.dart';
 import 'music_dialogs.dart';
+import 'now_playing.dart';
 import 'online_results.dart';
+import 'track_cover.dart';
 import 'playlist_exchange.dart';
 
 const _archiveType = XTypeGroup(
@@ -904,7 +906,7 @@ class MusicTrackTile extends StatelessWidget {
       child: ListTile(
         dense: true,
         contentPadding: const EdgeInsets.symmetric(horizontal: 8),
-        horizontalTitleGap: 8,
+        horizontalTitleGap: 12,
         textColor: highlighted ? scheme.onPrimaryContainer : null,
         iconColor: highlighted ? scheme.onPrimaryContainer : null,
         onTap: selecting ? () => onSelect?.call(!selected) : toggle,
@@ -915,12 +917,17 @@ class MusicTrackTile extends StatelessWidget {
                     ? null
                     : (v) => onSelect?.call(v ?? false),
               )
-            : IconButton(
+            : CoverButton(
+                covers: cubit.repository.covers,
+                track: track,
+                active: current,
                 tooltip: current && state.active
                     ? 'Пауза'
                     : 'Воспроизвести ${track.title}',
                 icon: Icon(
-                  current && state.active ? Icons.pause : Icons.play_arrow,
+                  current && state.active
+                      ? Icons.pause_rounded
+                      : Icons.play_arrow_rounded,
                 ),
                 onPressed: toggle,
               ),
@@ -1162,6 +1169,157 @@ class MusicTrackTile extends StatelessWidget {
   }
 }
 
+/// Кнопки управления, общие для панели и плеера на всё окно.
+class _MusicControls extends StatelessWidget {
+  const _MusicControls({required this.state, this.compact = false});
+  final MusicState state;
+  final bool compact;
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<MusicCubit>();
+    final library = state.library;
+    final track = library.track(library.trackID);
+    final scheme = Theme.of(context).colorScheme;
+    final previous = IconButton(
+      tooltip: 'Предыдущий трек',
+      onPressed: track == null ? null : cubit.previous,
+      icon: const Icon(Icons.skip_previous),
+    );
+    final play = IconButton(
+      tooltip: state.active ? 'Пауза музыки' : 'Воспроизвести музыку',
+      onPressed: library.tracks.isEmpty
+          ? null
+          : state.active
+          ? cubit.pause
+          : cubit.play,
+      style: IconButton.styleFrom(
+        backgroundColor: compact
+            ? scheme.onSurface.withValues(alpha: 0.10)
+            : scheme.onSurface,
+        foregroundColor: compact ? scheme.onSurface : scheme.surface,
+        fixedSize: compact ? null : const Size.square(40),
+      ),
+      icon: Icon(
+        state.active ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        size: compact ? 20 : 24,
+      ),
+    );
+    final next = IconButton(
+      tooltip: 'Следующий трек',
+      onPressed: track == null ? null : cubit.next,
+      icon: const Icon(Icons.skip_next),
+    );
+    final shuffle = IconButton(
+      tooltip: 'Случайный порядок',
+      isSelected: library.shuffle,
+      onPressed: () => cubit.configure(shuffle: !library.shuffle),
+      icon: const Icon(Icons.shuffle_rounded),
+    );
+    final repeat = IconButton(
+      tooltip: switch (library.repeatMode) {
+        MusicRepeat.off => 'Повтор выключен',
+        MusicRepeat.playlist => 'Повтор плейлиста',
+        MusicRepeat.track => 'Повтор трека',
+      },
+      isSelected: library.repeatMode != MusicRepeat.off,
+      onPressed: () => cubit.configure(
+        repeatMode: switch (library.repeatMode) {
+          MusicRepeat.off => MusicRepeat.playlist,
+          MusicRepeat.playlist => MusicRepeat.track,
+          MusicRepeat.track => MusicRepeat.off,
+        },
+      ),
+      icon: Icon(
+        library.repeatMode == MusicRepeat.track
+            ? Icons.repeat_one_rounded
+            : Icons.repeat_rounded,
+      ),
+    );
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [shuffle, previous, play, next, repeat],
+    );
+  }
+}
+
+/// Перемотка со временем: слева прошло, справа длительность.
+class _MusicSeek extends StatelessWidget {
+  const _MusicSeek({required this.track});
+  final MusicTrack? track;
+
+  @override
+  Widget build(BuildContext context) {
+    final track = this.track;
+    return Row(
+      children: [
+        _MusicPosition(
+          builder: (context, position) =>
+              TrackTime(track == null ? 0 : position),
+        ),
+        const SizedBox(width: 8),
+        Expanded(
+          child: _MusicPosition(
+            builder: (context, position) => GainSlider(
+              value: track == null ? 0 : position,
+              max: track?.duration ?? 1,
+              label: 'Позиция',
+              live: false,
+              compact: true,
+              showValue: false,
+              onChanged: track == null || track.duration <= 0
+                  ? null
+                  : context.read<MusicCubit>().seek,
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        TrackTime(track?.duration ?? 0),
+      ],
+    );
+  }
+}
+
+/// Перемотка, кнопки и громкость для плеера на всё окно.
+class MusicTransport extends StatelessWidget {
+  const MusicTransport({super.key});
+
+  @override
+  Widget build(BuildContext context) => BlocBuilder<MusicCubit, MusicState>(
+    buildWhen: _musicContentChanged,
+    builder: (context, state) => Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _MusicSeek(track: state.library.track(state.library.trackID)),
+        const SizedBox(height: 8),
+        _MusicControls(state: state),
+        const SizedBox(height: 8),
+        SizedBox(
+          width: 220,
+          child: Row(
+            children: [
+              const Icon(Icons.volume_down_rounded, size: 16),
+              const SizedBox(width: 4),
+              Expanded(
+                child: GainSlider(
+                  value: state.library.volume,
+                  label: 'Громкость музыки',
+                  compact: true,
+                  showValue: false,
+                  onChanged: (value) =>
+                      context.read<MusicCubit>().configure(volume: value),
+                ),
+              ),
+              const SizedBox(width: 4),
+              const Icon(Icons.volume_up_rounded, size: 16),
+            ],
+          ),
+        ),
+      ],
+    ),
+  );
+}
+
 class MusicPlayerBar extends StatelessWidget {
   const MusicPlayerBar({super.key, this.compact = false, this.onOpenLibrary});
   final bool compact;
@@ -1174,109 +1332,24 @@ class MusicPlayerBar extends StatelessWidget {
       final library = state.library;
       final track = library.track(library.trackID);
       if (library.tracks.isEmpty && !compact) return const SizedBox.shrink();
-      final previous = IconButton(
-        tooltip: 'Предыдущий трек',
-        onPressed: track == null ? null : cubit.previous,
-        icon: const Icon(Icons.skip_previous),
-      );
-      final play = IconButton(
-        tooltip: state.active ? 'Пауза музыки' : 'Воспроизвести музыку',
-        onPressed: library.tracks.isEmpty
-            ? null
-            : state.active
-            ? cubit.pause
-            : cubit.play,
-        style: compact
-            ? IconButton.styleFrom(
-                backgroundColor: Theme.of(context).colorScheme.onSurface
-                    .withValues(alpha: 0.10),
-                foregroundColor: Theme.of(context).colorScheme.onSurface,
-              )
-            : null,
-        icon: Icon(
-          compact
-              ? (state.active ? Icons.pause_rounded : Icons.play_arrow_rounded)
-              : (state.active
-                    ? Icons.pause_circle_outline
-                    : Icons.play_circle_outline),
-          size: compact ? 20 : 30,
-        ),
-      );
-      final next = IconButton(
-        tooltip: 'Следующий трек',
-        onPressed: track == null ? null : cubit.next,
-        icon: const Icon(Icons.skip_next),
-      );
-      final shuffle = IconButton(
-        tooltip: 'Случайный порядок',
-        isSelected: library.shuffle,
-        onPressed: () => cubit.configure(shuffle: !library.shuffle),
-        icon: const Icon(Icons.shuffle_rounded),
-      );
-      final repeat = IconButton(
-        tooltip: switch (library.repeatMode) {
-          MusicRepeat.off => 'Повтор выключен',
-          MusicRepeat.playlist => 'Повтор плейлиста',
-          MusicRepeat.track => 'Повтор трека',
-        },
-        isSelected: library.repeatMode != MusicRepeat.off,
-        onPressed: () => cubit.configure(
-          repeatMode: switch (library.repeatMode) {
-            MusicRepeat.off => MusicRepeat.playlist,
-            MusicRepeat.playlist => MusicRepeat.track,
-            MusicRepeat.track => MusicRepeat.off,
-          },
-        ),
-        icon: Icon(
-          library.repeatMode == MusicRepeat.track
-              ? Icons.repeat_one_rounded
-              : Icons.repeat_rounded,
-        ),
-      );
-      final controls = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: compact
-            ? [shuffle, previous, play, next, repeat]
-            : [previous, play, next, shuffle, repeat],
-      );
-      final title = Row(
-        children: [
-          Icon(
-            Icons.music_note_rounded,
-            size: compact ? 14 : 20,
-            color: compact
-                ? Theme.of(context).colorScheme.onSurfaceVariant
-                : null,
-          ),
-          SizedBox(width: compact ? 6 : 10),
-          Expanded(
-            child: Text(
-              track?.title ?? 'Выберите трек в медиатеке',
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                fontSize: compact ? 12 : null,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ),
-        ],
-      );
+      final scheme = Theme.of(context).colorScheme;
+      final controls = _MusicControls(state: state, compact: compact);
+      final title = _trackName(context, track);
       final volume = SizedBox(
-        height: compact ? 28 : 40,
+        height: 28,
         child: Row(
           children: [
             Icon(
               Icons.volume_down_rounded,
-              size: compact ? 12 : 16,
-              color: Theme.of(context).colorScheme.onSurfaceVariant,
+              size: 12,
+              color: scheme.onSurfaceVariant,
             ),
             Expanded(
               child: GainSlider(
                 value: library.volume,
                 label: 'Громкость музыки',
-                compact: compact,
-                showValue: !compact,
+                compact: true,
+                showValue: false,
                 onChanged: (value) => cubit.configure(volume: value),
               ),
             ),
@@ -1289,40 +1362,61 @@ class MusicPlayerBar extends StatelessWidget {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Tooltip(
-                message: track?.title ?? 'Выберите трек в медиатеке',
-                child: TextButton(
-                  style: TextButton.styleFrom(
-                    foregroundColor: Theme.of(context)
-                        .colorScheme
-                        .onSurfaceVariant,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 4,
-                    ),
-                    minimumSize: const Size(0, 30),
-                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                    alignment: Alignment.centerLeft,
-                  ),
-                  onPressed:
-                      onOpenLibrary ??
-                      (track == null
+              Row(
+                children: [
+                  Tooltip(
+                    message: track == null ? '' : 'Открыть плеер на всё окно',
+                    child: InkWell(
+                      onTap: track == null
                           ? null
-                          : () => showDialog<void>(
-                              context: context,
-                              builder: (_) => WaloneDialog(
-                                title: const Text('Текущий трек'),
-                                content: SelectableText(track.title),
-                                actions: [
-                                  FilledButton(
-                                    onPressed: () => Navigator.pop(context),
-                                    child: const Text('Закрыть'),
-                                  ),
-                                ],
-                              ),
-                            )),
-                  child: title,
-                ),
+                          : () => NowPlaying.open(context),
+                      borderRadius: BorderRadius.circular(5),
+                      child: TrackCover(
+                        covers: cubit.repository.covers,
+                        track: track,
+                        size: 36,
+                      ),
+                    ),
+                  ),
+                  Expanded(
+                    child: Tooltip(
+                      message: track?.title ?? 'Выберите трек в медиатеке',
+                      child: TextButton(
+                        style: TextButton.styleFrom(
+                          foregroundColor: Theme.of(context)
+                              .colorScheme
+                              .onSurfaceVariant,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 8,
+                            vertical: 4,
+                          ),
+                          minimumSize: const Size(0, 30),
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                          alignment: Alignment.centerLeft,
+                        ),
+                        onPressed:
+                            onOpenLibrary ??
+                            (track == null
+                                ? null
+                                : () => showDialog<void>(
+                                    context: context,
+                                    builder: (_) => WaloneDialog(
+                                      title: const Text('Текущий трек'),
+                                      content: SelectableText(track.title),
+                                      actions: [
+                                        FilledButton(
+                                          onPressed: () =>
+                                              Navigator.pop(context),
+                                          child: const Text('Закрыть'),
+                                        ),
+                                      ],
+                                    ),
+                                  )),
+                        child: title,
+                      ),
+                    ),
+                  ),
+                ],
               ),
               _MusicPosition(
                 builder: (context, position) => GainSlider(
@@ -1386,97 +1480,81 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         );
       }
+      final open = track == null ? null : () => NowPlaying.open(context);
       return Padding(
-        padding: const EdgeInsets.fromLTRB(20, 8, 20, 4),
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final wide = constraints.maxWidth >= 600;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: onOpenLibrary == null
-                          ? title
-                          : Tooltip(
-                              message: track?.title ?? 'Открыть мою музыку',
-                              child: TextButton(
-                                onPressed: onOpenLibrary,
-                                style: TextButton.styleFrom(
-                                  foregroundColor: Theme.of(context)
-                                      .colorScheme
-                                      .onSurface,
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 8,
-                                    vertical: 4,
-                                  ),
-                                  minimumSize: const Size(0, 36),
-                                  alignment: Alignment.centerLeft,
-                                ),
-                                child: title,
-                              ),
-                            ),
-                    ),
-                    if (wide) controls,
-                  ],
+        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+        child: Row(
+          children: [
+            Tooltip(
+              message: open == null ? '' : 'Открыть плеер на всё окно',
+              child: InkWell(
+                onTap: open,
+                borderRadius: BorderRadius.circular(8),
+                child: TrackCover(
+                  covers: cubit.repository.covers,
+                  track: track,
+                  size: 72,
                 ),
-                if (!wide)
+              ),
+            ),
+            const SizedBox(width: 16),
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
                   Row(
                     children: [
-                      controls,
-                      const Spacer(),
-                      SizedBox(width: 140, child: volume),
-                    ],
-                  ),
-                if (track != null)
-                  Row(
-                    children: [
-                      _MusicPosition(
-                        builder: (context, position) => Text(
-                          timeLabel(position),
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                      ),
-                      const SizedBox(width: 8),
                       Expanded(
-                        child: SizedBox(
-                          height: 28,
-                          child: _MusicPosition(
-                            builder: (context, position) => GainSlider(
-                              value: position,
-                              max: track.duration,
-                              label: 'Позиция',
-                              live: false,
-                              onChanged: cubit.seek,
-                            ),
+                        child: InkWell(
+                          onTap: onOpenLibrary,
+                          borderRadius: BorderRadius.circular(
+                            WaloneDesign.controlRadius,
                           ),
+                          child: _trackName(context, track),
                         ),
                       ),
                       const SizedBox(width: 8),
-                      Text(
-                        timeLabel(track.duration),
-                        style: Theme.of(context).textTheme.bodySmall,
-                      ),
-                      if (wide) ...[
-                        const SizedBox(width: 12),
-                        SizedBox(width: 140, child: volume),
-                      ],
+                      controls,
                     ],
-                  )
-                else if (wide)
-                  Align(
-                    alignment: Alignment.centerRight,
-                    child: SizedBox(width: 140, child: volume),
                   ),
-                const Divider(height: 12),
-              ],
-            );
-          },
+                  const SizedBox(height: 4),
+                  _MusicSeek(track: track),
+                ],
+              ),
+            ),
+          ],
         ),
       );
     },
   );
+
+  Widget _trackName(BuildContext context, MusicTrack? track) {
+    final theme = Theme.of(context);
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          track?.title ?? 'Выберите трек в медиатеке',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: compact
+              ? const TextStyle(fontSize: 12, fontWeight: FontWeight.w500)
+              : theme.textTheme.titleMedium,
+        ),
+        if (track != null && track.artists.isNotEmpty)
+          Text(
+            track.artist,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: theme.textTheme.bodySmall?.copyWith(
+              fontSize: compact ? 11 : null,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+      ],
+    );
+  }
 }
 
 // Тики позиции не меняют медиатеку, кнопки и оформление плеера.

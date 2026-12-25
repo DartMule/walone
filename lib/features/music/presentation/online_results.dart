@@ -9,6 +9,7 @@ import '../data/online_audio.dart';
 import '../data/track_search.dart';
 import '../domain/music.dart';
 import 'music_cubit.dart';
+import 'track_cover.dart';
 
 /// Найденные в каталоге треки: их можно послушать и добавить в [playlist].
 class OnlineResults extends StatefulWidget {
@@ -225,7 +226,10 @@ class _OnlineResultsState extends State<OnlineResults> {
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
       child: Row(
         children: [
-          IconButton(
+          CoverButton(
+            covers: widget.music.repository.covers,
+            track: found,
+            active: true,
             tooltip: playing
                 ? 'Остановить прослушивание'
                 : 'Послушать «${found.title}»',
@@ -237,6 +241,7 @@ class _OnlineResultsState extends State<OnlineResults> {
                   )
                 : Icon(playing ? Icons.stop_rounded : Icons.play_arrow_rounded),
           ),
+          const SizedBox(width: 4),
           const SizedBox(width: 8),
           Expanded(
             child: Column(

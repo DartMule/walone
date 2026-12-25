@@ -403,22 +403,25 @@ class _WorkspacePageState extends State<WorkspacePage>
                                               8,
                                             ),
                                             child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
                                               children: [
-                                                Expanded(
-                                                  child: _PlayerChannel(
-                                                    section: 0,
-                                                    onSectionSelected:
-                                                        _selectSection,
+                                                for (final section in [
+                                                  1,
+                                                  0,
+                                                  2,
+                                                  null,
+                                                ]) ...[
+                                                  if (section != 1)
+                                                    const SizedBox(width: 12),
+                                                  Expanded(
+                                                    child: _PlayerChannel(
+                                                      section: section,
+                                                      onSectionSelected:
+                                                          _selectSection,
+                                                    ),
                                                   ),
-                                                ),
-                                                const SizedBox(width: 16),
-                                                Expanded(
-                                                  child: _PlayerChannel(
-                                                    section: 2,
-                                                    onSectionSelected:
-                                                        _selectSection,
-                                                  ),
-                                                ),
+                                                ],
                                               ],
                                             ),
                                           ),
@@ -1042,7 +1045,7 @@ class GlobalMixerBar extends StatelessWidget {
             children: [
               const GlobalPauseNotice(),
               Padding(
-                padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
                 child: Row(
                   children: [
                     Expanded(
@@ -1089,24 +1092,6 @@ class GlobalMixerBar extends StatelessWidget {
                       onSelected: (minutes) =>
                           cubit.pause(duration: Duration(minutes: minutes)),
                     ),
-                    const SizedBox(width: 8),
-                    SizedBox(
-                      width: 150,
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            'Общая громкость',
-                            style: Theme.of(context).textTheme.bodySmall,
-                          ),
-                          GainSlider(
-                            value: state.master,
-                            label: 'Общая громкость',
-                            onChanged: cubit.setMaster,
-                          ),
-                        ],
-                      ),
-                    ),
                   ],
                 ),
               ),
@@ -1122,7 +1107,9 @@ class _PlayerChannel extends StatelessWidget {
     required this.onSectionSelected,
     this.compact = false,
   });
-  final int section;
+
+  /// Раздел источника звука или null для общей громкости.
+  final int? section;
   final ValueChanged<int> onSectionSelected;
   final bool compact;
 
@@ -1132,64 +1119,101 @@ class _PlayerChannel extends StatelessWidget {
     Widget channel({
       required String title,
       required IconData icon,
-      required String action,
-      required IconData actionIcon,
+      String? action,
+      IconData? actionIcon,
       required double value,
       required ValueChanged<double>? onChanged,
-      required VoidCallback? onPressed,
+      VoidCallback? onPressed,
       required String label,
-      required VoidCallback onOpen,
+      VoidCallback? onOpen,
     }) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Row(
-          children: [
-            Expanded(
-              child: TextButton(
-                onPressed: onOpen,
-                style: TextButton.styleFrom(
-                  foregroundColor: muted,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 8,
-                    vertical: 4,
-                  ),
-                  minimumSize: Size(0, compact ? 30 : 36),
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  alignment: Alignment.centerLeft,
-                ),
-                child: Row(
-                  children: [
-                    Icon(icon, size: compact ? 14 : 18),
-                    const SizedBox(width: 6),
-                    Expanded(
-                      child: Text(
-                        title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(fontSize: compact ? 11 : 13),
-                      ),
+        SizedBox(
+          height: compact ? null : 30,
+          child: Row(
+            children: [
+              Expanded(
+                child: TextButton(
+                  onPressed: onOpen,
+                  style: TextButton.styleFrom(
+                    foregroundColor: muted,
+                    disabledForegroundColor: muted,
+                    padding: EdgeInsets.symmetric(
+                      horizontal: compact ? 8 : 4,
+                      vertical: 4,
                     ),
-                  ],
+                    minimumSize: const Size(0, 30),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    alignment: Alignment.centerLeft,
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(icon, size: compact ? 14 : 16),
+                      const SizedBox(width: 6),
+                      Expanded(
+                        child: Text(
+                          title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(fontSize: compact ? 11 : 12),
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(width: 4),
-            IconButton(
-              tooltip: action,
-              onPressed: onPressed,
-              icon: Icon(actionIcon, size: compact ? 14 : 18),
-            ),
-          ],
+              if (action != null)
+                IconButton(
+                  tooltip: action,
+                  onPressed: onPressed,
+                  style: compact
+                      ? null
+                      : IconButton.styleFrom(
+                          minimumSize: const Size.square(30),
+                          maximumSize: const Size.square(30),
+                          padding: EdgeInsets.zero,
+                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                        ),
+                  icon: Icon(actionIcon, size: compact ? 14 : 16),
+                ),
+            ],
+          ),
         ),
         GainSlider(
           value: value,
           label: label,
-          compact: compact,
+          compact: true,
           showValue: !compact,
           onChanged: onChanged,
         ),
       ],
     );
+    if (section == null) {
+      return BlocBuilder<AtmosphereCubit, AtmosphereState>(
+        builder: (context, state) => channel(
+          title: 'Все звуки',
+          icon: Icons.tune_rounded,
+          value: state.master,
+          label: 'Общая громкость',
+          onChanged: context.read<AtmosphereCubit>().setMaster,
+        ),
+      );
+    }
+    if (section == 1) {
+      return BlocSelector<MusicCubit, MusicState, double>(
+        selector: (state) => state.library.volume,
+        builder: (context, volume) => channel(
+          title: 'Музыка',
+          icon: Icons.music_note_rounded,
+          onOpen: () => onSectionSelected(1),
+          value: volume,
+          label: 'Громкость музыки',
+          onChanged: (value) =>
+              context.read<MusicCubit>().configure(volume: value),
+        ),
+      );
+    }
     return section == 0
         ? BlocBuilder<AtmosphereCubit, AtmosphereState>(
             builder: (context, state) {

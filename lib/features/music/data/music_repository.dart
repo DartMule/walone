@@ -14,6 +14,7 @@ import 'music_archive.dart';
 import 'music_database.dart';
 import 'online_audio.dart';
 import 'partial_audio.dart';
+import 'track_covers.dart';
 
 class MusicRepository {
   MusicRepository(this.directory, {this.audioFactory = DesktopAudio.new});
@@ -21,6 +22,10 @@ class MusicRepository {
   final AudioFactory audioFactory;
   late final online = OnlineAudio(
     Directory(p.join(directory.parent.path, 'OnlineCache')),
+  );
+  late final covers = TrackCovers(
+    Directory(p.join(directory.parent.path, 'CoverCache')),
+    () => library,
   );
   MusicDatabase? _database;
   Future<void>? _initialization;
