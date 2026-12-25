@@ -20,7 +20,8 @@ class OnlineSourcesSettings extends StatefulWidget {
 }
 
 class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
-  late final _online = context.read<MusicCubit>().repository.online;
+  late final _online =
+      widget.mobile?.online ?? context.read<MusicCubit>().repository.online;
   String? _error;
 
   Future<void> _save({

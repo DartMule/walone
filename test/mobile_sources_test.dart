@@ -217,20 +217,21 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 720);
     addTearDown(tester.view.reset);
+    // Как в приложении: новые экраны открываются вне этих провайдеров.
     await tester.pumpWidget(
-      MultiBlocProvider(
-        providers: [
-          RepositoryProvider.value(value: session),
-          RepositoryProvider.value(value: sources),
-          BlocProvider<MusicCubit>.value(value: session.music),
-          BlocProvider.value(value: session.atmosphere),
-          BlocProvider.value(value: session.timer),
-          BlocProvider.value(value: session.sleep),
-          BlocProvider.value(value: session.statistics),
-        ],
-        child: MaterialApp(
-          theme: WaloneDesign.theme(Brightness.light),
-          home: const MobileWorkspace(),
+      MaterialApp(
+        theme: WaloneDesign.theme(Brightness.light),
+        home: MultiBlocProvider(
+          providers: [
+            RepositoryProvider.value(value: session),
+            RepositoryProvider.value(value: sources),
+            BlocProvider<MusicCubit>.value(value: session.music),
+            BlocProvider.value(value: session.atmosphere),
+            BlocProvider.value(value: session.timer),
+            BlocProvider.value(value: session.sleep),
+            BlocProvider.value(value: session.statistics),
+          ],
+          child: const MobileWorkspace(),
         ),
       ),
     );
