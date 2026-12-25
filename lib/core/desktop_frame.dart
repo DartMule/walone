@@ -1,22 +1,62 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
-class DesktopFrame extends StatelessWidget {
+import 'design_system.dart';
+
+class DesktopFrame extends StatefulWidget {
   const DesktopFrame({super.key, required this.child});
 
   final Widget child;
+  @override
+  State<DesktopFrame> createState() => _DesktopFrameState();
+}
+
+class _DesktopFrameState extends State<DesktopFrame>
+    with WidgetsBindingObserver {
+  bool maximized = false;
+  bool windows = false;
   static const _channel = MethodChannel('dev.soyjanks.walone/desktop');
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final enabled = Theme.of(context).platform == TargetPlatform.windows;
+    if (windows == enabled) return;
+    windows = enabled;
+    if (windows) {
+      WidgetsBinding.instance.addObserver(this);
+      _refreshMaximized();
+    } else {
+      WidgetsBinding.instance.removeObserver(this);
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeMetrics() => _refreshMaximized();
+
+  Future<void> _refreshMaximized() async {
+    final value = await _channel.invokeMethod<bool>('isMaximized');
+    if (mounted && value != null && value != maximized) {
+      setState(() => maximized = value);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final mac = theme.platform == TargetPlatform.macOS;
-    if (!mac && theme.platform != TargetPlatform.windows) return child;
+    if (!mac && theme.platform != TargetPlatform.windows) return widget.child;
     final content = Theme(
       data: theme.copyWith(
         appBarTheme: theme.appBarTheme.copyWith(toolbarHeight: 48),
       ),
-      child: child,
+      child: widget.child,
     );
     if (mac) {
       // Фон доходит до края окна, элементы AppBar — до системных кнопок.
@@ -35,7 +75,7 @@ class DesktopFrame extends StatelessWidget {
           Material(
             color: theme.scaffoldBackgroundColor,
             child: SizedBox(
-              height: 32,
+              height: WaloneDesign.controlHeight,
               child: Row(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
@@ -61,8 +101,8 @@ class DesktopFrame extends StatelessWidget {
                   for (final (label, icon, method) in [
                     ('Свернуть', Icons.horizontal_rule, 'minimizeWindow'),
                     (
-                      'Развернуть или восстановить',
-                      Icons.crop_square,
+                      maximized ? 'Восстановить' : 'Развернуть',
+                      maximized ? Icons.filter_none : Icons.crop_square,
                       'toggleMaximize',
                     ),
                     ('Скрыть в трей', Icons.close, 'hide'),

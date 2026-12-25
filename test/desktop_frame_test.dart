@@ -28,18 +28,25 @@ void main() {
     tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
       call,
     ) async {
+      if (call.method == 'isMaximized') {
+        return commands.contains('toggleMaximize');
+      }
       commands.add(call.method);
       return null;
     });
     await show(tester, TargetPlatform.windows);
-    for (final label in [
-      'Свернуть',
-      'Развернуть или восстановить',
-      'Скрыть в трей',
-    ]) {
+    for (final label in ['Свернуть', 'Развернуть', 'Скрыть в трей']) {
+      expect(
+        tester.getSize(find.byTooltip(label)).height,
+        greaterThanOrEqualTo(36),
+      );
       await tester.tap(find.byTooltip(label));
       await tester.pump();
     }
+    addTearDown(tester.view.resetPhysicalSize);
+    tester.view.physicalSize = const Size(1600, 1000);
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Восстановить'), findsOneWidget);
     await tester.drag(find.text('Walone'), const Offset(80, 20));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Walone'));

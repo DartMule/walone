@@ -133,6 +133,9 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
         PostMessage(window_, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
       } else if (method == "minimizeWindow") {
         ShowWindow(window_, SW_MINIMIZE);
+      } else if (method == "isMaximized") {
+        result->Success(flutter::EncodableValue(IsZoomed(window_) != FALSE));
+        return;
       } else if (method == "toggleMaximize") {
         ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
       } else if (method == "hide") { Hide();
