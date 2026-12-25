@@ -24,6 +24,20 @@ Map<String, dynamic> row(int id, String title, {Object? time = 200000}) => {
   'trackTimeMillis': time,
 };
 
+class BrokenVolume extends FakeAudio {
+  BrokenVolume(this.broken);
+  final bool Function() broken;
+  bool played = false;
+  @override
+  Future<void> setVolume(double value) =>
+      broken() ? Future.error(StateError('volume')) : super.setVolume(value);
+  @override
+  Future<void> play() {
+    played = true;
+    return super.play();
+  }
+}
+
 void main() {
   test('Ответ каталога: повторы и неполные строки пропускаются', () {
     final tracks = TrackSearch.parse(
@@ -284,7 +298,8 @@ void main() {
   ) async {
     late Directory root;
     late MusicCubit music;
-    final outputs = <FakeAudio>[];
+    final outputs = <BrokenVolume>[];
+    var mute = false;
     final own = MusicTrack.online(
       key: 'spotify:own',
       title: 'Своя',
@@ -318,7 +333,7 @@ void main() {
         MusicRepository(
           root,
           audioFactory: () {
-            final output = FakeAudio();
+            final output = BrokenVolume(() => mute);
             outputs.add(output);
             return output;
           },
@@ -410,6 +425,15 @@ void main() {
       await until(() => sounding.disposed);
       expect(find.byTooltip('Остановить прослушивание'), findsNothing);
     }
+
+    // Громкость не установилась: звук не начинается.
+    await tester.runAsync(() => music.environment(0, true));
+    mute = true;
+    await tester.tap(find.byTooltip('Послушать «Первая»'));
+    await until(() => find.textContaining('Не удалось').evaluate().isNotEmpty);
+    expect(outputs.last.played, isFalse);
+    expect(outputs.last.disposed, isTrue);
+    mute = false;
 
     // Прерывание во время загрузки отменяет отложенный старт.
     await tester.runAsync(() => music.environment(0.7, true));

@@ -90,15 +90,22 @@ class MusicRepository {
     }
   }
 
-  Future<void> commit(MusicLibrary next) async {
+  Future<void> commit(
+    MusicLibrary next, {
+    Set<String> replaced = const {},
+  }) async {
     await initialize();
-    if (listEquals(library.tracks, next.tracks) &&
+    if (replaced.isEmpty &&
+        listEquals(library.tracks, next.tracks) &&
         listEquals(library.playlists, next.playlists)) {
       await database.save(next, library);
       library = next;
       return;
     }
-    await commitVersions(next, versions.changed(library, next));
+    await commitVersions(
+      next,
+      versions.changed(library, next, replaced: replaced),
+    );
   }
 
   Future<void> commitVersions(

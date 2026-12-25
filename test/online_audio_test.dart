@@ -531,6 +531,7 @@ void main() {
               track.id == old.id ? online('a', title: 'Новая') : track,
           ],
         ),
+        replaced: {old.id},
       ),
       const {},
       const {},
@@ -547,6 +548,72 @@ void main() {
       await sync(old);
       expect(repository.library.track(old.id)!.title, 'Новая');
       expect(repository.online.missing.value, isEmpty);
+    });
+
+    test('после перезапуска начинается с нуля и молчит', () async {
+      final old = online('a');
+      final id = await playlist([old]);
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      await music.play(trackID: old.id, playlistID: id);
+      await until((s) => s.playing);
+      await music.seek(5);
+      await music.close();
+      await openLibrary();
+      expect(music.state.position, 5);
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      await sync(old);
+      expect(music.state.playing, isFalse);
+      expect(music.state.position, 0);
+      expect(repository.library.position, 0);
+      await music.play();
+      await until((s) => s.playing);
+      expect(music.state.position, lessThan(1));
+    });
+
+    test('не касается звука, если изменилось только название', () async {
+      final old = catalog('a');
+      final id = await playlist([old]);
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      await music.play(trackID: old.id, playlistID: id);
+      await until((s) => s.playing);
+      await music.seek(5);
+      repository.online.loader = (_, _, _) async => throw StateError('offline');
+      final library = repository.library;
+      await music.applyLibrary(
+        repository.versions.changed(
+          library,
+          library.copyWith(
+            tracks: [library.tracks.single.copyWith(title: 'A')],
+          ),
+        ),
+        const {},
+        const {},
+        () {},
+      );
+      expect(repository.library.track(old.id)!.title, 'A');
+      expect(music.state.error, isNull);
+      expect(music.state.playing, isTrue);
+      expect(music.state.position, 5);
+      expect(await repository.online.file(old).exists(), isTrue);
+    });
+
+    test('не возвращает прежнюю запись в плейлист', () async {
+      final a = catalog('A'), b = catalog('B');
+      final first = await playlist([a]);
+      expect(await music.replaceOnline(a.id, b), isTrue);
+      final second = await playlist([a]);
+      final other = MusicCubit(
+        MusicRepository(
+          Directory(p.join(root.path, 'Other')),
+          audioFactory: FakeAudio.new,
+        ),
+      );
+      await other.initialize();
+      await other.applyLibrary(repository.versions, const {}, const {}, () {});
+      final library = other.repository.library;
+      expect(library.playlist(first)!.trackIDs, [b.id]);
+      expect(library.playlist(second)!.trackIDs, [a.id]);
+      await other.close();
     });
 
     for (final failed in [false, true]) {

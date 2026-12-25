@@ -40,7 +40,10 @@ class _Repository extends MusicRepository {
   }
 
   @override
-  Future<void> commit(MusicLibrary next) async => library = next;
+  Future<void> commit(
+    MusicLibrary next, {
+    Set<String> replaced = const {},
+  }) async => library = next;
 }
 
 void main() {

@@ -57,7 +57,10 @@ class DelayedMusic extends MusicRepository {
   @override
   Future<void> initialize() async {}
   @override
-  Future<void> commit(MusicLibrary next) async {
+  Future<void> commit(
+    MusicLibrary next, {
+    Set<String> replaced = const {},
+  }) async {
     await gate?.future;
     if (fail) throw StateError('Запись недоступна');
     library = next;

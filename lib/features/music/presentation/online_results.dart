@@ -99,12 +99,12 @@ class _OnlineResultsState extends State<OnlineResults> {
     _volume = null;
   }
 
-  void _applyVolume() {
+  Future<void> _applyVolume() async {
     final volume = widget.music.outputVolume;
     final output = _output;
     if (output == null || volume == _volume) return;
-    _volume = volume;
-    unawaited(output.setVolume(volume).catchError((Object _) {}));
+    await output.setVolume(volume);
+    if (output == _output) _volume = volume;
   }
 
   Future<void> _toggle(MusicTrack track) async {
@@ -142,7 +142,7 @@ class _OnlineResultsState extends State<OnlineResults> {
         music.stream.listen((state) {
           if (!current()) return;
           if (!state.active) {
-            _applyVolume();
+            unawaited(_applyVolume().catchError((Object _) {}));
             return;
           }
           // Плеер мог взять ту же загрузку, её отменять нельзя.
@@ -164,7 +164,11 @@ class _OnlineResultsState extends State<OnlineResults> {
         ..add(output.errors.listen(fail));
       await output.load(_online.file(track).path);
       if (!current()) return;
-      _applyVolume();
+      // Без нужной громкости звук не начинаем: он пошёл бы на обычной.
+      while (current() && _volume != music.outputVolume) {
+        await _applyVolume();
+      }
+      if (!current()) return;
       await output.play();
       if (current()) setState(() => _loading = null);
     } catch (error) {
