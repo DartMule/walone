@@ -34,7 +34,7 @@ class TrackCovers {
   static ({bool spotify, String id})? source(MusicTrack track) {
     for (final key in track.sourceIDs) {
       final match = RegExp(
-        r'^(?:online:)?(?:spotify:([A-Za-z0-9]{22})|youtube:([\w-]{11}))$',
+        r'^(?:online:)?(?:spotify:([A-Za-z0-9]{22})|youtube:([\w-]{11})(?::[\d.]+:[\d.]+)?)$',
       ).firstMatch(key);
       if (match == null) continue;
       return (spotify: match[1] != null, id: match[1] ?? match[2]!);

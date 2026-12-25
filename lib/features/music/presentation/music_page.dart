@@ -380,6 +380,8 @@ class MusicPageState extends State<MusicPage> {
       _selected.clear();
       _clearSearch();
     });
+    // Закрытый плейлист больше не виден: добавлять в него с витрины нельзя.
+    if (shelf != null) context.read<MusicCubit>().select(allMusicID);
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _scroll.hasClients) _scroll.jumpTo(offset);
     });
@@ -450,6 +452,7 @@ class MusicPageState extends State<MusicPage> {
     buildWhen: _musicContentChanged,
     builder: (context, state) {
       final storageError = context.read<MusicCubit>().storageError;
+      _syncSelection(state.library);
       return Scaffold(
         backgroundColor: Colors.transparent,
         appBar: AppBar(
@@ -468,6 +471,25 @@ class MusicPageState extends State<MusicPage> {
       );
     },
   );
+
+  /// Выбранный список сменился: меню и страница строятся уже для него.
+  void _syncSelection(MusicLibrary library) {
+    final id = _selectedPlaylist(library).id;
+    if (_selectionView == id) return;
+    _selectionView = id;
+    // «Все треки» выбирает сама витрина, она остаётся открытой.
+    if (_shelf != null && id == allMusicID) return;
+    _shelf = null;
+    _replacing = null;
+    _query = '';
+    _found = null;
+    // Поле перестраивается вместе со страницей, очистка идёт после кадра.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && _query.isEmpty) _search.clear();
+    });
+    _selected.clear();
+    _anchor = null;
+  }
 
   List<Widget> _actions(MusicState state) {
     final library = state.library;
@@ -543,19 +565,6 @@ class MusicPageState extends State<MusicPage> {
         : savedPlaylist
         ? _Tab.playlists
         : _Tab.artists;
-    if (_selectionView != playlist.id) {
-      _shelf = null;
-      _replacing = null;
-      _query = '';
-      _found = null;
-      // Поле перестраивается вместе со страницей, очистка идёт после кадра.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && _query.isEmpty) _search.clear();
-      });
-      _selected.clear();
-      _anchor = null;
-      _selectionView = playlist.id;
-    }
     _selected.retainAll(library.tracks.map((t) => t.id));
     final query = _query.trim().toLowerCase();
     final all = library.tracksIn(playlist.id);

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 
 import '../data/track_covers.dart';
 import '../domain/music.dart';
@@ -36,11 +37,38 @@ class _TrackCoverState extends State<TrackCover> {
   MusicTrack? _requested;
   File? _file;
   bool _loading = false;
+  bool _checking = false;
+  ScrollPosition? _scroll;
 
   @override
-  void initState() {
-    super.initState();
-    unawaited(_load());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    // Размер окна меняет видимую область без прокрутки.
+    MediaQuery.sizeOf(context);
+    _scroll?.removeListener(_loadWhenVisible);
+    _scroll = Scrollable.maybeOf(context)?.position
+      ?..addListener(_loadWhenVisible);
+    _loadWhenVisible();
+  }
+
+  /// Список заранее строит строки за краем экрана: их обложки не нужны.
+  void _loadWhenVisible() {
+    if (_checking || _requested != null) return;
+    _checking = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checking = false;
+      if (!mounted || _requested != null) return;
+      final box = context.findRenderObject()! as RenderBox;
+      final viewport = RenderAbstractViewport.maybeOf(box);
+      if (viewport is RenderBox) {
+        final area = MatrixUtils.transformRect(
+          box.getTransformTo(viewport),
+          Offset.zero & box.size,
+        );
+        if (!area.overlaps(Offset.zero & (viewport as RenderBox).size)) return;
+      }
+      unawaited(_load());
+    });
   }
 
   @override
@@ -51,11 +79,12 @@ class _TrackCoverState extends State<TrackCover> {
     if (same && (_file != null || _loading)) return;
     _release();
     if (!same) _file = null;
-    unawaited(_load());
+    _loadWhenVisible();
   }
 
   @override
   void dispose() {
+    _scroll?.removeListener(_loadWhenVisible);
     _release();
     super.dispose();
   }

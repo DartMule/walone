@@ -126,6 +126,45 @@ void main() {
     expect(find.text('Песня 2'), findsOneWidget);
   });
 
+  testWidgets('С витрины файлы не попадают в закрытый плейлист', (
+    tester,
+  ) async {
+    await start(tester, const MusicPage());
+    for (final (tab, open, back) in [
+      ('Плейлисты', 'Для дороги', 'Все плейлисты'),
+      ('Исполнители', 'Редкий', 'Все исполнители'),
+    ]) {
+      await tap(tester, find.text(tab));
+      await tap(tester, find.text(open));
+      await tap(tester, find.byTooltip(back));
+      expect(find.text(open), findsOneWidget, reason: 'Витрина осталась');
+      // Отсюда назначение берут меню, перетаскивание и импорт ссылки.
+      expect(music.repository.library.selectedID, allMusicID);
+      await tester.runAsync(() async {
+        final file = File('${root.path}/$tab.mp3');
+        await file.writeAsString('10 $tab');
+        await importer.files([file.path]);
+      });
+      await tester.pumpAndSettle();
+      expect(importer.state.error, isNull);
+      expect(find.text(open), findsOneWidget);
+    }
+    final library = music.repository.library;
+    expect(library.tracks, hasLength(5));
+    expect(library.playlists.first.trackIDs, hasLength(1));
+  });
+
+  testWidgets('Новым плейлистом можно управлять сразу', (tester) async {
+    await start(tester, const MusicPage());
+    await tap(tester, find.text('Плейлисты'));
+    await tester.runAsync(() => music.savePlaylist('Только что'));
+    await tester.pumpAndSettle();
+    expect(find.text('Слушать'), findsOneWidget);
+    await tap(tester, find.byTooltip('Действия с плейлистом и медиатекой'));
+    expect(find.text('Переименовать'), findsOneWidget);
+    expect(find.text('Удалить плейлист'), findsOneWidget);
+  });
+
   testWidgets('В компактном плеере видно включённый случайный порядок', (
     tester,
   ) async {
