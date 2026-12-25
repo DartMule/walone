@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 
+import 'core/desktop_frame.dart';
 import 'core/widgets.dart';
 import 'core/storage.dart';
 
@@ -92,7 +93,7 @@ class _WaloneAppState extends State<WaloneApp> {
           store: widget.appearanceStore,
           onThemeModeChanged: _setThemeMode,
           onAccentColorChanged: _setAccentColor,
-          child: child!,
+          child: DesktopFrame(child: child!),
         ),
         debugShowCheckedModeBanner: false,
         theme: WaloneDesign.theme(Brightness.light, accentColor: _accentColor),

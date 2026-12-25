@@ -128,6 +128,13 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
       } else if (method == "restoreTray") {
         if (!RestoreTray()) throw std::runtime_error("Не удалось восстановить значок трея");
       } else if (method == "show") { Show();
+      } else if (method == "dragWindow") {
+        ReleaseCapture();
+        PostMessage(window_, WM_NCLBUTTONDOWN, HTCAPTION, GetMessagePos());
+      } else if (method == "minimizeWindow") {
+        ShowWindow(window_, SW_MINIMIZE);
+      } else if (method == "toggleMaximize") {
+        ShowWindow(window_, IsZoomed(window_) ? SW_RESTORE : SW_MAXIMIZE);
       } else if (method == "hide") { Hide();
       } else if (method == "quit") {
         result->Success();
