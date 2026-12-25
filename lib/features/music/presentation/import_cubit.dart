@@ -1140,8 +1140,17 @@ class ImportCubit extends Cubit<ImportState> {
     return tracks.map((t) => t.id).toSet().difference(before).length;
   }
 
-  static String _trackListID(String name) =>
-      'online:csv:${sha256.convert(utf8.encode(name))}';
+  String _trackListID(String name) {
+    final id = 'online:csv:${sha256.convert(utf8.encode(name))}';
+    final library = music.repository.library;
+    if (library.isSavedPlaylist(id)) return id;
+    // Первые сборки записывали в ID само имя, а не его хеш.
+    return library.playlists
+            .where((p) => p.id.startsWith('online:csv:') && p.name == name)
+            .firstOrNull
+            ?.id ??
+        id;
+  }
 
   /// Плейлист Walone для списка Spotify: сначала уже импортированный из CSV.
   String spotifyPlaylistID(String name, String id) =>

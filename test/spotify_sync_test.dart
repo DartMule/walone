@@ -120,6 +120,25 @@ void main() {
     expect(sync.state.lists.single.enabled, isFalse);
   });
 
+  test('Плейлист из CSV с ID прежнего вида не дублируется', () async {
+    final id = 'online:csv:${Uri.encodeComponent('Любимые треки')}';
+    await music.accept(
+      [
+        MusicTrack.online(
+          key: 'spotify:a',
+          title: 'Песня a',
+          artists: ['Автор'],
+          duration: 200,
+        ),
+      ],
+      importPlaylistID: id,
+      newPlaylistName: 'Любимые треки',
+    );
+    await sync.connect();
+    expect(library().playlists.single.id, id);
+    expect(titles(id), ['b', 'a']);
+  });
+
   test(
     'Обновляются только отмеченные, отметки переживают перезапуск',
     () async {
