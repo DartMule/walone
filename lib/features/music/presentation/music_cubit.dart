@@ -13,6 +13,7 @@ import '../data/music_waveform.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
 import '../data/playlist_offer.dart';
+import '../domain/import.dart';
 import '../domain/music.dart';
 import '../domain/library_replica.dart';
 
@@ -432,6 +433,70 @@ class MusicCubit extends Cubit<MusicState> {
         await repository.online.adopt(other, [track]);
       }
     }
+  });
+
+  Future<List<({MusicTrack keep, MusicTrack drop})>> findDuplicates() async =>
+      duplicateTracks(
+        repository.library.tracks,
+        lost: await repository.lostFiles(),
+      );
+
+  /// Убирает вторую копию из пары: оставшийся трек встаёт на её место во всех
+  /// плейлистах. Синхронизация и импорт узнают убранную копию по той же
+  /// [sameRecording], а скачанный файл — ещё и по ключу.
+  Future<void> mergeDuplicates(
+    List<({MusicTrack keep, MusicTrack drop})> pairs,
+  ) => _run(() async {
+    if (_importing) throw StateError('Дождитесь окончания импорта');
+    final library = repository.library;
+    // Пока открыт диалог, медиатека могла измениться.
+    final valid = [
+      for (final pair in pairs)
+        if (library.track(pair.keep.id) != null &&
+            (library.track(pair.drop.id)?.online ?? false))
+          pair,
+    ];
+    if (valid.isEmpty) return;
+    final swaps = {for (final pair in valid) pair.drop.id: pair.keep.id};
+    final keys = <String, List<String>>{};
+    for (final pair in valid.where((p) => !p.keep.online)) {
+      (keys[pair.keep.id] ??= []).add(
+        pair.drop.sourceID!.substring('online:'.length),
+      );
+    }
+    final merged = <String, MusicTrack>{};
+    for (final (:keep, :drop) in valid) {
+      final track = merged[keep.id] ?? library.track(keep.id)!;
+      merged[keep.id] = mergedTrack(track, drop);
+    }
+    String swap(String id) => swaps[id] ?? id;
+    final stops = swaps.containsKey(library.trackID);
+    if (stops) await _reset();
+    await _commitAccepted(
+      library.copyWith(
+        tracks: [
+          for (final track in library.tracks)
+            if (!swaps.containsKey(track.id))
+              (merged[track.id] ?? track).withSources(
+                keys[track.id] ?? const [],
+              ),
+        ],
+        playlists: [
+          for (final list in library.playlists)
+            list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
+        ],
+        trackID: library.trackID == null ? null : swap(library.trackID!),
+        position: stops ? 0 : library.position,
+      ),
+      replaced: swaps.keys.toSet(),
+    );
+    for (final pair in valid) {
+      repository.online.cancel(pair.drop.id);
+      await repository.online.remove(pair.drop);
+    }
+    _remaining = [];
+    _history = [];
+    _prefetched = null;
   });
 
   /// Ставит найденную запись на место онлайн-трека, дубль сливается с ним.

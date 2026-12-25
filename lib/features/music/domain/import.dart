@@ -377,6 +377,157 @@ String searchTitle(String title) {
 String songQuery(Map<String, dynamic> song) =>
     '${metadataArtistNames(song).join(' ')} ${searchTitle(song['name'] as String)}';
 
+/// Приписки, которые не меняют запись: участники, паблики, сайты, источник.
+final _harmlessNote = RegExp(
+  r'^(?:(?:feat\.?|ft\.?|featuring|with|from|music from|из|prod\.?)\s.*'
+  r'|рифмы и панчи|rhymes & punches|#?nr|nzk|студийная банда|animenewmusic'
+  r'|bonus track|explicit|official(?: music)?(?: audio| video)?|original mix'
+  r'|#.*|(?:19|20)\d\d'
+  r'|.*\b[\w-]+\.(?:com|net|org|ru|su)\b.*'
+  r'|.*\b(?:ost|soundtrack)\b.*|.*\s(?:op|ed|opening|ending))$',
+);
+
+/// Слова другой записи: приписка с любым из них остаётся частью названия.
+// ponytail: список слов; незнакомая приписка и так остаётся в названии.
+final _otherVersion = RegExp(
+  r'\b(?:re-?mix|rmx|mix|cover|live|acoustic|instrumental|sped|speed|slowed'
+  r'|nightcore|bass\w*|demo|version|ver|edit|reverb|minus|karaoke|parts?|pt'
+  r'|remaster\w*|extended|tv|piano|strings|orchestra\w*|intro|outro|reprise'
+  r'|full|short|rus|eng|bootleg|flip|mashup|vocal|phonk)\b'
+  r'|ремикс|ремастер|кавер|концерт|акуст|минус|инструмент|ускорен|замедл'
+  r'|верси|караоке|демо|част|русск|пианино|фортепиано',
+);
+
+String _recordingText(String text) {
+  String drop(Match match) {
+    final note = match[1]!.trim();
+    final harmless =
+        note == 'original mix' ||
+        _harmlessNote.hasMatch(note) && !_otherVersion.hasMatch(note);
+    return harmless ? ' ' : match[0]!;
+  }
+
+  final lower = text.toLowerCase().replaceAll('ё', 'е');
+  final words = lower
+      .replaceAllMapped(RegExp(r'[(\[{【]([^()\[\]{}【】]*)[)\]}】]'), drop)
+      // То же без скобок: «… feat. X», «… - from Y».
+      .replaceAllMapped(
+        RegExp(r'\s(?:-\s+)?((?:feat\.|ft\.|prod\.|from\s)[^-()\[\]]*)'),
+        drop,
+      )
+      .replaceAll(RegExp("['’`´]"), '')
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), ' ')
+      .trim();
+  return words.isEmpty ? lower.trim() : words;
+}
+
+Set<String> _recordingArtists(Iterable<String> names) => {
+  for (final name in names)
+    // VK пишет всех исполнителей одной строкой.
+    for (final part in name.split(
+      RegExp(r'\s*[,&;]\s*|\s+(?:feat\.?|ft\.?|featuring)\s+'),
+    ))
+      if (part.trim().isNotEmpty) _recordingText(part),
+};
+
+/// Название для сравнения записей. Скобки с одними именами исполнителей
+/// тоже приписка: «Song (A & B)».
+String recordingTitle(String title, Iterable<String> artists) {
+  final names = _recordingArtists(artists);
+  final short = title.replaceAllMapped(RegExp(r'[(\[]([^()\[\]]*)[)\]]'), (m) {
+    final inside = _recordingArtists([m[1]!]);
+    return inside.isNotEmpty && names.containsAll(inside) ? ' ' : m[0]!;
+  });
+  return _recordingText(short.trim().isEmpty ? title : short);
+}
+
+typedef Recording = ({String title, List<String> artists, double duration});
+
+/// Одна и та же запись. Внутри одного сервиса ([sameService]) у него уже две
+/// разные строки, поэтому там нужны все те же исполнители и та же длина.
+/// Лучше оставить дубль, чем слить две разные песни.
+bool sameRecording(Recording a, Recording b, {required bool sameService}) {
+  if ((a.duration - b.duration).abs() >= (sameService ? 2 : 3) ||
+      recordingTitle(a.title, a.artists) !=
+          recordingTitle(b.title, b.artists)) {
+    return false;
+  }
+  final first = _recordingArtists(a.artists);
+  final second = _recordingArtists(b.artists);
+  return sameService
+      ? first.isNotEmpty &&
+            first.length == second.length &&
+            first.containsAll(second)
+      : first.any(second.contains);
+}
+
+Set<String> _services(MusicTrack track) => {
+  for (final key in track.sourceIDs)
+    key.replaceFirst('online:', '').split(':').first,
+};
+
+/// Пары «оставить — убрать». Убирается только онлайн-трек; остаётся скачанный
+/// файл, затем VK (играет прямо из VK), затем тот, что раньше в медиатеке.
+/// [lost] — записи без файла: их не трогаем.
+List<({MusicTrack keep, MusicTrack drop})> duplicateTracks(
+  Iterable<MusicTrack> tracks, {
+  Set<String> lost = const {},
+}) {
+  int rank(MusicTrack t) => !t.online
+      ? 0
+      : _services(t).contains('vk')
+      ? 1
+      : 2;
+  final kept = <String, List<MusicTrack>>{};
+  final pairs = <({MusicTrack keep, MusicTrack drop})>[];
+  final usable = tracks.where((t) => !lost.contains(t.id)).toList();
+  for (var i = 0; i < 3; i++) {
+    for (final track in usable.where((t) => rank(t) == i)) {
+      final same = kept.putIfAbsent(
+        recordingTitle(track.title, track.artists),
+        () => [],
+      );
+      final keep = !track.online
+          ? null
+          : same
+                .where(
+                  (other) => sameRecording(
+                    (
+                      title: other.title,
+                      artists: other.artists,
+                      duration: other.duration,
+                    ),
+                    (
+                      title: track.title,
+                      artists: track.artists,
+                      duration: track.duration,
+                    ),
+                    sameService: _services(other)
+                        .any(_services(track).contains),
+                  ),
+                )
+                .firstOrNull;
+      if (keep == null) {
+        same.add(track);
+      } else {
+        pairs.add((keep: keep, drop: track));
+      }
+    }
+  }
+  return pairs;
+}
+
+/// Что останется от пары: звук от [keep], название без лишней приписки, а
+/// исполнители по возможности от Spotify, там они записаны раздельно.
+MusicTrack mergedTrack(MusicTrack keep, MusicTrack drop) => !keep.online
+    ? keep
+    : keep.copyWith(
+        title: drop.title.length < keep.title.length ? drop.title : null,
+        artists: drop.sourceID!.startsWith('online:spotify:')
+            ? drop.artists
+            : null,
+      );
+
 bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
   final title = _matchWords(searchTitle(song['name'] as String));
   final artist = _matchWords(metadataArtistNames(song).join(' '));

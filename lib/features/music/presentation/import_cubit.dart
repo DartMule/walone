@@ -1121,35 +1121,23 @@ class ImportCubit extends Cubit<ImportState> {
         }
       }
     }
-    // Одна песня из двух сервисов не должна занимать две строки медиатеки.
-    // Разные записи одного сервиса остаются разными.
+    // Одна запись не должна занимать две строки медиатеки, даже с припиской.
     final titles = <String, List<MusicTrack>>{};
     for (final track in known.values.toSet()) {
-      if (!track.sourceIDs.any((key) => key.contains('$source:'))) {
-        titles.putIfAbsent(track.title.toLowerCase(), () => []).add(track);
-      }
+      titles
+          .putIfAbsent(recordingTitle(track.title, track.artists), () => [])
+          .add(track);
     }
     MusicTrack? same(Map<String, dynamic> song) {
-      final names = metadataArtistNames(song);
-      final artists = {
-        for (final name in names) ...[
-          name.toLowerCase(),
-          // VK пишет всех исполнителей одной строкой.
-          ...name.toLowerCase().split(RegExp(r'\s*[,&]\s*')),
-        ],
-      };
-      return titles['${song['name']}'.trim().toLowerCase()]
+      final title = '${song['name']}', artists = metadataArtistNames(song);
+      final duration = (song['duration'] as num).toDouble();
+      return titles[recordingTitle(title, artists)]
           ?.where(
-            (t) =>
-                (t.duration - (song['duration'] as num)).abs() < 3 &&
-                t.artists.any(
-                  (a) =>
-                      artists.contains(a.toLowerCase()) ||
-                      a
-                          .toLowerCase()
-                          .split(RegExp(r'\s*[,&]\s*'))
-                          .any(artists.contains),
-                ),
+            (t) => sameRecording(
+              (title: t.title, artists: t.artists, duration: t.duration),
+              (title: title, artists: artists, duration: duration),
+              sameService: t.sourceIDs.any((key) => key.contains('$source:')),
+            ),
           )
           .firstOrNull;
     }

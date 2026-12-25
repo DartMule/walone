@@ -424,6 +424,14 @@ class MusicPageState extends State<MusicPage> {
         await cubit.artistPlaylist(artist!);
       case 'exchange':
         await showPlaylistExchange(context, cubit, russian: true);
+      case 'merge':
+        final pairs = await cubit.findDuplicates();
+        if (!mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (_) => DuplicatesDialog(pairs: pairs),
+        );
+        if (confirmed == true) await cubit.mergeDuplicates(pairs);
       case 'export':
         final location = await getSaveLocation(
           suggestedName: 'Walone-music.zip',
@@ -529,6 +537,12 @@ class MusicPageState extends State<MusicPage> {
               label: 'Плейлист исполнителя',
               icon: Icons.playlist_add,
             ),
+          DesktopMenuItem(
+            value: 'merge',
+            label: 'Объединить дубли…',
+            icon: Icons.merge_rounded,
+            enabled: library.tracks.length > 1,
+          ),
           DesktopMenuItem(
             value: 'exchange',
             label: 'Обмен плейлистами',
