@@ -119,10 +119,14 @@ class OnlineAudio {
   Future<void> adopt(MusicTrack track, Iterable<MusicTrack> found) async {
     cancel(track.id);
     for (final other in found.where((t) => t.id != track.id)) {
-      if (await file(track).exists()) await file(track).delete();
-      if (await file(other).exists()) {
-        await file(other).rename(file(track).path);
-        break;
+      try {
+        if (await file(track).exists()) await file(track).delete();
+        if (await file(other).exists()) {
+          await file(other).rename(file(track).path);
+          break;
+        }
+      } on FileSystemException {
+        // Windows не отдаёт играющий файл: запись загрузится заново.
       }
     }
     missing.value = {...missing.value}..remove(track.id);

@@ -15,15 +15,20 @@ PlaybackActivity playbackActivity(
   MusicState music,
   AtmosphereState atmosphere,
 ) {
-  final audible = !atmosphere.paused && atmosphere.master > 0;
+  final audible = atmosphere.master > 0;
   final playlist = music.library.playlist(music.library.playingID);
   return PlaybackActivity(
     playlistId:
-        audible && music.playing && !music.loading && music.library.volume > 0
+        audible &&
+            (!atmosphere.paused || atmosphere.musicOnly) &&
+            music.playing &&
+            !music.loading &&
+            music.library.volume > 0
         ? playlist?.id
         : null,
     atmosphereId:
         audible &&
+            !atmosphere.paused &&
             atmosphere.running &&
             atmosphere.backgroundVolume > 0 &&
             atmosphere.mix.layers.values.any((l) => l.enabled && l.volume > 0)

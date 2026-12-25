@@ -154,6 +154,7 @@ class MusicPageState extends State<MusicPage> {
   }
 
   void _clearSearch() {
+    _replacing = null;
     _query = '';
     _found = null;
     _search.clear();
@@ -549,6 +550,7 @@ class MusicPageState extends State<MusicPage> {
     final savedPlaylist = library.isSavedPlaylist(playlist.id);
     final artistView = _artistOf(library, playlist);
     if (_selectionView != playlist.id) {
+      _replacing = null;
       _query = '';
       _found = null;
       // Поле перестраивается вместе со страницей, очистка идёт после кадра.
@@ -570,7 +572,6 @@ class MusicPageState extends State<MusicPage> {
               )
               .toList();
     final online = _found != null;
-    if (!online) _replacing = null;
     final reorderable = savedPlaylist && query.isEmpty && !_selecting;
     final select = DesktopSelect<String>(
       value: playlist.id,
@@ -610,7 +611,9 @@ class MusicPageState extends State<MusicPage> {
       ),
       onChanged: (value) => setState(() {
         _query = value;
-        if (value.trim().isEmpty) _found = null;
+        // Выдача относится к прежнему запросу, новый уйдёт по Enter.
+        _found = null;
+        if (value.trim().isEmpty) _replacing = null;
         _anchor = null;
       }),
       onSubmitted: (_) => _searchOnline(),
@@ -679,9 +682,12 @@ class MusicPageState extends State<MusicPage> {
                     selected: {online},
                     onSelectionChanged: (value) => value.single
                         ? _searchOnline()
-                        : setState(() => _found = null),
+                        : setState(() {
+                            _found = null;
+                            _replacing = null;
+                          }),
                   ),
-                if (online)
+                if (online || _replacing != null)
                   Text(
                     _replacing == null
                         ? 'Названия из YouTube Music, звук найдётся при запуске на SoundCloud или YouTube.'

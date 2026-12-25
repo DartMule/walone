@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:audio_service/audio_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:walone/features/statistics/presentation/statistics_cubit.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/mobile_audio_handler.dart';
 import 'package:walone/features/timer/presentation/sleep_timer_cubit.dart';
@@ -96,6 +97,32 @@ void main() {
     expect(music.state.library.trackID, isNot(first));
     await keys.skipToPrevious();
     expect(music.state.library.trackID, first);
+  });
+
+  test('После прерывания клавиша возвращает музыку, но не фон', () async {
+    final keys = MobileAudioHandler(enableWidgets: false, desktop: true)
+      ..attach(session);
+    addTearDown(keys.detach);
+    final atmosphere = session.atmosphere;
+    await atmosphere.setLayer('rain', enabled: true);
+    if (!atmosphere.state.running) await atmosphere.toggleBackground();
+    await atmosphere.interrupt();
+    expect(session.music.state.playing, isFalse);
+    await keys.play();
+    expect(session.music.state.playing, isTrue);
+    expect(keys.playbackState.value.playing, isTrue);
+    expect(atmosphere.state.paused, isTrue);
+    final heard = playbackActivity(session.music.state, atmosphere.state);
+    expect(heard.playlistId, allMusicID);
+    expect(heard.atmosphereId, isNull);
+    await keys.pause();
+    expect(session.music.state.playing, isFalse);
+    // Новое прерывание снова останавливает и музыку.
+    await keys.play();
+    await atmosphere.interrupt();
+    expect(session.music.state.playing, isFalse);
+    await atmosphere.resume();
+    expect(atmosphere.state.paused, isFalse);
   });
 
   test('Виджет статистики обновляется при смене цели без повторов', () async {

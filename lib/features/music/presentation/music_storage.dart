@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:math';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
@@ -20,7 +21,8 @@ class _MusicStorageSettingsState extends State<MusicStorageSettings> {
   late final _repository = context.read<MusicCubit>().repository;
   ({int cache, int saved})? _usage;
   String? _error;
-  int _request = 0;
+  bool _measuring = false;
+  bool _again = false;
 
   @override
   void initState() {
@@ -35,14 +37,21 @@ class _MusicStorageSettingsState extends State<MusicStorageSettings> {
     super.dispose();
   }
 
+  // Замер обходит все файлы: одновременные запросы сливаются в один повтор.
   Future<void> _measure() async {
-    final request = ++_request;
-    try {
-      final usage = await _repository.usage();
-      if (mounted && request == _request) setState(() => _usage = usage);
-    } catch (_) {
-      if (mounted) setState(() => _error = 'Не удалось посчитать место.');
+    _again = true;
+    if (_measuring) return;
+    _measuring = true;
+    while (_again && mounted) {
+      _again = false;
+      try {
+        final usage = await _repository.usage();
+        if (mounted) setState(() => _usage = usage);
+      } catch (_) {
+        if (mounted) setState(() => _error = 'Не удалось посчитать место.');
+      }
     }
+    _measuring = false;
   }
 
   Future<void> _setLimit(int value) async {
@@ -73,7 +82,7 @@ class _MusicStorageSettingsState extends State<MusicStorageSettings> {
     );
     return BlocListener<MusicCubit, MusicState>(
       listenWhen: (previous, next) =>
-          previous.library.tracks != next.library.tracks,
+          !listEquals(previous.library.tracks, next.library.tracks),
       listener: (_, _) => _measure(),
       child: SectionCard(
         child: Column(

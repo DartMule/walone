@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/audio.dart';
@@ -42,6 +43,7 @@ class _OnlineResultsState extends State<OnlineResults> {
   String? _failed;
   String? _error;
   int _revision = 0;
+  Set<String> _lost = const {};
 
   OnlineAudio get _online => widget.music.repository.online;
 
@@ -49,6 +51,30 @@ class _OnlineResultsState extends State<OnlineResults> {
   void didUpdateWidget(OnlineResults old) {
     super.didUpdateWidget(old);
     if (old.results != widget.results) _stop();
+    if (!listEquals(old.library.tracks, widget.library.tracks)) _checkFiles();
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    _checkFiles();
+  }
+
+  Future<void> _checkFiles() async {
+    final lost = await widget.music.repository.lostFiles();
+    if (mounted && !setEquals(lost, _lost)) setState(() => _lost = lost);
+  }
+
+  Future<void> _add(MusicTrack found) async {
+    // Файл мог исчезнуть уже после проверки для показа.
+    final repository = widget.music.repository;
+    final lost = await repository.lostFiles();
+    final saved = TrackSearch.inLibrary(found, repository.library, lost: lost);
+    await widget.music.accept(
+      [saved ?? found],
+      playlistID: widget.playlist.id,
+      onTop: true,
+    );
   }
 
   @override
@@ -163,7 +189,7 @@ class _OnlineResultsState extends State<OnlineResults> {
   Widget _row(BuildContext context, MusicTrack found) {
     final library = widget.library;
     final playlist = widget.playlist;
-    final saved = TrackSearch.inLibrary(found, library);
+    final saved = TrackSearch.inLibrary(found, library, lost: _lost);
     final added =
         saved != null &&
         (!library.isSavedPlaylist(playlist.id) ||
@@ -213,8 +239,8 @@ class _OnlineResultsState extends State<OnlineResults> {
               tooltip: 'Заменить на «${found.title}»',
               onPressed: () async {
                 setState(_stop);
-                await widget.music.replaceOnline(old.id, found);
-                if (mounted) widget.onReplaced?.call();
+                final done = await widget.music.replaceOnline(old.id, found);
+                if (done && mounted) widget.onReplaced?.call();
               },
               icon: const Icon(Icons.swap_horiz),
             )
@@ -223,13 +249,7 @@ class _OnlineResultsState extends State<OnlineResults> {
               tooltip: added
                   ? 'Уже добавлен'
                   : 'Добавить «${found.title}» в «${playlist.name}»',
-              onPressed: added
-                  ? null
-                  : () => widget.music.accept(
-                      [saved ?? found],
-                      playlistID: playlist.id,
-                      onTop: true,
-                    ),
+              onPressed: added ? null : () => _add(found),
               icon: Icon(added ? Icons.check : Icons.add),
             ),
         ],

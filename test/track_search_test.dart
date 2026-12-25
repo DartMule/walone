@@ -189,7 +189,11 @@ void main() {
       spotify.id,
     ]);
 
+    // Новый текст убирает выдачу прежнего запроса, но в сеть не уходит.
     await tester.enterText(find.byType(TextField), 'сбой');
+    await tester.pumpAndSettle();
+    expect(find.byType(OnlineResults), findsNothing);
+    expect(queries, ['запрос']);
     await tester.testTextInput.receiveAction(TextInputAction.search);
     await tester.pumpAndSettle();
     expect(find.textContaining('Каталог не ответил'), findsOneWidget);
@@ -199,6 +203,76 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
       await importer.close();
+      await music.close();
+      await root.delete(recursive: true);
+    });
+  });
+
+  testWidgets('Запись без файла не мешает добавить найденное', (tester) async {
+    late Directory root;
+    late MusicCubit music;
+    final id = 'a' * 64;
+    final found = TrackSearch.parse(
+      jsonEncode({
+        'results': [row(1, 'Песня')],
+      }),
+    ).single;
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('walone-lost-test-');
+      music = MusicCubit(MusicRepository(root, audioFactory: FakeAudio.new));
+      await music.initialize();
+      await music.accept([
+        MusicTrack(
+          id: id,
+          title: 'Песня',
+          filename: '$id.m4a',
+          duration: 200,
+          artists: ['Автор'],
+        ),
+      ], playlistID: allMusicID);
+      await music.savePlaylist('Список');
+    });
+    final list = music.repository.library.playlists.single.id;
+    final results = Future.value([found]);
+    for (final target in [list, allMusicID]) {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: CustomScrollView(
+              key: ValueKey(target),
+              slivers: [
+                OnlineResults(
+                  results: results,
+                  music: music,
+                  library: music.repository.library,
+                  playlist: music.repository.library.playlist(target)!,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 50)),
+      );
+      await tester.pumpAndSettle();
+      final add = find.byTooltip(RegExp('^Добавить «'));
+      expect(add, findsOneWidget);
+      await tester.runAsync(() async {
+        await tester.tap(add);
+        await music.stream.first.timeout(const Duration(seconds: 5));
+      });
+      expect(
+        music.repository.library.playlist(target)!.trackIDs,
+        contains(found.id),
+      );
+      if (target == list) {
+        expect(music.repository.library.playlist(list)!.trackIDs, [found.id]);
+        await tester.runAsync(() => music.removeTracks({found.id}));
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
       await music.close();
       await root.delete(recursive: true);
     });

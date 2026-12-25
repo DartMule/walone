@@ -11,6 +11,7 @@ import 'package:walone/features/music/data/music_process.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/data/online_audio.dart';
 import 'package:walone/features/music/data/playlist_offer.dart';
+import 'package:walone/features/music/data/track_search.dart';
 import 'package:walone/features/music/domain/import.dart';
 import 'package:walone/features/music/domain/library_replica.dart';
 import 'package:walone/features/music/domain/music.dart';
@@ -18,6 +19,7 @@ import 'package:walone/features/music/domain/track_list.dart';
 import 'package:walone/features/music/presentation/import_cubit.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/music/presentation/music_page.dart';
+import 'package:walone/features/music/presentation/music_storage.dart';
 import 'package:walone/features/profile/data/backup_file.dart';
 
 import 'media_fakes.dart';
@@ -29,6 +31,16 @@ MusicTrack online(String key, {String? title, double duration = 10}) =>
       artists: ['Автор'],
       duration: duration,
     );
+
+class CountingRepository extends MusicRepository {
+  CountingRepository(super.directory) : super(audioFactory: FakeAudio.new);
+  int measured = 0;
+  @override
+  Future<({int cache, int saved})> usage() async {
+    measured++;
+    return (cache: 0, saved: 0);
+  }
+}
 
 /// Отвечает на поиск, метаданные и загрузку без сети.
 class SearchProcess extends MusicProcess {
@@ -260,9 +272,149 @@ void main() {
     }
   });
 
+  test('«Дальше» через ненайденный трек не обрывает загрузку за ним', () async {
+    final tracks = [online('a'), online('missing'), online('c')];
+    final gate = Completer<void>();
+    var started = 0;
+    repository.online.loader = (track, target, worker) async {
+      if (track.title == 'missing') throw OnlineUnavailable('Не найдено');
+      if (track.title == 'c') {
+        started++;
+        await gate.future;
+        worker.check();
+      }
+      await target.writeAsString('10');
+    };
+    final id = await playlist(tracks);
+    await music.play(trackID: tracks[0].id, playlistID: id);
+    await until((s) => s.playing);
+    for (var i = 0; i < 200 && started == 0; i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await music.next();
+    await until((s) => s.library.trackID == tracks[2].id);
+    gate.complete();
+    await until((s) => s.playing && s.library.trackID == tracks[2].id);
+    expect(started, 1);
+
+    // «Назад» проходит мимо ненайденного, а не возвращается к тому же треку.
+    for (final shuffle in [false, true]) {
+      await music.configure(shuffle: shuffle);
+      if (shuffle) {
+        await music.play(trackID: tracks[0].id, playlistID: id);
+        await until((s) => s.playing);
+        await music.next();
+        await until((s) => s.playing && s.library.trackID == tracks[2].id);
+      }
+      await music.previous();
+      await until((s) => s.playing);
+      expect(music.state.library.trackID, tracks[0].id);
+    }
+  });
+
+  test('Ключ скачанного трека важнее названия, запись без файла не в счёт', () {
+    final found = MusicTrack.online(
+      key: 'youtube:x',
+      title: 'Песня',
+      artists: ['Автор'],
+      duration: 10,
+    );
+    final id = 'a' * 64;
+    MusicTrack file(String id, {String? source, String title = 'Песня'}) =>
+        MusicTrack(
+          id: id,
+          title: title,
+          filename: '$id.m4a',
+          duration: 10,
+          sourceID: 'spotify:$id',
+          sourceIDs: [?source],
+          artists: ['Автор'],
+        );
+    final renamed = file(id, source: 'youtube:x', title: 'Моё имя');
+    final similar = file('b' * 64);
+    final library = MusicLibrary(tracks: [similar, renamed]);
+    expect(TrackSearch.inLibrary(found, library), renamed);
+    expect(TrackSearch.inLibrary(found, library, lost: {id}), similar);
+    expect(
+      TrackSearch.inLibrary(found, library, lost: {id, similar.id}),
+      isNull,
+    );
+  });
+
+  test('Слияние медиатек не сбрасывает порядок «Всех треков»', () async {
+    await playlist([online('a'), online('b')]);
+    await music.accept([online('c')], playlistID: allMusicID, onTop: true);
+    final order = repository.library.tracks.map((t) => t.id).toList();
+    final next = repository.versions.materialize(repository.library);
+    expect(next.tracks.map((t) => t.id), order);
+  });
+
+  test(
+    'Слитый дубль продолжает звучать, трек из Spotify не сливается',
+    () async {
+      final old = online('Песня (from Кино)');
+      final twin = online('twin', title: 'Песня');
+      final found = MusicTrack.online(
+        key: 'youtube:x',
+        title: 'Песня',
+        artists: ['Автор'],
+        duration: 10,
+      );
+      repository.online.loader = (_, target, _) => target.writeAsString('10');
+      final id = await playlist([old, found]);
+      await music.play(trackID: found.id, playlistID: id);
+      await until((s) => s.playing);
+      expect(await music.replaceOnline(old.id, found), isTrue);
+      expect(music.state.playing, isTrue);
+      expect(music.state.library.trackID, old.id);
+      await music.accept([twin], playlistID: id);
+      expect(await music.replaceOnline(old.id, found), isTrue);
+      expect(repository.library.playlist(id)!.trackIDs, [old.id, twin.id]);
+
+      music.setImporting(true);
+      expect(await music.replaceOnline(old.id, found), isFalse);
+      expect(music.state.error, contains('окончания импорта'));
+      music.setImporting(false);
+    },
+  );
+
+  testWidgets('Размер музыки пересчитывается только при смене треков', (
+    tester,
+  ) async {
+    final counted = CountingRepository(Directory(p.join(root.path, 'Count')));
+    late MusicCubit cubit;
+    await tester.runAsync(() async {
+      cubit = MusicCubit(counted);
+      await cubit.initialize();
+      await cubit.accept([online('a')], playlistID: allMusicID);
+    });
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: cubit,
+        child: const MaterialApp(home: Scaffold(body: MusicStorageSettings())),
+      ),
+    );
+    await tester.pump();
+    expect(counted.measured, 1);
+    await tester.runAsync(() async {
+      await cubit.configure(volume: 0.3);
+      await cubit.seek(5);
+    });
+    await tester.pump();
+    expect(counted.measured, 1);
+    await tester.runAsync(
+      () => cubit.accept([online('b')], playlistID: allMusicID),
+    );
+    await tester.pump();
+    expect(counted.measured, 2);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(cubit.close);
+  });
+
   test('Приписка «from» и «feat.» не мешает найти запись', () {
     expect(searchTitle('Worth It (from Cyberpunk: Edgerunners 2)'), 'Worth It');
     expect(searchTitle('Enemy - From the series Arcane'), 'Enemy');
+    expect(searchTitle('Тема - From "Spider-Man" - Live'), 'Тема - Live');
     expect(searchTitle('Песня [feat. Гость] (Remix)'), 'Песня (Remix)');
     expect(searchTitle('Letter from Home'), 'Letter from Home');
     expect(searchTitle('(from X)'), '(from X)');

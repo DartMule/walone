@@ -235,7 +235,12 @@ class LibraryVersions {
       playlists.add(MusicPlaylist(id: e.key, name: e.value, trackIDs: ordered));
     }
     final result = local.copyWith(
-      tracks: active.values.toList(),
+      // Порядок «Всех треков» местный: слияние не должно его сбрасывать.
+      tracks: [
+        for (final track in local.tracks) ?active[track.id],
+        for (final track in active.values)
+          if (!files.containsKey(track.id)) track,
+      ],
       playlists: playlists,
     );
     final playing = result.playlist(local.playingID);

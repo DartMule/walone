@@ -365,7 +365,10 @@ String searchTitle(String title) {
         ),
         '',
       )
-      .replaceAll(RegExp(r'\s+-\s+from\s[^-]*', caseSensitive: false), ' ')
+      .replaceAll(
+        RegExp(r'\s+-\s+from\s.*?(?=\s+-\s|$)', caseSensitive: false),
+        '',
+      )
       .trim();
   return short.isEmpty ? title : short;
 }

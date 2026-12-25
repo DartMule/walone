@@ -114,8 +114,9 @@ class MobileAudioHandler extends BaseAudioHandler {
     final a = session.atmosphere.state;
     final track = m.library.track(m.library.trackID);
     final background = a.running && a.mix.layers.values.any((l) => l.enabled);
-    final playing =
-        !a.paused && (_desktop ? m.active : m.playing || background);
+    final playing = _desktop
+        ? m.active && session.music.allowed
+        : !a.paused && (m.playing || background);
     final previous = playbackState.value;
     if (!playing && mediaItem.value == null) return;
     final useMusic =
@@ -171,7 +172,10 @@ class MobileAudioHandler extends BaseAudioHandler {
   Future<void> play() async {
     final session = _session;
     if (session == null || playbackState.value.playing) return;
-    if (session.atmosphere.state.paused) {
+    if (_desktop) {
+      await session.atmosphere.allowMusic();
+      await session.music.play();
+    } else if (session.atmosphere.state.paused) {
       await session.atmosphere.resume();
     } else {
       await session.music.play();

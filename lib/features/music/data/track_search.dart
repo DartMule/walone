@@ -204,24 +204,35 @@ abstract final class TrackSearch {
     ];
   }
 
-  /// Та же запись, уже попавшая в медиатеку из Spotify, файла или поиска.
-  static MusicTrack? inLibrary(MusicTrack found, MusicLibrary library) {
+  /// Та же запись в медиатеке. Точный ключ важнее названия: его пользователь
+  /// мог изменить. Записи [lost] без файла не считаются: слушать там нечего.
+  static MusicTrack? inLibrary(
+    MusicTrack found,
+    MusicLibrary library, {
+    Set<String> lost = const {},
+  }) {
+    final tracks = library.tracks.where((t) => !lost.contains(t.id));
+    // У скачанного трека ключ источника остаётся уже без «online:».
+    final key = found.sourceID?.replaceFirst('online:', '');
+    final exact = tracks
+        .where((t) => t.id == found.id || t.sourceIDs.contains(key))
+        .firstOrNull;
+    if (exact != null) return exact;
     final title = found.title.toLowerCase();
     final artists = {
       for (final artist in [found.artist, ...found.artists])
         artist.toLowerCase(),
     };
-    for (final track in library.tracks) {
-      if (track.id == found.id ||
-          track.title.toLowerCase() == title &&
+    return tracks
+        .where(
+          (track) =>
+              track.title.toLowerCase() == title &&
               [
                 track.artist,
                 ...track.artists,
               ].any((a) => artists.contains(a.toLowerCase())) &&
-              (track.duration - found.duration).abs() < 3) {
-        return track;
-      }
-    }
-    return null;
+              (track.duration - found.duration).abs() < 3,
+        )
+        .firstOrNull;
   }
 }

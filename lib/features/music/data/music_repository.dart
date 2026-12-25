@@ -118,6 +118,13 @@ class MusicRepository {
 
   String pathFor(MusicTrack track) => p.join(directory.path, track.filename);
 
+  /// Сохранённые треки, файлов которых нет, например после частичного
+  /// восстановления копии.
+  Future<Set<String>> lostFiles() async => {
+    for (final track in library.tracks)
+      if (!track.online && !await File(pathFor(track)).exists()) track.id,
+  };
+
   /// Файл для плеера: онлайн-трек лежит в кэше, а не в медиатеке.
   String audioPath(MusicTrack track) =>
       track.online ? online.file(track).path : pathFor(track);
