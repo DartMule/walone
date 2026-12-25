@@ -1099,6 +1099,8 @@ class ImportCubit extends Cubit<ImportState> {
     required String name,
     String? playlistID,
     String? importPlaylistID,
+    bool onTop = false,
+    bool background = false,
   }) async {
     final known = <String, MusicTrack>{};
     for (final track in music.repository.library.tracks) {
@@ -1132,8 +1134,47 @@ class ImportCubit extends Cubit<ImportState> {
       playlistID: playlistID,
       importPlaylistID: importPlaylistID,
       newPlaylistName: String.fromCharCodes(name.trim().runes.take(80)),
+      onTop: onTop,
+      background: background,
     );
     return tracks.map((t) => t.id).toSet().difference(before).length;
+  }
+
+  static String _trackListID(String name) =>
+      'online:csv:${sha256.convert(utf8.encode(name))}';
+
+  /// Плейлист Walone для списка Spotify: сначала уже импортированный из CSV.
+  String spotifyPlaylistID(String name, String id) =>
+      music.repository.library.isSavedPlaylist(_trackListID(name))
+      ? _trackListID(name)
+      : 'online:$id';
+
+  /// Добавляет треки синхронизации и возвращает число новых в медиатеке.
+  Future<int> addSpotify(
+    List<Map<String, dynamic>> songs, {
+    required String playlistID,
+    required String name,
+    required bool onTop,
+  }) async {
+    int? added;
+    await _run((_, _) async {
+      _status('Обновляем плейлисты Spotify…');
+      // В фоне спросить некого: берём написание, которое уже есть.
+      _chooseArtist = (_, matches) async => matches.first;
+      _artistChoices.clear();
+      added = await _addOnline(
+        songs,
+        name: name,
+        importPlaylistID: playlistID,
+        onTop: onTop,
+        background: true,
+      );
+      return '';
+    });
+    if (added case final count?) return count;
+    throw StateError(
+      state.error ?? 'Идёт другой импорт. Обновите Spotify после него.',
+    );
   }
 
   /// Онлайн-треки из CSV: личные плейлисты и «Любимые треки» Spotify
@@ -1160,7 +1201,7 @@ class ImportCubit extends Cubit<ImportState> {
         added += await _addOnline(
           songs,
           name: name,
-          importPlaylistID: 'online:csv:${sha256.convert(utf8.encode(name))}',
+          importPlaylistID: _trackListID(name),
         );
       }
       return 'Новых онлайн-треков: $added. Плейлистов: ${list.playlists.length}. Пропущено: ${list.skipped}.';

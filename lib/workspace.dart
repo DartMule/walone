@@ -19,12 +19,14 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
+import 'features/music/data/spotify_session.dart';
 import 'features/music/data/vk_session.dart';
 import 'features/music/presentation/import_cubit.dart';
 import 'features/music/presentation/music_dialogs.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_logo.dart';
 import 'features/music/presentation/music_page.dart';
+import 'features/music/presentation/spotify_sync.dart';
 import 'features/settings/presentation/settings_cubit.dart';
 import 'features/settings/presentation/settings_page.dart';
 import 'features/settings/data/windows_updates.dart';
@@ -47,6 +49,7 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
   late ProfileBackups _backups;
   MobileAudioHandler? _controls;
   ImportCubit? _import;
+  SpotifySync? _spotify;
   SettingsCubit? _settings;
   WindowsUpdates? _updates;
   String? _error;
@@ -110,7 +113,16 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
         controls.attach(session);
         _controls = controls;
       } else {
-        _import = ImportCubit(session.music, VkSession(directory));
+        final importer = _import = ImportCubit(
+          session.music,
+          VkSession(directory),
+        );
+        final spotify = _spotify = SpotifySync(
+          importer,
+          SpotifySession(directory),
+          JsonStore(File(p.join(active.path, 'spotify.json'))),
+        );
+        await spotify.initialize();
         final settings = _settings = SettingsCubit(
           session.atmosphere,
           timer: session.timer,
@@ -147,12 +159,14 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
     _controls = null;
     _settings = null;
     _import = null;
+    _spotify = null;
     _releasing = null;
     await _initialize();
   }
 
   Future<void> _release() => _releasing ??= () async {
     await _settings?.close();
+    await _spotify?.close();
     await _import?.close();
     await _controls?.detach();
     await _session?.close();
@@ -194,6 +208,7 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
         BlocProvider.value(value: session.music),
         BlocProvider.value(value: session.atmosphere),
         if (_import case final value?) BlocProvider.value(value: value),
+        if (_spotify case final value?) BlocProvider.value(value: value),
         if (_settings case final value?) BlocProvider.value(value: value),
         BlocProvider.value(value: session.timer),
         BlocProvider.value(value: session.sleep),

@@ -833,6 +833,8 @@ class MusicCubit extends Cubit<MusicState> {
     String? replacingOnline,
     bool repairMissingArtists = false,
     bool onTop = false,
+    // Фоновое обновление не меняет открытый список и очередь.
+    bool background = false,
   }) => _transaction(() async {
     final library = await _replaceOnline(tracks, replacingOnline);
     final replaced = {
@@ -895,15 +897,18 @@ class MusicCubit extends Cubit<MusicState> {
         library.playingID == id &&
         library.trackID == replacing;
     if (stops) await _reset();
-    _remaining = [];
-    _history = [];
+    if (!background) {
+      _remaining = [];
+      _history = [];
+    }
     await _commitAccepted(
       library.copyWith(
         tracks: all,
         playlists: existing == null
             ? [...library.playlists, playlist]
             : library.playlists.map((p) => p.id == id ? playlist : p).toList(),
-        selectedID: existing == null || importPlaylistID != null
+        selectedID:
+            !background && (existing == null || importPlaylistID != null)
             ? id
             : library.selectedID,
         trackID: stops ? null : library.trackID,

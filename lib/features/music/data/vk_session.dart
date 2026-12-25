@@ -165,6 +165,12 @@ class VkSession {
     _view?.close();
     _view = null;
     _loginCompleted = false;
+    if (Platform.isMacOS) {
+      // На macOS у всех окон общие данные: вход в Spotify не трогаем.
+      await const MethodChannel('dev.soyjanks.walone/desktop')
+          .invokeMethod<void>('clearLogins', {'spotify': false});
+      return;
+    }
     await WebviewWindow.clearAll(
       userDataFolderWindows: p.join(directory.path, 'VK-WebView2'),
     );
