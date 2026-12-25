@@ -56,21 +56,22 @@ void openDeviceSetup(
       builder: (_) => _ProfilePage(
         backups: backups,
         russian: russian,
-        setup: true,
-        manage: manage,
+        mode: manage ? _ProfileMode.devices : _ProfileMode.pairing,
       ),
     ),
   );
 }
 
+enum _ProfileMode { profile, devices, pairing }
+
 class _ProfilePage extends StatefulWidget {
   const _ProfilePage({
     required this.backups,
     required this.russian,
-    this.setup = false,
-    this.manage = false,
+    this.mode = _ProfileMode.profile,
   });
-  final bool setup, manage;
+  final _ProfileMode mode;
+  bool get setup => mode != _ProfileMode.profile;
   final ProfileBackups backups;
   final bool russian;
   @override
@@ -328,7 +329,7 @@ class _ProfilePageState extends State<_ProfilePage> {
         devices: PairedDevices(backups.profile, profile!),
         sync: backups.session.sync,
         russian: widget.russian,
-        setup: !widget.manage,
+        setup: widget.mode == _ProfileMode.pairing,
       );
     }
     return _form(context);

@@ -17,7 +17,13 @@ class _Sync extends ChangeNotifier implements StatisticsService {
   bool musicEnabled = false, statsEnabled = false;
 
   @override
-  bool get busy => false;
+  bool busy = false;
+
+  void setBusy(bool value) {
+    busy = value;
+    notifyListeners();
+  }
+
   @override
   bool get unavailable => false;
   @override
@@ -125,6 +131,12 @@ void main() {
     await tester.pumpAndSettle();
     await tap(tester, label);
     expect(sync.calls, ['stats']);
+    sync.setBusy(true);
+    await tester.pumpAndSettle();
+    await tap(tester, 'Добавить устройство');
+    expect(find.text(label), findsOneWidget);
+    sync.setBusy(false);
+    await tester.pumpAndSettle();
     await tap(tester, 'Добавить устройство');
     expect(find.text('Показать QR-код'), findsOneWidget);
     await tap(tester, 'К моим устройствам');

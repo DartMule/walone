@@ -321,17 +321,22 @@ class _DevicesPageState extends State<DevicesPage> {
                         : Text(status!),
                   ),
                 if (!busy && loaded && hasDevices)
-                  OutlinedButton.icon(
-                    icon: Icon(adding ? Icons.arrow_back : Icons.add),
-                    label: Text(
-                      adding
-                          ? t('К моим устройствам', 'Back to my devices')
-                          : t('Добавить устройство', 'Add device'),
+                  ListenableBuilder(
+                    listenable: widget.sync,
+                    builder: (_, _) => OutlinedButton.icon(
+                      icon: Icon(adding ? Icons.arrow_back : Icons.add),
+                      label: Text(
+                        adding
+                            ? t('К моим устройствам', 'Back to my devices')
+                            : t('Добавить устройство', 'Add device'),
+                      ),
+                      onPressed: !adding && widget.sync.busy
+                          ? null
+                          : () => setState(() {
+                              adding = !adding;
+                              status = null;
+                            }),
                     ),
-                    onPressed: () => setState(() {
-                      adding = !adding;
-                      status = null;
-                    }),
                   ),
                 if (!busy && loaded && !widget.setup && !adding)
                   StatisticsPanel(
