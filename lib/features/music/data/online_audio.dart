@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/storage.dart';
 import '../domain/music.dart';
 import 'music_process.dart';
 
@@ -20,7 +21,22 @@ class OnlineUnavailable extends StateError {
 class OnlineAudio {
   OnlineAudio(this.directory, {this.limit = 1024 * 1024 * 1024});
   final Directory directory;
-  final int limit;
+  int limit;
+
+  /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
+  Future<void> setLimit(int value) async {
+    await JsonStore(_settings).write({'limit': value});
+    limit = value;
+    await prune();
+  }
+
+  /// Лежит рядом с кэшем: внутри его удалила бы очистка.
+  File get _settings => File('${directory.path}.json');
+
+  Future<void> loadLimit() async {
+    final saved = (await JsonStore(_settings).read())?['limit'];
+    if (saved is int && saved > 0) limit = saved;
+  }
 
   /// Поиск и загрузка работают только там, где есть импорт (macOS, Windows).
   OnlineLoader? loader;

@@ -718,6 +718,24 @@ void main() {
     expect(find.text('Разделить на треки…'), findsNothing);
   });
 
+  test('Лимит кэша сохраняется, скачанные треки он не трогает', () async {
+    final tracks = [online('a'), online('b')];
+    repository.online.loader = (_, target, _) => target.writeAsString('10');
+    final file = await File(p.join(root.path, 'my.m4a')).writeAsString('1234');
+    await music.accept([
+      await repository.prepareFile(file.path),
+    ], playlistID: allMusicID);
+    for (final track in tracks) {
+      await repository.online.fetch(track);
+    }
+    expect(await repository.usage(), (cache: 4, saved: 4));
+    await repository.online.setLimit(2);
+    expect(await repository.usage(), (cache: 2, saved: 4));
+    final reopened = OnlineAudio(repository.online.directory);
+    await reopened.loadLimit();
+    expect(reopened.limit, 2);
+  });
+
   test('Получатель плейлиста сохраняет онлайн-трек, подделка отклоняется', () {
     final track = online('a');
     expect(PlaylistOffer.publicTrack(track).online, isTrue);

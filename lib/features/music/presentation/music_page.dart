@@ -8,14 +8,43 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
+import '../data/track_search.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
 import 'music_cubit.dart';
 import 'music_dialogs.dart';
+import 'online_results.dart';
 import 'playlist_exchange.dart';
 
+const _archiveType = XTypeGroup(
+  label: 'Архив медиатеки Walone',
+  extensions: ['zip'],
+);
+
+String _trackCount(int n) {
+  final word = n % 100 >= 11 && n % 100 <= 14
+      ? 'треков'
+      : switch (n % 10) {
+          1 => 'трек',
+          2 || 3 || 4 => 'трека',
+          _ => 'треков',
+        };
+  return '$n $word';
+}
+
+String _summary(List<MusicTrack> tracks) {
+  final minutes = (tracks.fold(0.0, (sum, t) => sum + t.duration) / 60).round();
+  final time = minutes < 60
+      ? '$minutes мин'
+      : '${minutes ~/ 60} ч ${minutes % 60} мин';
+  return tracks.isEmpty
+      ? _trackCount(0)
+      : '${_trackCount(tracks.length)}, $time';
+}
+
 class MusicPage extends StatefulWidget {
-  const MusicPage({super.key});
+  const MusicPage({super.key, this.search = TrackSearch.find});
+  final Future<List<MusicTrack>> Function(String) search;
 
   @override
   State<MusicPage> createState() => MusicPageState();
@@ -24,8 +53,12 @@ class MusicPage extends StatefulWidget {
 class MusicPageState extends State<MusicPage> {
   final _scroll = ScrollController();
   final _currentTrack = GlobalKey();
+  // Сохраняет фокус поиска, когда шапка закрепляется или открепляется.
+  final _header = GlobalKey();
   int _revealRequest = 0;
-  int _searchRevision = 0;
+  final _search = TextEditingController();
+  final _searchFocus = FocusNode();
+  Future<List<MusicTrack>>? _found;
   final _selected = <String>{};
   String _query = '';
   bool _selecting = false;
@@ -118,6 +151,25 @@ class MusicPageState extends State<MusicPage> {
     if (mounted) setState(() => _selected.clear());
   }
 
+  void _clearSearch() {
+    _query = '';
+    _found = null;
+    _search.clear();
+  }
+
+  // Запрос уходит в сеть только по явному действию, а не с каждой буквой.
+  void _searchOnline() {
+    final query = _query.trim();
+    if (query.isEmpty) return;
+    final found = widget.search(query)..ignore();
+    setState(() {
+      _found = found;
+      _selecting = false;
+      _selected.clear();
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+  }
+
   Future<void> revealCurrentTrack() async {
     final request = ++_revealRequest;
     final cubit = context.read<MusicCubit>();
@@ -128,8 +180,7 @@ class MusicPageState extends State<MusicPage> {
     }
     if (mounted) {
       setState(() {
-        _query = '';
-        _searchRevision++;
+        _clearSearch();
       });
     }
     var reset = _currentTrack.currentContext == null;
@@ -173,6 +224,8 @@ class MusicPageState extends State<MusicPage> {
 
   @override
   void dispose() {
+    _search.dispose();
+    _searchFocus.dispose();
     _scroll.dispose();
     super.dispose();
   }
@@ -196,485 +249,591 @@ class MusicPageState extends State<MusicPage> {
     if (name != null) await cubit.savePlaylist(name, id: playlist?.id);
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.transparent,
-    appBar: AppBar(title: const Text('Моя музыка')),
-    body: BlocBuilder<MusicCubit, MusicState>(
-      buildWhen: _musicContentChanged,
-      builder: (context, state) {
-        final cubit = context.read<MusicCubit>();
-        if (cubit.storageError case final message?) {
-          return SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
-            child: SelectableText(message),
+  Future<void> _pickArtist(MusicLibrary library) async {
+    final counts = <String, int>{};
+    for (final track in library.tracks) {
+      for (final artist in track.artists.toSet()) {
+        counts[artist] = (counts[artist] ?? 0) + 1;
+      }
+    }
+    final artists = library.artists.toList()
+      ..sort((a, b) => a.toLowerCase().compareTo(b.toLowerCase()));
+    final artist = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => WaloneDialog(
+        title: const Text('Исполнители'),
+        content: SizedBox(
+          width: 420,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (artists.isEmpty)
+                  const Text(
+                    'Исполнители появятся после импорта или редактирования треков.',
+                  ),
+                for (final a in artists)
+                  ListTile(
+                    title: Text(a),
+                    subtitle: Text(_trackCount(counts[a] ?? 0)),
+                    onTap: () => Navigator.pop(dialogContext, a),
+                  ),
+              ],
+            ),
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('Закрыть'),
+          ),
+        ],
+      ),
+    );
+    if (artist != null && mounted) {
+      await context.read<MusicCubit>().select(artistMusicID(artist));
+    }
+  }
+
+  /// Всё, что пополняет медиатеку. Окно ссылки открывается и во время импорта:
+  /// в нём виден ход загрузки.
+  Future<void> _addMenu(BuildContext button, bool importing) async {
+    final box = button.findRenderObject()! as RenderBox;
+    final overlay =
+        Navigator.of(button).overlay!.context.findRenderObject()! as RenderBox;
+    final origin = box.localToGlobal(Offset.zero, ancestor: overlay);
+    final action = await showMenu<String>(
+      context: button,
+      requestFocus: true,
+      position: RelativeRect.fromLTRB(
+        origin.dx,
+        origin.dy + box.size.height + 5,
+        overlay.size.width - origin.dx - box.size.width,
+        0,
+      ),
+      items: [
+        DesktopMenuItem(
+          value: 'search',
+          label: 'Найти трек',
+          icon: Icons.search,
+        ),
+        DesktopMenuItem(
+          value: 'files',
+          label: 'Добавить файлы',
+          icon: Icons.audio_file_outlined,
+          enabled: !importing,
+        ),
+        DesktopMenuItem(
+          value: 'link',
+          label: 'Импорт по ссылке',
+          icon: Icons.link,
+        ),
+        DesktopMenuItem(
+          value: 'csv',
+          label: 'Импорт CSV из Spotify',
+          tooltip: 'Список треков Spotify из Exportify. Файлы не сохраняются: при запуске трека и заранее для следующего\nназвание и исполнители отправляются в поиск SoundCloud, а если записи там нет — YouTube.',
+          icon: Icons.cloud_queue,
+          enabled: !importing,
+        ),
+        DesktopMenuItem(
+          value: 'archive',
+          label: 'Импорт архива',
+          icon: Icons.unarchive_outlined,
+          enabled: !importing,
+        ),
+        const PopupMenuDivider(height: 9),
+        DesktopMenuItem(
+          value: 'playlist',
+          label: 'Новый плейлист',
+          icon: Icons.playlist_add,
+          enabled: !importing,
+        ),
+      ],
+    );
+    if (action == null || !mounted) return;
+    final importer = context.read<ImportCubit>();
+    switch (action) {
+      case 'search':
+        _searchFocus.requestFocus();
+      case 'files':
+        final files = await openFiles(
+          acceptedTypeGroups: const [
+            XTypeGroup(
+              label: 'Аудио',
+              extensions: [
+                'mp3',
+                'wav',
+                'flac',
+                'm4a',
+                'aac',
+                'ogg',
+                'opus',
+                'wma',
+                'aiff',
+                'aif',
+                'mp4',
+                'webm',
+              ],
+            ),
+          ],
+        );
+        if (files.isNotEmpty) {
+          await importer.files(
+            files.map((f) => f.path).toList(),
+            chooseArtist: _chooseArtist,
           );
         }
-        final importer = context.read<ImportCubit>();
-        final library = state.library;
-        final playlist =
-            library.playlist(library.selectedID) ??
-            library.playlist(allMusicID)!;
-        final savedPlaylist = library.isSavedPlaylist(playlist.id);
-        if (_selectionView != playlist.id) {
-          _query = '';
-          _searchRevision++;
-          _selected.clear();
-          _anchor = null;
-          _selectionView = playlist.id;
-        }
-        _selected.retainAll(library.tracks.map((t) => t.id));
-        final query = _query.toLowerCase();
-        final tracks = library
-            .tracksIn(playlist.id)
-            .where(
-              (t) => '${t.title} ${t.artist}'.toLowerCase().contains(query),
-            )
-            .toList();
-        final reorderable = savedPlaylist && _query.isEmpty && !_selecting;
-        final artistView = library.artists
-            .where((a) => artistMusicID(a) == playlist.id)
-            .firstOrNull;
-        return DropTarget(
-          enable: !state.importing,
-          onDragDone: (details) => importer.files(
-            details.files.map((f) => f.path).toList(),
+      case 'link':
+        await showMusicImportDialog(context);
+      case 'csv':
+        final file = await openFile(
+          acceptedTypeGroups: const [
+            XTypeGroup(label: 'Список треков', extensions: ['csv']),
+          ],
+        );
+        if (file != null) {
+          await importer.importTrackList(
+            file.path,
             chooseArtist: _chooseArtist,
-          ),
-          child: CustomScrollView(
-            controller: _scroll,
-            slivers: [
-              SliverPadding(
-                padding: const EdgeInsets.fromLTRB(
-                  WaloneDesign.pagePadding,
-                  16,
-                  WaloneDesign.pagePadding,
-                  16,
-                ),
-                sliver: SliverToBoxAdapter(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const SceneBanner(
-                        title: 'Ваша медиатека',
-                        subtitle: 'Добавляйте файлы или импортируйте записи по ссылке.',
-                        icon: Icons.library_music_outlined,
-                      ),
-                      const SizedBox(height: 16),
-                      Wrap(
-                        spacing: 12,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          ConstrainedBox(
-                            constraints: const BoxConstraints(maxWidth: 300),
-                            child: DesktopSelect<String>(
-                              value: playlist.id,
-                              hint: 'Выберите плейлист',
-                              items: {
-                                allMusicID: 'Все треки',
-                                playlist.id: ?artistView,
-                                for (final p in library.playlists) p.id: p.name,
-                              },
-                              onChanged: cubit.select,
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () async {
-                              final artist = await showDialog<String>(
-                                context: context,
-                                builder: (dialogContext) => WaloneDialog(
-                                  title: const Text('Исполнители'),
-                                  content: SizedBox(
-                                    width: 420,
-                                    child: SingleChildScrollView(
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          if (library.artists.isEmpty)
-                                            const Text(
-                                              'Исполнители появятся после импорта или редактирования треков.',
-                                            ),
-                                          for (final a
-                                              in (library.artists.toList()
-                                                ..sort(
-                                                  (a, b) =>
-                                                      a.toLowerCase().compareTo(
-                                                        b.toLowerCase(),
-                                                      ),
-                                                )))
-                                            ListTile(
-                                              title: Text(a),
-                                              subtitle: Text(
-                                                '${library.tracks.where((t) => t.artists.contains(a)).length} треков',
-                                              ),
-                                              onTap: () => Navigator.pop(
-                                                dialogContext,
-                                                a,
-                                              ),
-                                            ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                  actions: [
-                                    TextButton(
-                                      onPressed: () =>
-                                          Navigator.pop(dialogContext),
-                                      child: const Text('Закрыть'),
-                                    ),
-                                  ],
-                                ),
-                              );
-                              if (artist != null) {
-                                await cubit.select(artistMusicID(artist));
-                              }
-                            },
-                            icon: const Icon(Icons.person_outline),
-                            label: const Text('Исполнители'),
-                          ),
-                          if (artistView != null)
-                            OutlinedButton.icon(
-                              onPressed: state.importing
-                                  ? null
-                                  : () => cubit.artistPlaylist(artistView),
-                              icon: const Icon(Icons.playlist_add),
-                              label: const Text('Плейлист исполнителя'),
-                            ),
-                          OutlinedButton.icon(
-                            onPressed: state.importing
-                                ? null
-                                : () => _name(context),
-                            icon: const Icon(Icons.playlist_add),
-                            label: const Text('Новый плейлист'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: state.importing
-                                ? null
-                                : () => showPlaylistExchange(
-                                    context,
-                                    cubit,
-                                    russian: true,
-                                  ),
-                            icon: const Icon(Icons.ios_share),
-                            label: const Text('Обмен плейлистами'),
-                          ),
-                          if (savedPlaylist)
-                            PopupMenuButton<String>(
-                              tooltip: 'Действия с плейлистом',
-                              icon: const Icon(
-                                Icons.more_horiz_rounded,
-                                size: 20,
-                              ),
-                              enabled: !state.importing,
-                              itemBuilder: (_) => [
-                                DesktopMenuItem(
-                                  value: 'rename',
-                                  label: 'Переименовать',
-                                  icon: Icons.edit_outlined,
-                                ),
-                                const PopupMenuDivider(height: 9),
-                                DesktopMenuItem(
-                                  value: 'delete',
-                                  label: 'Удалить плейлист',
-                                  icon: Icons.delete_outline_rounded,
-                                  destructive: true,
-                                ),
-                              ],
-                              onSelected: (action) async {
-                                if (action == 'rename') {
-                                  await _name(context, playlist: playlist);
-                                } else {
-                                  final confirmed = await showDialog<bool>(
-                                    context: context,
-                                    builder: (_) => ConfirmDialog(
-                                      title: 'Удалить «${playlist.name}»?',
-                                      message: 'Треки останутся в разделе «Все треки».',
-                                    ),
-                                  );
-                                  if (confirmed == true) {
-                                    await cubit.deletePlaylist(playlist.id);
-                                  }
-                                }
-                              },
-                            ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        children: [
-                          FilledButton.tonalIcon(
-                            onPressed: state.importing
-                                ? null
-                                : () async {
-                                    final files = await openFiles(
-                                      acceptedTypeGroups: const [
-                                        XTypeGroup(
-                                          label: 'Аудио',
-                                          extensions: [
-                                            'mp3',
-                                            'wav',
-                                            'flac',
-                                            'm4a',
-                                            'aac',
-                                            'ogg',
-                                            'opus',
-                                            'wma',
-                                            'aiff',
-                                            'aif',
-                                            'mp4',
-                                            'webm',
-                                          ],
-                                        ),
-                                      ],
-                                    );
-                                    if (files.isNotEmpty) {
-                                      await importer.files(
-                                        files.map((f) => f.path).toList(),
-                                        chooseArtist: _chooseArtist,
-                                      );
-                                    }
-                                  },
-                            icon: const Icon(Icons.add),
-                            label: const Text('Добавить файлы'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: () => showMusicImportDialog(context),
-                            icon: const Icon(Icons.link),
-                            label: const Text('Импорт по ссылке'),
-                          ),
-                          Tooltip(
-                            message: 'Список треков Spotify из Exportify. Файлы не сохраняются: при запуске трека и заранее для следующего\nназвание и исполнители отправляются в поиск SoundCloud, а если записи там нет — YouTube.',
-                            child: OutlinedButton.icon(
-                              onPressed: state.importing
-                                  ? null
-                                  : () async {
-                                      final file = await openFile(
-                                        acceptedTypeGroups: const [
-                                          XTypeGroup(
-                                            label: 'Список треков',
-                                            extensions: ['csv'],
-                                          ),
-                                        ],
-                                      );
-                                      if (file != null) {
-                                        await importer.importTrackList(
-                                          file.path,
-                                          chooseArtist: _chooseArtist,
-                                        );
-                                      }
-                                    },
-                              icon: const Icon(Icons.cloud_queue),
-                              label: const Text('Импорт CSV'),
-                            ),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed: state.importing
-                                ? null
-                                : () async {
-                                    final file = await openFile(
-                                      acceptedTypeGroups: const [
-                                        XTypeGroup(
-                                          label: 'Архив медиатеки Walone',
-                                          extensions: ['zip'],
-                                        ),
-                                      ],
-                                    );
-                                    if (file != null) {
-                                      await importer.importArchive(
-                                        file.path,
-                                        chooseArtist: _chooseArtist,
-                                      );
-                                    }
-                                  },
-                            icon: const Icon(Icons.unarchive_outlined),
-                            label: const Text('Импорт архива'),
-                          ),
-                          OutlinedButton.icon(
-                            onPressed:
-                                state.importing ||
-                                    library.playlists.isEmpty &&
-                                        library.tracks.isEmpty
-                                ? null
-                                : () async {
-                                    final location = await getSaveLocation(
-                                      suggestedName: 'Walone-music.zip',
-                                      acceptedTypeGroups: const [
-                                        XTypeGroup(
-                                          label: 'Архив медиатеки Walone',
-                                          extensions: ['zip'],
-                                        ),
-                                      ],
-                                    );
-                                    if (location != null) {
-                                      await importer.exportArchive(
-                                        location.path,
-                                      );
-                                    }
-                                  },
-                            icon: const Icon(Icons.archive_outlined),
-                            label: const Text('Экспорт медиатеки'),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Text('${playlist.name} · ${tracks.length} треков'),
-                      const SizedBox(height: 12),
-                      TextField(
-                        key: ValueKey('music-search-$_searchRevision'),
-                        decoration: const InputDecoration(
-                          labelText: 'Поиск по названию и исполнителю',
-                          prefixIcon: Icon(Icons.search),
-                        ),
-                        onChanged: (value) => setState(() {
-                          _query = value;
-                          _anchor = null;
-                        }),
-                      ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 8,
-                        runSpacing: 8,
-                        crossAxisAlignment: WrapCrossAlignment.center,
-                        children: [
-                          TextButton.icon(
-                            onPressed: state.importing
-                                ? null
-                                : () => setState(() {
-                                    _selecting = !_selecting;
-                                    _selected.clear();
-                                    _anchor = null;
-                                  }),
-                            icon: Icon(
-                              _selecting ? Icons.close : Icons.checklist,
-                            ),
-                            label: Text(
-                              _selecting
-                                  ? 'Закончить выделение'
-                                  : 'Выделить треки',
-                            ),
-                          ),
-                          if (_selecting) ...[
-                            TextButton(
-                              onPressed: () => setState(() {
-                                _selected.addAll(tracks.map((t) => t.id));
-                              }),
-                              child: const Text('Выделить все'),
-                            ),
-                            Text('Выбрано: ${_selected.length}'),
-                            PopupMenuButton<String>(
-                              tooltip: 'Действия с выбранными',
-                              enabled: _selected.isNotEmpty && !state.importing,
-                              onSelected: (action) => _batch(action, library),
-                              itemBuilder: (_) => [
-                                if (library.tracks.any(
-                                  (t) => t.online && _selected.contains(t.id),
-                                ))
-                                  DesktopMenuItem(
-                                    value: 'download',
-                                    label: 'Скачать онлайн-треки',
-                                    icon: Icons.download_outlined,
-                                  ),
-                                if (library.playlists.isNotEmpty)
-                                  DesktopMenuItem(
-                                    value: 'add',
-                                    label: 'Добавить в плейлист',
-                                    icon: Icons.playlist_add,
-                                  ),
-                                DesktopMenuItem(
-                                  value: 'artist',
-                                  label: 'Назначить исполнителей',
-                                  icon: Icons.person_outline,
-                                ),
-                                if (savedPlaylist)
-                                  DesktopMenuItem(
-                                    value: 'remove',
-                                    label: 'Убрать из плейлиста',
-                                    icon: Icons.playlist_remove,
-                                  ),
-                                DesktopMenuItem(
-                                  value: 'delete',
-                                  label: 'Удалить из медиатеки',
-                                  icon: Icons.delete_outline_rounded,
-                                  destructive: true,
-                                ),
-                              ],
-                              child: const Padding(
-                                padding: EdgeInsets.all(8),
-                                child: Text('Действия с выбранными'),
-                              ),
-                            ),
-                          ],
-                        ],
-                      ),
-                      if (state.error != null)
-                        SelectableText(
-                          state.error!,
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.error,
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-              if (tracks.isEmpty)
-                const SliverToBoxAdapter(
-                  child: Padding(
-                    padding: EdgeInsets.all(32),
-                    child: Text(
-                      'Нет треков. Добавьте музыку или измените поисковый запрос.',
-                    ),
-                  ),
-                )
-              else
-                SliverPadding(
-                  padding: const EdgeInsets.symmetric(horizontal: 20),
-                  sliver: SliverReorderableList(
-                    itemCount: tracks.length,
-                    onReorderItem: (from, to) {
-                      if (reorderable) {
-                        cubit.reorder(
-                          playlist.id,
-                          from,
-                          to > from ? to + 1 : to,
-                        );
-                      }
-                    },
-                    itemBuilder: (context, index) => Padding(
-                      key: ValueKey(tracks[index].id),
-                      padding: const EdgeInsets.only(bottom: 8),
-                      child: MusicTrackTile(
-                        key:
-                            tracks[index].id == library.trackID &&
-                                library.selectedID == library.playingID
-                            ? _currentTrack
-                            : null,
-                        track: tracks[index],
-                        playlist: playlist,
-                        reorderable: reorderable,
-                        selecting: _selecting,
-                        selected: _selected.contains(tracks[index].id),
-                        onSelect: (value) => _toggle(tracks, index, value),
-                        index: index,
-                        state: state,
-                      ),
-                    ),
-                  ),
-                ),
-              SliverToBoxAdapter(
-                child: SizedBox(
-                  height: 24 + MediaQuery.paddingOf(context).bottom,
-                ),
-              ),
-            ],
+          );
+        }
+      case 'archive':
+        final file = await openFile(acceptedTypeGroups: const [_archiveType]);
+        if (file != null) {
+          await importer.importArchive(file.path, chooseArtist: _chooseArtist);
+        }
+      case 'playlist':
+        await _name(context);
+    }
+  }
+
+  Future<void> _manage(
+    String action,
+    MusicPlaylist playlist,
+    String? artist,
+  ) async {
+    final cubit = context.read<MusicCubit>();
+    final importer = context.read<ImportCubit>();
+    switch (action) {
+      case 'rename':
+        await _name(context, playlist: playlist);
+      case 'artist':
+        await cubit.artistPlaylist(artist!);
+      case 'exchange':
+        await showPlaylistExchange(context, cubit, russian: true);
+      case 'export':
+        final location = await getSaveLocation(
+          suggestedName: 'Walone-music.zip',
+          acceptedTypeGroups: const [_archiveType],
+        );
+        if (location != null) await importer.exportArchive(location.path);
+      case 'delete':
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (_) => ConfirmDialog(
+            title: 'Удалить «${playlist.name}»?',
+            message: 'Треки останутся в разделе «Все треки».',
           ),
         );
-      },
-    ),
+        if (confirmed == true) await cubit.deletePlaylist(playlist.id);
+    }
+  }
+
+  static MusicPlaylist _selectedPlaylist(MusicLibrary library) =>
+      library.playlist(library.selectedID) ?? library.playlist(allMusicID)!;
+
+  static String? _artistOf(MusicLibrary library, MusicPlaylist playlist) =>
+      library.artists.where((a) => artistMusicID(a) == playlist.id).firstOrNull;
+
+  @override
+  Widget build(BuildContext context) => BlocBuilder<MusicCubit, MusicState>(
+    buildWhen: _musicContentChanged,
+    builder: (context, state) {
+      final storageError = context.read<MusicCubit>().storageError;
+      return Scaffold(
+        backgroundColor: Colors.transparent,
+        appBar: AppBar(
+          title: const Text('Моя музыка'),
+          actions: storageError == null ? _actions(state) : null,
+          actionsPadding: const EdgeInsets.only(
+            right: WaloneDesign.pagePadding,
+          ),
+        ),
+        body: storageError == null
+            ? _body(context, state)
+            : SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
+                child: SelectableText(storageError),
+              ),
+      );
+    },
   );
+
+  List<Widget> _actions(MusicState state) {
+    final library = state.library;
+    final playlist = _selectedPlaylist(library);
+    final savedPlaylist = library.isSavedPlaylist(playlist.id);
+    final artistView = _artistOf(library, playlist);
+    return [
+      Builder(
+        builder: (context) => FilledButton.icon(
+          onPressed: () => _addMenu(context, state.importing),
+          icon: const Icon(Icons.add),
+          label: const Text('Добавить'),
+        ),
+      ),
+      const SizedBox(width: 4),
+      PopupMenuButton<String>(
+        tooltip: 'Действия с плейлистом и медиатекой',
+        icon: const Icon(Icons.more_horiz_rounded, size: 20),
+        enabled: !state.importing,
+        onSelected: (action) => _manage(action, playlist, artistView),
+        itemBuilder: (_) => [
+          if (savedPlaylist)
+            DesktopMenuItem(
+              value: 'rename',
+              label: 'Переименовать',
+              icon: Icons.edit_outlined,
+            ),
+          if (artistView != null)
+            DesktopMenuItem(
+              value: 'artist',
+              label: 'Плейлист исполнителя',
+              icon: Icons.playlist_add,
+            ),
+          DesktopMenuItem(
+            value: 'exchange',
+            label: 'Обмен плейлистами',
+            icon: Icons.ios_share,
+          ),
+          DesktopMenuItem(
+            value: 'export',
+            label: 'Экспорт медиатеки',
+            icon: Icons.archive_outlined,
+            enabled: library.playlists.isNotEmpty || library.tracks.isNotEmpty,
+          ),
+          if (savedPlaylist) ...[
+            const PopupMenuDivider(height: 9),
+            DesktopMenuItem(
+              value: 'delete',
+              label: 'Удалить плейлист',
+              icon: Icons.delete_outline_rounded,
+              destructive: true,
+            ),
+          ],
+        ],
+      ),
+    ];
+  }
+
+  Widget _body(BuildContext context, MusicState state) {
+    final cubit = context.read<MusicCubit>();
+    final importer = context.read<ImportCubit>();
+    final theme = Theme.of(context);
+    final muted = theme.textTheme.bodySmall?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final library = state.library;
+    final playlist = _selectedPlaylist(library);
+    final savedPlaylist = library.isSavedPlaylist(playlist.id);
+    final artistView = _artistOf(library, playlist);
+    if (_selectionView != playlist.id) {
+      _query = '';
+      _found = null;
+      // Поле перестраивается вместе со страницей, очистка идёт после кадра.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _query.isEmpty) _search.clear();
+      });
+      _selected.clear();
+      _anchor = null;
+      _selectionView = playlist.id;
+    }
+    _selected.retainAll(library.tracks.map((t) => t.id));
+    final query = _query.trim().toLowerCase();
+    final all = library.tracksIn(playlist.id);
+    final tracks = query.isEmpty
+        ? all
+        : all
+              .where(
+                (t) => '${t.title} ${t.artist}'.toLowerCase().contains(query),
+              )
+              .toList();
+    final online = _found != null;
+    final reorderable = savedPlaylist && query.isEmpty && !_selecting;
+    final select = DesktopSelect<String>(
+      value: playlist.id,
+      hint: 'Выберите плейлист',
+      items: {
+        allMusicID: 'Все треки',
+        playlist.id: ?artistView,
+        for (final p in library.playlists) p.id: p.name,
+      },
+      onChanged: cubit.select,
+    );
+    final artists = IconButton(
+      tooltip: 'Исполнители',
+      onPressed: () => _pickArtist(library),
+      icon: const Icon(Icons.person_outline),
+    );
+    final search = TextField(
+      controller: _search,
+      focusNode: _searchFocus,
+      textInputAction: TextInputAction.search,
+      style: theme.textTheme.bodyMedium,
+      decoration: InputDecoration(
+        hintText: 'Поиск в плейлисте и в интернете',
+        prefixIcon: const Icon(Icons.search),
+        // Кнопка очистки не должна менять высоту поля.
+        suffixIconConstraints: const BoxConstraints(
+          minWidth: 40,
+          maxHeight: 32,
+        ),
+        suffixIcon: _query.isEmpty
+            ? null
+            : IconButton(
+                tooltip: 'Очистить поиск',
+                onPressed: () => setState(_clearSearch),
+                icon: const Icon(Icons.close, size: 16),
+              ),
+      ),
+      onChanged: (value) => setState(() {
+        _query = value;
+        if (value.trim().isEmpty) _found = null;
+        _anchor = null;
+      }),
+      onSubmitted: (_) => _searchOnline(),
+    );
+    final header = KeyedSubtree(
+      key: _header,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(
+          WaloneDesign.pagePadding,
+          0,
+          WaloneDesign.pagePadding,
+          8,
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            LayoutBuilder(
+              builder: (context, box) => box.maxWidth < 600
+                  ? Column(
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(child: select),
+                            const SizedBox(width: 4),
+                            artists,
+                          ],
+                        ),
+                        const SizedBox(height: 8),
+                        search,
+                      ],
+                    )
+                  : Row(
+                      children: [
+                        SizedBox(width: 240, child: select),
+                        const SizedBox(width: 4),
+                        artists,
+                        const SizedBox(width: 8),
+                        Expanded(child: search),
+                      ],
+                    ),
+            ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                if (query.isEmpty)
+                  Text(_summary(tracks), style: muted)
+                else
+                  SegmentedButton<bool>(
+                    showSelectedIcon: false,
+                    segments: [
+                      ButtonSegment(
+                        value: false,
+                        label: Text(
+                          '${playlist.id == allMusicID ? 'В медиатеке' : 'В плейлисте'}: ${tracks.length}',
+                        ),
+                      ),
+                      const ButtonSegment(
+                        value: true,
+                        icon: Icon(Icons.travel_explore, size: 16),
+                        label: Text('В интернете'),
+                      ),
+                    ],
+                    selected: {online},
+                    onSelectionChanged: (value) => value.single
+                        ? _searchOnline()
+                        : setState(() => _found = null),
+                  ),
+                if (online)
+                  Text(
+                    'Названия из каталога iTunes, звук найдётся при запуске на SoundCloud или YouTube.',
+                    style: muted,
+                  )
+                else if (all.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: state.importing
+                        ? null
+                        : () => setState(() {
+                            _selecting = !_selecting;
+                            _selected.clear();
+                            _anchor = null;
+                          }),
+                    icon: Icon(_selecting ? Icons.close : Icons.checklist),
+                    label: Text(
+                      _selecting ? 'Закончить выделение' : 'Выделить треки',
+                    ),
+                  ),
+                if (_selecting) ...[
+                  TextButton(
+                    onPressed: () => setState(() {
+                      _selected.addAll(tracks.map((t) => t.id));
+                    }),
+                    child: const Text('Выделить все'),
+                  ),
+                  Text('Выбрано: ${_selected.length}'),
+                  PopupMenuButton<String>(
+                    tooltip: 'Действия с выбранными',
+                    enabled: _selected.isNotEmpty && !state.importing,
+                    onSelected: (action) => _batch(action, library),
+                    itemBuilder: (_) => [
+                      if (library.tracks.any(
+                        (t) => t.online && _selected.contains(t.id),
+                      ))
+                        DesktopMenuItem(
+                          value: 'download',
+                          label: 'Скачать онлайн-треки',
+                          icon: Icons.download_outlined,
+                        ),
+                      if (library.playlists.isNotEmpty)
+                        DesktopMenuItem(
+                          value: 'add',
+                          label: 'Добавить в плейлист',
+                          icon: Icons.playlist_add,
+                        ),
+                      DesktopMenuItem(
+                        value: 'artist',
+                        label: 'Назначить исполнителей',
+                        icon: Icons.person_outline,
+                      ),
+                      if (savedPlaylist)
+                        DesktopMenuItem(
+                          value: 'remove',
+                          label: 'Убрать из плейлиста',
+                          icon: Icons.playlist_remove,
+                        ),
+                      DesktopMenuItem(
+                        value: 'delete',
+                        label: 'Удалить из медиатеки',
+                        icon: Icons.delete_outline_rounded,
+                        destructive: true,
+                      ),
+                    ],
+                    child: const Padding(
+                      padding: EdgeInsets.all(8),
+                      child: Text('Действия с выбранными'),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+            if (state.error != null)
+              SelectableText(
+                state.error!,
+                style: TextStyle(color: theme.colorScheme.error),
+              ),
+          ],
+        ),
+      ),
+    );
+    // В низком окне развёрнутый плеер закрыл бы весь список под шапкой.
+    final pinned =
+        MediaQuery.sizeOf(context).height -
+            MediaQuery.paddingOf(context).bottom >=
+        480;
+    return DropTarget(
+      enable: !state.importing,
+      onDragDone: (details) => importer.files(
+        details.files.map((f) => f.path).toList(),
+        chooseArtist: _chooseArtist,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (pinned) header,
+          Expanded(
+            child: CustomScrollView(
+              controller: _scroll,
+              slivers: [
+                if (!pinned) SliverToBoxAdapter(child: header),
+                if (online)
+                  OnlineResults(
+                    results: _found,
+                    music: cubit,
+                    library: library,
+                    playlist: playlist,
+                  )
+                else if (tracks.isEmpty)
+                  SliverToBoxAdapter(
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Text(
+                        query.isEmpty
+                            ? 'Здесь пока нет треков. Найдите их через поиск, нажмите «Добавить» или перетащите файлы в окно.'
+                            : 'Здесь такого трека нет. Нажмите Enter, чтобы поискать в интернете.',
+                      ),
+                    ),
+                  )
+                else
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    sliver: SliverReorderableList(
+                      itemCount: tracks.length,
+                      onReorderItem: (from, to) {
+                        if (reorderable) {
+                          cubit.reorder(
+                            playlist.id,
+                            from,
+                            to > from ? to + 1 : to,
+                          );
+                        }
+                      },
+                      itemBuilder: (context, index) => KeyedSubtree(
+                        key: ValueKey(tracks[index].id),
+                        child: MusicTrackTile(
+                          key:
+                              tracks[index].id == library.trackID &&
+                                  library.selectedID == library.playingID
+                              ? _currentTrack
+                              : null,
+                          track: tracks[index],
+                          playlist: playlist,
+                          reorderable: reorderable,
+                          selecting: _selecting,
+                          selected: _selected.contains(tracks[index].id),
+                          onSelect: (value) => _toggle(tracks, index, value),
+                          index: index,
+                          state: state,
+                        ),
+                      ),
+                    ),
+                  ),
+                SliverToBoxAdapter(
+                  child: SizedBox(
+                    height: 24 + MediaQuery.paddingOf(context).bottom,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 }
 
 class MusicTrackTile extends StatelessWidget {
@@ -701,11 +860,22 @@ class MusicTrackTile extends StatelessWidget {
     final current =
         state.library.trackID == track.id &&
         state.library.playingID == playlist.id;
-    return GlassPanel(
-      radius: WaloneDesign.cardRadius,
-      selected: current || selected,
+    final scheme = Theme.of(context).colorScheme;
+    void toggle() => current && state.active
+        ? cubit.pause()
+        : cubit.play(trackID: track.id, playlistID: playlist.id);
+    final highlighted = current || selected;
+    return Material(
+      color: highlighted ? scheme.primaryContainer : Colors.transparent,
+      borderRadius: BorderRadius.circular(WaloneDesign.controlRadius),
+      clipBehavior: Clip.antiAlias,
       child: ListTile(
-        onTap: selecting ? () => onSelect?.call(!selected) : null,
+        dense: true,
+        contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+        horizontalTitleGap: 8,
+        textColor: highlighted ? scheme.onPrimaryContainer : null,
+        iconColor: highlighted ? scheme.onPrimaryContainer : null,
+        onTap: selecting ? () => onSelect?.call(!selected) : toggle,
         leading: selecting
             ? Checkbox(
                 value: selected,
@@ -714,15 +884,23 @@ class MusicTrackTile extends StatelessWidget {
                     : (v) => onSelect?.call(v ?? false),
               )
             : IconButton(
-                tooltip: 'Воспроизвести ${track.title}',
+                tooltip: current && state.active
+                    ? 'Пауза'
+                    : 'Воспроизвести ${track.title}',
                 icon: Icon(
                   current && state.active ? Icons.pause : Icons.play_arrow,
                 ),
-                onPressed: () => current && state.active
-                    ? cubit.pause()
-                    : cubit.play(trackID: track.id, playlistID: playlist.id),
+                onPressed: toggle,
               ),
-        title: Text(track.title),
+        title: Text(
+          track.title,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+            color: highlighted ? scheme.onPrimaryContainer : null,
+            fontWeight: current ? FontWeight.w600 : null,
+          ),
+        ),
         subtitle: track.artists.isEmpty
             ? const Text('Исполнитель не указан')
             : Wrap(
@@ -732,13 +910,12 @@ class MusicTrackTile extends StatelessWidget {
                     InkWell(
                       onTap: () =>
                           cubit.select(artistMusicID(track.artists[i])),
-                      child: Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 4),
-                        child: Text(
-                          '${track.artists[i]}${i + 1 < track.artists.length ? ',' : ''}',
-                          style: TextStyle(
-                            color: Theme.of(context).colorScheme.primary,
-                          ),
+                      child: Text(
+                        '${track.artists[i]}${i + 1 < track.artists.length ? ',' : ''}',
+                        style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                          color: highlighted
+                              ? scheme.onPrimaryContainer
+                              : scheme.onSurfaceVariant,
                         ),
                       ),
                     ),
@@ -776,7 +953,7 @@ class MusicTrackTile extends StatelessWidget {
                   },
                 ),
               ),
-            Text(timeLabel(track.duration)),
+            TrackTime(track.duration),
             if (reorderable)
               ReorderableDragStartListener(
                 index: index,
@@ -809,9 +986,10 @@ class MusicTrackTile extends StatelessWidget {
                     label: 'Скачать',
                     icon: Icons.download_outlined,
                   ),
-                const PopupMenuItem(
+                DesktopMenuItem(
                   value: 'edit',
-                  child: Text('Изменить название и исполнителя…'),
+                  label: 'Изменить название и исполнителя…',
+                  icon: Icons.edit_outlined,
                 ),
                 if (!track.online && state.library.isSavedPlaylist(playlist.id))
                   DesktopMenuItem(

@@ -7,6 +7,7 @@ import '../../../core/widgets.dart';
 import '../../sensor/presentation/sensor_panel.dart';
 import '../../keyboard/presentation/keyboard_cubit.dart';
 import '../../keyboard/presentation/keyboard_page.dart';
+import '../../music/presentation/music_storage.dart';
 import '../../profile/presentation/profile_page.dart';
 import 'settings_cubit.dart';
 import 'theme_colors.dart';
@@ -174,6 +175,8 @@ class SettingsPage extends StatelessWidget {
                 ],
               ),
             ),
+            const SizedBox(height: 16),
+            const MusicStorageSettings(),
             const SizedBox(height: 16),
             const KeyboardDiagnostics(),
             const SizedBox(height: 16),
