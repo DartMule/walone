@@ -37,6 +37,7 @@ class OnlineResults extends StatefulWidget {
 class _OnlineResultsState extends State<OnlineResults> {
   // Прослушивание идёт мимо очереди: медиатека и позиция в ней не меняются.
   AudioHandle? _output;
+  double? _volume;
   final _subscriptions = <StreamSubscription<dynamic>>[];
   String? _preview;
   String? _loading;
@@ -95,6 +96,15 @@ class _OnlineResultsState extends State<OnlineResults> {
       unawaited(output.dispose().catchError((Object _) {}));
     }
     _output = null;
+    _volume = null;
+  }
+
+  void _applyVolume() {
+    final volume = widget.music.outputVolume;
+    final output = _output;
+    if (output == null || volume == _volume) return;
+    _volume = volume;
+    unawaited(output.setVolume(volume).catchError((Object _) {}));
   }
 
   Future<void> _toggle(MusicTrack track) async {
@@ -117,12 +127,24 @@ class _OnlineResultsState extends State<OnlineResults> {
     }
 
     try {
-      await music.pause();
+      final paused = music.pause();
+      // Подписка после своей же паузы, но до ожидания: прерывание во время
+      // загрузки тоже должно отменить старт.
+      _subscriptions.add(
+        music.silenced.listen((_) {
+          if (current()) setState(_stop);
+        }),
+      );
+      await paused;
       if (!current()) return;
       // Включили музыку в плеере: два трека сразу звучать не должны.
       _subscriptions.add(
         music.stream.listen((state) {
-          if (!state.active || !current()) return;
+          if (!current()) return;
+          if (!state.active) {
+            _applyVolume();
+            return;
+          }
           // Плеер мог взять ту же загрузку, её отменять нельзя.
           setState(() {
             _loading = null;
@@ -142,8 +164,7 @@ class _OnlineResultsState extends State<OnlineResults> {
         ..add(output.errors.listen(fail));
       await output.load(_online.file(track).path);
       if (!current()) return;
-      await output.setVolume(widget.library.volume * music.masterVolume);
-      if (!current()) return;
+      _applyVolume();
       await output.play();
       if (current()) setState(() => _loading = null);
     } catch (error) {

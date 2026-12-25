@@ -482,6 +482,103 @@ void main() {
     expect(repository.library.track(old.id)!.title, 'Worth It');
   });
 
+  MusicTrack catalog(String title) => MusicTrack.online(
+    key: 'youtube:$title',
+    title: title,
+    artists: ['Автор'],
+    duration: 10,
+  );
+
+  test('После замены записи каталога находятся и звучат независимо', () async {
+    final a = catalog('A'), b = catalog('B');
+    repository.online.loader = (track, target, _) =>
+        target.writeAsString(track.title);
+    final id = await playlist([a]);
+    await repository.online.fetch(b);
+    expect(await music.replaceOnline(a.id, b), isTrue);
+    expect(repository.library.playlist(id)!.trackIDs, [b.id]);
+    expect(TrackSearch.inLibrary(a, repository.library), isNull);
+    expect(TrackSearch.inLibrary(b, repository.library)!.id, b.id);
+    for (final track in [a, b]) {
+      await repository.online.fetch(track);
+      expect(await repository.online.file(track).readAsString(), track.title);
+    }
+  });
+
+  test('Выбранная запись встаёт на место прежней в каждом списке', () async {
+    for (final a in [catalog('A'), online('A')]) {
+      final b = catalog('B'), c = online('c');
+      final both = await playlist([b, c, a]);
+      final before = await playlist([a, c, b]);
+      final only = await playlist([c, b]);
+      expect(await music.replaceOnline(a.id, b), isTrue);
+      final result = a.sourceID!.contains('spotify') ? a.id : b.id;
+      final library = repository.library;
+      expect(library.playlist(both)!.trackIDs, [c.id, result]);
+      expect(library.playlist(before)!.trackIDs, [result, c.id]);
+      expect(library.playlist(only)!.trackIDs, [c.id, result]);
+      await music.removeTracks({for (final t in library.tracks) t.id});
+    }
+  });
+
+  group('Замена с другого устройства', () {
+    Future<void> sync(MusicTrack old) => music.applyLibrary(
+      repository.versions.changed(
+        repository.library,
+        repository.library.copyWith(
+          tracks: [
+            for (final track in repository.library.tracks)
+              track.id == old.id ? online('a', title: 'Новая') : track,
+          ],
+        ),
+      ),
+      const {},
+      const {},
+      () {},
+    );
+
+    test('сбрасывает отметку о ненайденной записи', () async {
+      final old = online('a');
+      await playlist([old]);
+      repository.online.loader = (_, _, _) async =>
+          throw OnlineUnavailable('Не найдено');
+      await expectLater(repository.online.fetch(old), throwsStateError);
+      expect(repository.online.missing.value, contains(old.id));
+      await sync(old);
+      expect(repository.library.track(old.id)!.title, 'Новая');
+      expect(repository.online.missing.value, isEmpty);
+    });
+
+    for (final failed in [false, true]) {
+      test('не принимает запоздавший ${failed ? 'отказ' : 'звук'}', () async {
+        final old = online('a');
+        final id = await playlist([old]);
+        final slow = Completer<void>();
+        final started = Completer<void>();
+        repository.online.loader = (track, target, _) async {
+          if (track.title == 'a') {
+            started.complete();
+            await slow.future;
+            if (failed) throw OnlineUnavailable('Не найдено');
+          }
+          await target.writeAsString(track.title);
+        };
+        await music.play(trackID: old.id, playlistID: id);
+        await started.future;
+        final late = repository.online.fetch(old);
+        await sync(old);
+        slow.complete();
+        await expectLater(late, throwsA(isA<ImportCancelled>()));
+        // Плеер ждал прежнюю запись и сам берёт новую.
+        await until((s) => s.playing);
+        final track = repository.library.track(old.id)!;
+        expect(output.source, repository.online.file(track).path);
+        expect(await repository.online.file(track).readAsString(), 'Новая');
+        expect(repository.online.missing.value, isEmpty);
+      });
+    }
+  });
+
   testWidgets('Прыжок по списку не строит строки по пути', (tester) async {
     final tracks = [for (var i = 0; i < 1200; i++) online('t$i')];
     await tester.runAsync(() => playlist(tracks));

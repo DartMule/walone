@@ -91,11 +91,14 @@ class OnlineAudio {
       try {
         await load(track, draft, worker);
       } on OnlineUnavailable catch (error) {
+        // Отменённая загрузка искала прежнюю запись: её итог уже не нужен.
+        worker.check();
         missing.value = {...missing.value, track.id: error};
         rethrow;
       }
       worker.check();
-      await draft.rename(target.path);
+      // Синхронно, чтобы отмена не успела встать между проверкой и записью.
+      draft.renameSync(target.path);
     } finally {
       if (await draft.exists()) await draft.delete();
     }
@@ -113,6 +116,14 @@ class OnlineAudio {
       // Файла нет или он занят: его уберёт обычная очистка.
     }
     await prune();
+  }
+
+  /// Под тем же ID теперь другая запись: прежние звук, загрузка и отметка
+  /// о неудаче к ней не относятся.
+  Future<void> reset(MusicTrack track) async {
+    cancel(track.id);
+    missing.value = {...missing.value}..remove(track.id);
+    await remove(track);
   }
 
   /// Прежняя запись [track] не подошла: берёт готовую у [found], если она есть.

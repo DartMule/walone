@@ -172,7 +172,13 @@ class MusicCubit extends Cubit<MusicState> {
     await _output?.setVolume(repository.library.volume * _master * gain);
   });
 
-  double get masterVolume => _master;
+  /// Итоговая громкость музыки, общая с прослушиванием найденных треков.
+  double get outputVolume => state.library.volume * _master * _sleepGain;
+
+  // Пауза, звонок или смена аудиовыхода касаются и звука мимо очереди.
+  final _silenced = StreamController<void>.broadcast(sync: true);
+  Stream<void> get silenced => _silenced.stream;
+  bool _audible = true;
   double _position = 0;
   double? _pendingVolume;
   int _volumeRevision = 0;
@@ -398,8 +404,9 @@ class MusicCubit extends Cubit<MusicState> {
     _history = [];
   });
 
-  /// Ставит найденную запись на место онлайн-трека. Ключ источника остаётся
-  /// прежним, поэтому повторный импорт не вернёт трек, а дубль сливается с ним.
+  /// Ставит найденную запись на место онлайн-трека, дубль сливается с ним.
+  /// Ключ Spotify остаётся прежним, чтобы повторный импорт не вернул трек.
+  /// Запись каталога уступает место целиком: её ключ означает другой звук.
   Future<bool> replaceOnline(String id, MusicTrack found) async {
     var done = false;
     await _run(() async {
@@ -409,7 +416,12 @@ class MusicCubit extends Cubit<MusicState> {
       if (old == null || !old.online) {
         throw StateError('Этого онлайн-трека больше нет в медиатеке');
       }
+      if (found.id == id) {
+        done = true;
+        return;
+      }
       final key = old.sourceID!.substring('online:'.length);
+      final imported = key.startsWith('spotify:');
       final same = TrackSearch.inLibrary(
         found,
         library.copyWith(
@@ -419,7 +431,10 @@ class MusicCubit extends Cubit<MusicState> {
       );
       final MusicTrack result;
       final MusicTrack? removed;
-      if (same != null && !same.online) {
+      if (!imported) {
+        result = same ?? found;
+        removed = old;
+      } else if (same != null && !same.online) {
         result = same.withSources([key]);
         removed = old;
       } else {
@@ -438,25 +453,40 @@ class MusicCubit extends Cubit<MusicState> {
       // Дубль звучит дальше: меняется только его место в медиатеке.
       final stops = library.trackID == id;
       if (stops) await _reset();
-      if (removed == old) {
+      if (!imported) {
+        repository.online.cancel(id);
+      } else if (removed == old) {
         await repository.online.remove(old);
       } else {
         await repository.online.adopt(result, [found, ?removed]);
       }
-      String swap(String id) => id == removed?.id ? result.id : id;
+      String swap(String other) =>
+          other == id || other == removed?.id ? result.id : other;
+      // Выбранная запись занимает место прежней, а не место своего дубля.
+      List<String> placed(List<String> ids) {
+        final replaces = ids.contains(id);
+        return [
+          for (final other in ids)
+            if (other == id || swap(other) != result.id)
+              swap(other)
+            else if (!replaces)
+              result.id,
+        ];
+      }
+
       if (_loaded case final loaded?) _loaded = swap(loaded);
       await _commitAccepted(
         library.copyWith(
           tracks: [
             for (final track in library.tracks)
-              if (track.id == result.id)
+              if (track.id == id)
                 result
-              else if (track.id != removed?.id)
+              else if (swap(track.id) != result.id)
                 track,
           ],
           playlists: [
             for (final list in library.playlists)
-              list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
+              list.copyWith(trackIDs: placed(list.trackIDs)),
           ],
           trackID: library.trackID == null ? null : swap(library.trackID!),
           position: stops ? 0 : library.position,
@@ -544,7 +574,18 @@ class MusicCubit extends Cubit<MusicState> {
                 before.artist != track.artist ||
                 before.duration != track.duration)) {
           // На другом устройстве выбрали иную запись: прежняя не подходит.
-          await repository.online.remove(track);
+          final current = track.id == _loaded || track.id == _fetching;
+          final intent = _intent;
+          if (current) await _reset();
+          await repository.online.reset(track);
+          if (!current) continue;
+          _intent = intent;
+          try {
+            await _start();
+          } catch (error) {
+            // Сбой плеера не отменяет уже принятую медиатеку.
+            _error = '$error';
+          }
         }
       }
     });
@@ -1117,10 +1158,14 @@ class MusicCubit extends Cubit<MusicState> {
     }
   }
 
-  Future<void> pause() => _run(() async {
-    _intent = false;
-    await _suspend();
-  });
+  Future<void> pause() {
+    _silence();
+    return _run(() async {
+      _intent = false;
+      await _suspend();
+    });
+  }
+
   Future<void> _suspend() async {
     await _output?.pause();
     _playing = false;
@@ -1131,17 +1176,29 @@ class MusicCubit extends Cubit<MusicState> {
     double master,
     bool allowed, {
     bool clearIntent = false,
-  }) => _run(() async {
-    _master = master.clamp(0, 1);
-    _allowed = allowed;
-    if (clearIntent) _intent = false;
-    await _output?.setVolume(repository.library.volume * _master * _sleepGain);
-    if (!allowed || clearIntent) {
-      await _suspend();
-    } else if (_intent) {
-      await _start();
-    }
-  });
+  }) {
+    // Сразу, не дожидаясь очереди: звук мог остаться без наушников.
+    if (clearIntent || _audible && !allowed) _silence();
+    _audible = allowed;
+    return _run(() async {
+      _master = master.clamp(0, 1);
+      _allowed = allowed;
+      if (clearIntent) _intent = false;
+      await _output?.setVolume(
+        repository.library.volume * _master * _sleepGain,
+      );
+      if (!allowed || clearIntent) {
+        await _suspend();
+      } else if (_intent) {
+        await _start();
+      }
+    });
+  }
+
+  void _silence() {
+    if (!_silenced.isClosed) _silenced.add(null);
+  }
+
   Future<void> seek(double seconds) => _run(() async {
     final duration =
         repository.library.track(repository.library.trackID)?.duration ?? 0;
@@ -1315,6 +1372,7 @@ class MusicCubit extends Cubit<MusicState> {
       /* Повреждённая медиатека остаётся нетронутой. */
     }
     await _output?.dispose();
+    await _silenced.close();
     await repository.close();
     return super.close();
   }

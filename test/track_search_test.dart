@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -386,6 +387,53 @@ void main() {
     await until(() => preview.disposed);
     expect(find.byTooltip('Остановить прослушивание'), findsNothing);
     expect(music.state.playing, isTrue);
+
+    // Громкость меняется на ходу, прерывание и общая пауза останавливают звук.
+    for (final silence in [
+      () => music.environment(0.7, false, clearIntent: true),
+      () => music.environment(0.7, false),
+      music.pause,
+    ]) {
+      await tester.runAsync(() => music.environment(0.7, true));
+      await tester.tap(find.byTooltip('Послушать «Первая»'));
+      await until(
+        () =>
+            source() == path(found[0]) &&
+            find.byType(CircularProgressIndicator).evaluate().isEmpty,
+      );
+      final sounding = outputs.last;
+      await tester.runAsync(() => music.environment(0.5, true));
+      await tester.runAsync(() => music.configure(volume: 0.4));
+      await until(() => (sounding.volume - 0.2).abs() < 0.001);
+      expect(sounding.disposed, isFalse);
+      await tester.runAsync(silence);
+      await until(() => sounding.disposed);
+      expect(find.byTooltip('Остановить прослушивание'), findsNothing);
+    }
+
+    // Прерывание во время загрузки отменяет отложенный старт.
+    await tester.runAsync(() => music.environment(0.7, true));
+    final slow = Completer<void>();
+    var loading = false;
+    music.repository.online.loader = (_, target, _) async {
+      loading = true;
+      await slow.future;
+      await target.writeAsString('10');
+    };
+    await tester.tap(find.byTooltip('Послушать «Нет записи»'));
+    await until(() => loading);
+    final before = outputs.length;
+    await tester.runAsync(
+      () => music.environment(0.7, false, clearIntent: true),
+    );
+    slow.complete();
+    await until(
+      () => find.byTooltip('Остановить прослушивание').evaluate().isEmpty,
+    );
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 50)),
+    );
+    expect(outputs, hasLength(before));
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
       await music.close();
