@@ -54,6 +54,17 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
   Future<void>? _closing;
   bool _windowVisible = true;
   static const _lifecycle = MethodChannel('dev.soyjanks.walone/workspace');
+  Future<void> _attachMediaKeys(PlaybackSession session) async {
+    try {
+      final controls = await MobileAudioHandler.instance;
+      if (!mounted || _closing != null || _session != session) return;
+      controls.attach(session);
+      _controls = controls;
+    } catch (error) {
+      debugPrint('Медиаклавиши недоступны: $error');
+    }
+  }
+
   @override
   void initState() {
     super.initState();
@@ -106,6 +117,8 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
         );
         await settings.initialize();
         if (!mounted || _closing != null) return;
+        // ponytail: на Windows audio_service не работает, нужен отдельный модуль.
+        if (Platform.isMacOS) unawaited(_attachMediaKeys(session));
       }
       if (!widget.mobile && Platform.isWindows && _updates == null) {
         _updates = WindowsUpdates(Directory(p.join(directory.path, 'Updates')));

@@ -43,6 +43,9 @@ class OnlineAudio {
 
   /// Треки, которые сейчас играют без загрузки.
   final cached = ValueNotifier<Set<String>>(const {});
+
+  /// Треки, для которых в этом сеансе не нашлось записи, и причина.
+  final missing = ValueNotifier<Map<String, OnlineUnavailable>>(const {});
   final _active = <String, ({MusicProcess worker, Future<void> done})>{};
 
   File file(MusicTrack track) => File(p.join(directory.path, track.filename));
@@ -83,13 +86,31 @@ class OnlineAudio {
     await directory.create(recursive: true);
     final draft = File('${target.path}.${const Uuid().v4()}.part');
     try {
-      await load(track, draft, worker);
+      try {
+        await load(track, draft, worker);
+      } on OnlineUnavailable catch (error) {
+        missing.value = {...missing.value, track.id: error};
+        rethrow;
+      }
       worker.check();
       await draft.rename(target.path);
     } finally {
       if (await draft.exists()) await draft.delete();
     }
+    if (missing.value.containsKey(track.id)) {
+      missing.value = {...missing.value}..remove(track.id);
+    }
     await prune(keep: target.path);
+  }
+
+  /// Скачанному треку временная копия больше не нужна.
+  Future<void> remove(MusicTrack track) async {
+    try {
+      await file(track).delete();
+    } on FileSystemException {
+      // Файла нет или он занят: его уберёт обычная очистка.
+    }
+    await prune();
   }
 
   /// Удаляет давние записи сверх лимита и обновляет [cached].

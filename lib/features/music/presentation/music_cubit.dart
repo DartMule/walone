@@ -150,6 +150,8 @@ class MusicCubit extends Cubit<MusicState> {
   String? _loaded;
   String? _fetching;
   int _fetchRevision = 0;
+  (String, String?)? _prefetched;
+  int _prefetchRevision = 0;
   // Очередь сама дошла до трека: ненайденные записи можно пропустить.
   bool _advanced = false;
   int _skipped = 0;
@@ -207,6 +209,7 @@ class MusicCubit extends Cubit<MusicState> {
         await action();
       } finally {
         _publish();
+        _refreshPrefetch();
       }
     });
     _tail = future.catchError((Object _) {});
@@ -940,18 +943,20 @@ class MusicCubit extends Cubit<MusicState> {
       rethrow;
     }
     _skipped = 0;
-    _prefetch(track);
   }
 
   // Загрузка идёт вне очереди операций: пауза и переключение не ждут сеть.
   void _fetch(MusicTrack track) {
     if (_fetching == track.id) return;
+    final known = _advanced ? repository.online.missing.value[track.id] : null;
     repository.online.keepOnly({track.id});
     _fetching = track.id;
     final revision = ++_fetchRevision;
     unawaited(() async {
       Object? failure;
       try {
+        // Повторный поиск ненайденного запускает только сам пользователь.
+        if (known != null) throw known;
         await repository.online.fetch(track);
       } catch (error) {
         failure = error;
@@ -964,7 +969,7 @@ class MusicCubit extends Cubit<MusicState> {
         if (failure == null) return _start();
         if (failure is OnlineUnavailable &&
             _advanced &&
-            _skipped < 3 &&
+            _skipped < 10 &&
             playbackQueue.length > 1 &&
             repository.library.repeatMode != MusicRepeat.track) {
           _skipped++;
@@ -976,15 +981,37 @@ class MusicCubit extends Cubit<MusicState> {
     }());
   }
 
-  void _prefetch(MusicTrack current) {
-    final id = playbackQueue.elementAtOrNull(1);
-    final next = repository.library.track(id);
-    repository.online.keepOnly({current.id, ?id});
-    if (next == null || !next.online) return;
-    unawaited(
-      // Ошибку покажет сам трек, когда до него дойдёт очередь.
-      repository.online.fetch(next).catchError((Object _) {}),
-    );
+  // Случайный порядок, повтор и правки плейлиста меняют следующий трек.
+  void _refreshPrefetch() {
+    final track = repository.library.track(repository.library.trackID);
+    if (!_playing || track == null || isClosed) {
+      _prefetched = null;
+      return;
+    }
+    final pair = (track.id, playbackQueue.elementAtOrNull(1));
+    if (_prefetched == pair) return;
+    _prefetched = pair;
+    unawaited(_prefetch(track, ++_prefetchRevision));
+  }
+
+  // Готовит следующий трек, а если записи нет, то ближайший доступный за ним.
+  Future<void> _prefetch(MusicTrack current, int revision) async {
+    final queue = playbackQueue.skip(1).take(10).toList();
+    repository.online.keepOnly({current.id, ?queue.firstOrNull});
+    for (final id in queue) {
+      final next = repository.library.track(id);
+      if (next == null || !next.online) return;
+      if (repository.online.missing.value.containsKey(id)) continue;
+      repository.online.keepOnly({current.id, id});
+      try {
+        return await repository.online.fetch(next);
+      } on OnlineUnavailable {
+        if (isClosed || revision != _prefetchRevision) return;
+      } catch (_) {
+        // Сбой сети покажет сам трек, когда до него дойдёт очередь.
+        return;
+      }
+    }
   }
 
   Future<void> _savePosition() async {
@@ -1089,7 +1116,9 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> next() => _run(() => _next());
   Future<void> _next({bool automatic = false, bool unavailable = false}) async {
-    _advanced = automatic;
+    // Кнопка «Дальше» тоже ведёт к следующему доступному треку.
+    _advanced = true;
+    if (!unavailable) _skipped = 0;
     final library = repository.library;
     final ids = library.playlist(library.playingID)?.trackIDs ?? [];
     final index = ids.indexOf(library.trackID ?? '');

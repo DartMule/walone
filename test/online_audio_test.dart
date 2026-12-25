@@ -211,6 +211,54 @@ void main() {
     },
   );
 
+  test('«Дальше» и предзагрузка обходят ненайденные треки', () async {
+    final tracks = [
+      online('a'),
+      for (var i = 0; i < 4; i++) online('missing$i'),
+      online('z'),
+    ];
+    final searched = <String>[];
+    repository.online.loader = (track, target, _) async {
+      searched.add(track.title);
+      if (track.title.startsWith('missing')) {
+        throw OnlineUnavailable('Не найдено');
+      }
+      await target.writeAsString('10');
+    };
+    final id = await playlist(tracks);
+    await music.play(trackID: tracks.first.id, playlistID: id);
+    await until((s) => s.playing);
+    for (var i = 0; i < 100 && !searched.contains('z'); i++) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    // Готов ближайший доступный трек, хотя перед ним четыре ненайденных.
+    await repository.online.fetch(tracks.last);
+    expect(repository.online.missing.value, hasLength(4));
+    await music.next();
+    await until((s) => s.playing && s.library.trackID == tracks.last.id);
+    expect(searched, hasLength(6));
+  });
+
+  test('Случайный порядок сразу готовит новый следующий трек', () async {
+    final tracks = [for (var i = 0; i < 30; i++) online('t$i')];
+    repository.online.loader = (_, target, _) => target.writeAsString('10');
+    final id = await playlist(tracks);
+    await music.play(trackID: tracks.first.id, playlistID: id);
+    await until((s) => s.playing);
+    for (var i = 0; i < 3; i++) {
+      await music.configure(shuffle: i.isEven);
+      final next = music.playbackQueue[1];
+      for (
+        var wait = 0;
+        wait < 100 && !repository.online.cached.value.contains(next);
+        wait++
+      ) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
+      expect(repository.online.cached.value, contains(next));
+    }
+  });
+
   test('Кэш вытесняет старые записи по лимиту', () async {
     final cache = OnlineAudio(Directory(p.join(root.path, 'Cache')), limit: 10)
       ..loader = (_, target, _) => target.writeAsString('12345');
@@ -716,7 +764,34 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Скачать'), findsOneWidget);
     expect(find.text('Разделить на треки…'), findsNothing);
-  });
+
+    await tester.tap(find.text('Удалить из медиатеки'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('восстановить его из корзины нельзя'), findsOne);
+    await tester.tap(find.text('Отмена'));
+    await tester.pumpAndSettle();
+    expect(repository.library.tracks, hasLength(1));
+    await tester.tap(find.byTooltip('Действия с треком'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Удалить из медиатеки'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Удалить'));
+    await tester.pumpAndSettle();
+    // Пауза встаёт в очередь за удалением и отмечает его полное завершение.
+    var idle = false;
+    // Из реальной зоны: иначе tearDown ждал бы очередь в тестовом времени.
+    await tester.runAsync(() async {
+      unawaited(music.pause().then((_) => idle = true));
+    });
+    for (var i = 0; i < 200 && !idle; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      await tester.runAsync(
+        () => Future<void>.delayed(const Duration(milliseconds: 10)),
+      );
+    }
+    expect(idle, isTrue);
+    expect(repository.library.playlist(id)!.trackIDs, isEmpty);
+  }, timeout: const Timeout(Duration(seconds: 30)));
 
   test('Лимит кэша сохраняется, скачанные треки он не трогает', () async {
     final tracks = [online('a'), online('b')];

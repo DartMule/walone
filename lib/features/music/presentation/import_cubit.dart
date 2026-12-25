@@ -1230,6 +1230,10 @@ class ImportCubit extends Cubit<ImportState> {
           playlistID: allMusicID,
           replacingOnline: track.id,
         );
+        // Играющий файл не трогаем: плеер ещё читает его.
+        if (music.repository.library.trackID != prepared.id) {
+          await repository.online.remove(track);
+        }
         saved++;
       } on ImportCancelled {
         rethrow;

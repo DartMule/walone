@@ -927,25 +927,42 @@ class MusicTrackTile extends StatelessWidget {
             if (track.online)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: ValueListenableBuilder(
-                  valueListenable: cubit.repository.online.cached,
-                  builder: (context, cached, _) {
-                    final ready = cached.contains(track.id);
+                child: ListenableBuilder(
+                  listenable: Listenable.merge([
+                    cubit.repository.online.cached,
+                    cubit.repository.online.missing,
+                  ]),
+                  builder: (context, _) {
+                    final online = cubit.repository.online;
+                    final (
+                      icon,
+                      message,
+                    ) = online.cached.value.contains(track.id)
+                        ? (
+                            Icons.cloud_done_outlined,
+                            'Уже на диске: играет сразу, пока его не вытеснят другие',
+                          )
+                        : switch (online.missing.value[track.id]) {
+                            final error? => (
+                              Icons.cloud_off_outlined,
+                              '${error.message}\nОчередь его пропускает. Нажмите на трек, чтобы поискать ещё раз.',
+                            ),
+                            null => (
+                              Icons.cloud_queue,
+                              'Онлайн-трек: загрузится при запуске',
+                            ),
+                          };
                     return Tooltip(
-                      message: ready
-                          ? 'Онлайн-трек в кэше: играет сразу, пока его не вытеснят другие'
-                          : 'Онлайн-трек: загрузится при запуске',
+                      message: message,
                       child: current && state.loading
                           ? const SizedBox.square(
                               dimension: 16,
                               child: CircularProgressIndicator(strokeWidth: 2),
                             )
                           : Icon(
-                              ready
-                                  ? Icons.cloud_done_outlined
-                                  : Icons.cloud_queue,
+                              icon,
                               size: 16,
-                              color: ready
+                              color: icon == Icons.cloud_done_outlined
                                   ? Theme.of(context).colorScheme.primary
                                   : null,
                             ),
@@ -988,7 +1005,7 @@ class MusicTrackTile extends StatelessWidget {
                   ),
                 DesktopMenuItem(
                   value: 'edit',
-                  label: 'Изменить название и исполнителя…',
+                  label: 'Изменить трек…',
                   icon: Icons.edit_outlined,
                 ),
                 if (!track.online && state.library.isSavedPlaylist(playlist.id))
@@ -1002,9 +1019,14 @@ class MusicTrackTile extends StatelessWidget {
                   DesktopMenuItem(
                     value: 'remove',
                     label: 'Убрать из плейлиста',
-                    icon: Icons.delete_outline_rounded,
-                    destructive: true,
+                    icon: Icons.playlist_remove,
                   ),
+                DesktopMenuItem(
+                  value: 'delete',
+                  label: 'Удалить из медиатеки',
+                  icon: Icons.delete_outline_rounded,
+                  destructive: true,
+                ),
               ],
               onSelected: (action) async {
                 switch (action) {
@@ -1044,6 +1066,19 @@ class MusicTrackTile extends StatelessWidget {
                     );
                     if (confirmed == true) {
                       await cubit.removeTrack(track.id, playlist.id);
+                    }
+                  case 'delete':
+                    final confirmed = await showDialog<bool>(
+                      context: context,
+                      builder: (_) => ConfirmDialog(
+                        title: 'Удалить «${track.title}» из медиатеки?',
+                        message: track.online
+                            ? 'Трек исчезнет из всех плейлистов. Файла у него нет, поэтому восстановить его из корзины нельзя. Удаление передастся при обмене.'
+                            : 'Трек исчезнет из всех плейлистов и переместится в корзину на 30 дней. Удаление передастся при обмене. Исходный файл останется.',
+                      ),
+                    );
+                    if (confirmed == true) {
+                      await cubit.removeTracks({track.id});
                     }
                   case 'split':
                     await cubit.pause();

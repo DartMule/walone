@@ -57,7 +57,8 @@ void main() {
       }
       return null;
     });
-    controls = MobileAudioHandler(enableWidgets: true)..attach(session);
+    controls = MobileAudioHandler(enableWidgets: true, desktop: false)
+      ..attach(session);
     final tracks = <MusicTrack>[];
     for (final seconds in [60, 90]) {
       final file = await File('${root.path}/$seconds.wav')
@@ -76,6 +77,25 @@ void main() {
     messenger.setMockMethodCallHandler(widgets, null);
     await session.close();
     await root.delete(recursive: true);
+  });
+
+  test('Клавиши компьютера управляют музыкой, а фон не трогают', () async {
+    final keys = MobileAudioHandler(enableWidgets: false, desktop: true)
+      ..attach(session);
+    addTearDown(keys.detach);
+    final music = session.music;
+    await session.atmosphere.setLayer('rain', enabled: true);
+    final first = music.state.library.trackID;
+    await keys.click();
+    expect(music.state.playing, isFalse);
+    expect(session.atmosphere.state.paused, isFalse);
+    expect(keys.mediaItem.value!.id, first);
+    await keys.click();
+    expect(music.state.playing, isTrue);
+    await keys.skipToNext();
+    expect(music.state.library.trackID, isNot(first));
+    await keys.skipToPrevious();
+    expect(music.state.library.trackID, first);
   });
 
   test('Виджет статистики обновляется при смене цели без повторов', () async {

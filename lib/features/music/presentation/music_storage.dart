@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
@@ -58,6 +59,7 @@ class _MusicStorageSettingsState extends State<MusicStorageSettings> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final usage = _usage;
     final limit = _repository.online.limit;
     Widget row(String label, String value) => Padding(
@@ -79,24 +81,46 @@ class _MusicStorageSettingsState extends State<MusicStorageSettings> {
           children: [
             Text('Музыка на диске', style: theme.textTheme.titleMedium),
             if (usage != null) ...[
-              row('Скачанные и добавленные файлы', sizeLabel(usage.saved)),
+              row('Занято', sizeLabel(usage.saved + usage.cache)),
+              const SizedBox(height: 8),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(2),
+                child: SizedBox(
+                  height: 6,
+                  child: Row(
+                    children: [
+                      // Полоса показывает занятое и место, оставшееся в кэше.
+                      for (final (size, color) in [
+                        (usage.saved, scheme.primary),
+                        (usage.cache, scheme.primary.withValues(alpha: 0.5)),
+                        (
+                          max(0, limit - usage.cache),
+                          scheme.surfaceContainerHighest,
+                        ),
+                      ])
+                        if (size > 0)
+                          Expanded(
+                            flex: max(1, size ~/ 1024),
+                            child: ColoredBox(
+                              color: color,
+                              child: const SizedBox.expand(),
+                            ),
+                          ),
+                    ],
+                  ),
+                ),
+              ),
+              row('Скачанные, не удаляются', sizeLabel(usage.saved)),
               row(
-                'Кэш онлайн-треков',
+                'Недавние, удаляются сами',
                 '${sizeLabel(usage.cache)} из ${sizeLabel(limit)}',
               ),
-              const SizedBox(height: 8),
-              LinearProgressIndicator(
-                value: (usage.cache / limit).clamp(0, 1),
-                borderRadius: BorderRadius.circular(2),
-                semanticsLabel: 'Заполнение кэша',
-              ),
-              row('Всего', sizeLabel(usage.cache + usage.saved)),
             ],
             const SizedBox(height: 16),
             SizedBox(
               width: 220,
               child: DesktopSelect<int>(
-                label: 'Лимит кэша',
+                label: 'Место для недавних',
                 hint: 'Выберите лимит',
                 value: limit,
                 items: {
@@ -108,7 +132,7 @@ class _MusicStorageSettingsState extends State<MusicStorageSettings> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Когда место в кэше кончается, удаляются записи, которые давно не звучали. Скачанные треки лимит не затрагивает.',
+              'Недавно звучавшие онлайн-треки хранятся, чтобы играть сразу. Когда место кончается, удаляются самые давние. Чтобы трек остался навсегда, нажмите «Скачать» в его меню.',
               style: theme.textTheme.bodySmall,
             ),
             if (_error != null)
