@@ -66,6 +66,8 @@ class LibraryVersions {
           'sourceID': t.sourceID,
           if (t.sourceIDs.length > 1)
             'additionalSourceIDs': t.sourceIDs.skip(1).toList(),
+          // Данные могут совпасть, поэтому замена отмечается явно.
+          if (replaced.contains(t.id)) 'replaced': true,
         });
       }
       if (old?.title != t.title) put('title', t.id, t.title);
@@ -196,9 +198,12 @@ class LibraryVersions {
     return versions;
   }
 
-  /// Сменилась ли запись трека по сравнению с [before].
-  bool replacedSince(LibraryVersions before, String id) =>
-      _cells[('file', id, '')]?.nonce != before._cells[('file', id, '')]?.nonce;
+  /// Выбрали ли для трека другую запись по сравнению с [before].
+  bool replacedSince(LibraryVersions before, String id) {
+    final cell = _cells[('file', id, '')]!;
+    return cell.nonce != before._cells[('file', id, '')]?.nonce &&
+        jsonMap(cell.value)['replaced'] == true;
+  }
 
   Object _get(String field, String id) => _cells[(field, id, '')]!.value;
   MusicTrack track(String id) => MusicTrack.fromJson({
