@@ -1093,7 +1093,7 @@ void main() {
         ),
       );
       await tester.pumpAndSettle();
-      await tester.ensureVisible(find.text('Импорт по ссылке'));
+      await tester.tap(find.text('Добавить'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Импорт по ссылке'));
       await tester.pumpAndSettle();
@@ -1556,7 +1556,7 @@ void main() {
             .state<ScrollableState>(
               find
                   .descendant(
-                    of: find.byType(MusicPage),
+                    of: find.descendant(of: find.byType(MusicPage), matching: find.byType(CustomScrollView)),
                     matching: find.byType(Scrollable),
                   )
                   .first,
@@ -1569,7 +1569,7 @@ void main() {
           .state<ScrollableState>(
             find
                 .descendant(
-                  of: find.byType(MusicPage),
+                  of: find.descendant(of: find.byType(MusicPage), matching: find.byType(CustomScrollView)),
                   matching: find.byType(Scrollable),
                 )
                 .first,
@@ -1577,9 +1577,9 @@ void main() {
           .position
           .jumpTo(0);
       await settle();
-      expect(find.text('Добавить файлы'), findsOneWidget);
-      await tester.ensureVisible(find.text('Импорт по ссылке'));
+      await tester.tap(find.text('Добавить'));
       await settle();
+      expect(find.text('Добавить файлы'), findsOneWidget);
       await tester.tap(find.text('Импорт по ссылке'));
       await settle();
       expect(find.text('Импорт музыки'), findsOneWidget);

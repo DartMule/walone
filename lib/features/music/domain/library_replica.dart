@@ -19,10 +19,13 @@ class LibraryVersions {
   factory LibraryVersions.initial(MusicLibrary library) =>
       LibraryVersions._({}).changed(MusicLibrary(), library, initial: true);
 
+  /// [replaced] — треки, чью запись сменили на другую. Обычная правка названия
+  /// в него не входит: звук у трека остаётся прежним.
   LibraryVersions changed(
     MusicLibrary before,
     MusicLibrary after, {
     bool initial = false,
+    Set<String> replaced = const {},
   }) {
     final cells = Map.of(_cells);
     final time = initial
@@ -50,8 +53,9 @@ class LibraryVersions {
       put('track', id, false);
     }
     for (final t in after.tracks) {
-      final old = tracks[t.id];
-      if (old == null) put('track', t.id, true);
+      // У сменившейся записи все поля новые, даже если совпали с прежними.
+      final old = replaced.contains(t.id) ? null : tracks[t.id];
+      if (!tracks.containsKey(t.id)) put('track', t.id, true);
       if (old == null ||
           old.filename != t.filename ||
           old.duration != t.duration ||
@@ -62,6 +66,8 @@ class LibraryVersions {
           'sourceID': t.sourceID,
           if (t.sourceIDs.length > 1)
             'additionalSourceIDs': t.sourceIDs.skip(1).toList(),
+          // Данные могут совпасть, поэтому замена отмечается явно.
+          if (replaced.contains(t.id)) 'replaced': true,
         });
       }
       if (old?.title != t.title) put('title', t.id, t.title);
@@ -80,7 +86,12 @@ class LibraryVersions {
       for (final id in now.difference(was)) {
         put('member', p.id, true, id);
       }
-      for (final id in was.difference(now).where(active.contains)) {
+      // Удалённый трек при восстановлении вернётся в свои плейлисты,
+      // а уступивший место другой записи — нет.
+      for (final id
+          in was
+              .difference(now)
+              .where((id) => active.contains(id) || replaced.contains(id))) {
         put('member', p.id, false, id);
       }
       if (old == null ||
@@ -187,6 +198,13 @@ class LibraryVersions {
     return versions;
   }
 
+  /// Выбрали ли для трека другую запись по сравнению с [before].
+  bool replacedSince(LibraryVersions before, String id) {
+    final cell = _cells[('file', id, '')]!;
+    return cell.nonce != before._cells[('file', id, '')]?.nonce &&
+        jsonMap(cell.value)['replaced'] == true;
+  }
+
   Object _get(String field, String id) => _cells[(field, id, '')]!.value;
   MusicTrack track(String id) => MusicTrack.fromJson({
     ...jsonMap(_get('file', id)),
@@ -235,7 +253,12 @@ class LibraryVersions {
       playlists.add(MusicPlaylist(id: e.key, name: e.value, trackIDs: ordered));
     }
     final result = local.copyWith(
-      tracks: active.values.toList(),
+      // Порядок «Всех треков» местный: слияние не должно его сбрасывать.
+      tracks: [
+        for (final track in local.tracks) ?active[track.id],
+        for (final track in active.values)
+          if (!files.containsKey(track.id)) track,
+      ],
       playlists: playlists,
     );
     final playing = result.playlist(local.playingID);

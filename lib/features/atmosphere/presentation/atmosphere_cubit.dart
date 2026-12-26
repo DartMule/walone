@@ -21,6 +21,7 @@ class AtmosphereState {
     this.backgroundVolume = 1,
     this.running = false,
     this.paused = false,
+    this.musicOnly = false,
     this.pausedUntil,
     this.error,
     this.canUndo = false,
@@ -32,6 +33,9 @@ class AtmosphereState {
   final double backgroundVolume;
   final bool running;
   final bool paused;
+
+  /// Общая пауза действует, но музыку вернули медиаклавишей.
+  final bool musicOnly;
   final DateTime? pausedUntil;
   final String? error;
   final bool canUndo;
@@ -85,7 +89,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
               },
             );
     music.onUserPlay = () {
-      if (_paused) resume();
+      if (_paused && !_musicOnly) resume();
     };
   }
   final JsonStore store;
@@ -102,7 +106,15 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
   double _master = 0.7;
   double _backgroundVolume = 1;
   bool _running = false;
-  bool _paused = false;
+  bool _allPaused = false;
+  // Музыку вернули медиаклавишей, остальное ждёт снятия общей паузы.
+  bool _musicOnly = false;
+  bool get _paused => _allPaused;
+  set _paused(bool value) {
+    _allPaused = value;
+    _musicOnly = false;
+  }
+
   bool _applyingPreset = false;
   String? _error;
   AtmosphereState? _undo;
@@ -125,6 +137,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
           backgroundVolume: _backgroundVolume,
           running: _running,
           paused: _paused,
+          musicOnly: _musicOnly,
           pausedUntil: _until,
           error: _error,
           canUndo: _undo != null,
@@ -207,7 +220,11 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
       await keyboard.previewEnvironment(_master, !_paused);
       await _keyboardEnvironment(_master, !_paused);
     }
-    await music.environment(_master, !_paused, clearIntent: clearIntent);
+    await music.environment(
+      _master,
+      !_paused || _musicOnly,
+      clearIntent: clearIntent,
+    );
     final layers = _mix.layers.entries.where((e) => e.value.enabled).toList();
     final headroom = max(1, sqrt(layers.length));
     if (_paused || !_running) {
@@ -287,6 +304,13 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     _paused = false;
     _until = null;
     _timer?.cancel();
+    await _environment();
+  });
+
+  /// Разрешает одну музыку: фон и звук клавиш остаются на общей паузе.
+  Future<void> allowMusic() => _run(() async {
+    if (!_paused || _musicOnly) return;
+    _musicOnly = true;
     await _environment();
   });
   Future<void> interrupt() => _run(() async {

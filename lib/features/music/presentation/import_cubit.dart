@@ -1177,7 +1177,7 @@ class ImportCubit extends Cubit<ImportState> {
     bool quiet = false,
   }) async {
     Future<Map<String, dynamic>> search() => _metadata(
-      '${youtube ? 'ytsearch10' : 'scsearch15'}:${metadataArtistNames(song).join(' ')} ${song['name']}',
+      '${youtube ? 'ytsearch10' : 'scsearch15'}:${metadataArtistNames(song).join(' ')} ${searchTitle(song['name'] as String)}',
       worker,
       root,
       tool,
@@ -1230,6 +1230,10 @@ class ImportCubit extends Cubit<ImportState> {
           playlistID: allMusicID,
           replacingOnline: track.id,
         );
+        // Играющий файл не трогаем: плеер ещё читает его.
+        if (music.repository.library.trackID != prepared.id) {
+          await repository.online.remove(track);
+        }
         saved++;
       } on ImportCancelled {
         rethrow;

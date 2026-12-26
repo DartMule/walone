@@ -450,7 +450,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                           : (value) => setState(() => _online = value ?? false),
                       title: const Text('Слушать онлайн, не сохранять файлы'),
                       subtitle: const Text(
-                        'Запись ищется при запуске трека: сначала на SoundCloud, затем на YouTube. Нужен интернет. Недавние треки хранятся в кэше до 1 ГБ.',
+                        'Запись ищется при запуске трека: сначала на SoundCloud, затем на YouTube. Нужен интернет. Недавние треки хранятся в кэше, его размер задаётся в настройках.',
                       ),
                     ),
                   if (_provider == ImportProvider.vk)

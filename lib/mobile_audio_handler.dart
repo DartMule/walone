@@ -22,8 +22,12 @@ part 'mobile_widgets.dart';
 
 /// Системные кнопки управляют тем же миксом, что и приложение.
 class MobileAudioHandler extends BaseAudioHandler {
-  MobileAudioHandler({bool? enableWidgets})
-    : _enableWidgets = enableWidgets ?? (Platform.isIOS || Platform.isAndroid);
+  MobileAudioHandler({bool? enableWidgets, bool? desktop})
+    : _desktop = desktop ?? Platform.isMacOS,
+      _enableWidgets = enableWidgets ?? (Platform.isIOS || Platform.isAndroid);
+  // На компьютере клавиши управляют только музыкой: фон и звук клавиш
+  // продолжают играть, как от кнопок плеера.
+  final bool _desktop;
   final bool _enableWidgets;
   _MobileWidgets? _widgets;
   static final Future<MobileAudioHandler> instance = _create();
@@ -37,6 +41,7 @@ class MobileAudioHandler extends BaseAudioHandler {
         androidNotificationIcon: 'drawable/ic_playback',
       ),
     );
+    if (handler._desktop) return handler;
     // Всем слоям микса нужен один общий аудиофокус.
     if (Platform.isAndroid) {
       await AudioPlayer.global.setAudioContext(
@@ -109,13 +114,15 @@ class MobileAudioHandler extends BaseAudioHandler {
     final a = session.atmosphere.state;
     final track = m.library.track(m.library.trackID);
     final background = a.running && a.mix.layers.values.any((l) => l.enabled);
-    final playing = !a.paused && (m.playing || background);
+    final playing = _desktop
+        ? m.active && session.music.allowed
+        : !a.paused && (m.playing || background);
     final previous = playbackState.value;
     if (!playing && mediaItem.value == null) return;
     final useMusic =
         track != null &&
-        (m.playing || session.music.wantsPlayback || !background);
-    if (!useMusic && !background) {
+        (_desktop || m.playing || session.music.wantsPlayback || !background);
+    if (!useMusic && (_desktop || !background)) {
       _idle();
       return;
     }
@@ -165,7 +172,10 @@ class MobileAudioHandler extends BaseAudioHandler {
   Future<void> play() async {
     final session = _session;
     if (session == null || playbackState.value.playing) return;
-    if (session.atmosphere.state.paused) {
+    if (_desktop) {
+      await session.atmosphere.allowMusic();
+      await session.music.play();
+    } else if (session.atmosphere.state.paused) {
       await session.atmosphere.resume();
     } else {
       await session.music.play();
@@ -177,7 +187,7 @@ class MobileAudioHandler extends BaseAudioHandler {
   Future<void> pause() async {
     final session = _session;
     if (session == null || !playbackState.value.playing) return;
-    await session.atmosphere.pause();
+    await (_desktop ? session.music.pause() : session.atmosphere.pause());
     _update();
   }
 

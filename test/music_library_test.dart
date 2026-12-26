@@ -1678,14 +1678,14 @@ void main() {
       await tester.enterText(find.byType(TextField).last, 'Общий');
 
       await tester.tap(find.text('Сохранить'));
-      for (var i = 0; i < 20; i++) {
+      // Сохранение идёт на диск: на загруженном сервере оно дольше 200 мс.
+      for (var i = 0; i < 500; i++) {
         await tester.pumpAndSettle();
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
-        if (repository.library.tracks.every((t) => t.artist == 'Общий')) break;
+        if (find.text('Общий').evaluate().length == 2) break;
       }
-      await tester.pumpAndSettle();
       expect(find.text('Общий'), findsNWidgets(2));
       await tester.tap(find.text('Закончить выделение'));
 

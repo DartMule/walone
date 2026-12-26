@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
+import '../../../core/storage.dart';
 import '../domain/music.dart';
 import 'music_process.dart';
 
@@ -20,13 +21,31 @@ class OnlineUnavailable extends StateError {
 class OnlineAudio {
   OnlineAudio(this.directory, {this.limit = 1024 * 1024 * 1024});
   final Directory directory;
-  final int limit;
+  int limit;
+
+  /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
+  Future<void> setLimit(int value) async {
+    await JsonStore(_settings).write({'limit': value});
+    limit = value;
+    await prune();
+  }
+
+  /// Лежит рядом с кэшем: внутри его удалила бы очистка.
+  File get _settings => File('${directory.path}.json');
+
+  Future<void> loadLimit() async {
+    final saved = (await JsonStore(_settings).read())?['limit'];
+    if (saved is int && saved > 0) limit = saved;
+  }
 
   /// Поиск и загрузка работают только там, где есть импорт (macOS, Windows).
   OnlineLoader? loader;
 
   /// Треки, которые сейчас играют без загрузки.
   final cached = ValueNotifier<Set<String>>(const {});
+
+  /// Треки, для которых в этом сеансе не нашлось записи, и причина.
+  final missing = ValueNotifier<Map<String, OnlineUnavailable>>(const {});
   final _active = <String, ({MusicProcess worker, Future<void> done})>{};
 
   File file(MusicTrack track) => File(p.join(directory.path, track.filename));
@@ -50,10 +69,12 @@ class OnlineAudio {
     });
   }
 
+  void cancel(String id) => _active.remove(id)?.worker.cancel();
+
   /// Быстрое переключение треков не должно копить фоновые загрузки.
   void keepOnly(Set<String> ids) {
     for (final id in _active.keys.where((id) => !ids.contains(id)).toList()) {
-      _active.remove(id)!.worker.cancel();
+      cancel(id);
     }
   }
 
@@ -67,13 +88,60 @@ class OnlineAudio {
     await directory.create(recursive: true);
     final draft = File('${target.path}.${const Uuid().v4()}.part');
     try {
-      await load(track, draft, worker);
+      try {
+        await load(track, draft, worker);
+      } on OnlineUnavailable catch (error) {
+        // Отменённая загрузка искала прежнюю запись: её итог уже не нужен.
+        worker.check();
+        missing.value = {...missing.value, track.id: error};
+        rethrow;
+      }
       worker.check();
-      await draft.rename(target.path);
+      // Синхронно, чтобы отмена не успела встать между проверкой и записью.
+      draft.renameSync(target.path);
     } finally {
       if (await draft.exists()) await draft.delete();
     }
+    if (missing.value.containsKey(track.id)) {
+      missing.value = {...missing.value}..remove(track.id);
+    }
     await prune(keep: target.path);
+  }
+
+  /// Скачанному треку временная копия больше не нужна.
+  Future<void> remove(MusicTrack track) async {
+    try {
+      await file(track).delete();
+    } on FileSystemException {
+      // Файла нет или он занят: его уберёт обычная очистка.
+    }
+    await prune();
+  }
+
+  /// Под тем же ID теперь другая запись: прежние звук, загрузка и отметка
+  /// о неудаче к ней не относятся.
+  Future<void> reset(MusicTrack track) async {
+    cancel(track.id);
+    missing.value = {...missing.value}..remove(track.id);
+    await remove(track);
+  }
+
+  /// Прежняя запись [track] не подошла: берёт готовую у [found], если она есть.
+  Future<void> adopt(MusicTrack track, Iterable<MusicTrack> found) async {
+    cancel(track.id);
+    for (final other in found.where((t) => t.id != track.id)) {
+      try {
+        if (await file(track).exists()) await file(track).delete();
+        if (await file(other).exists()) {
+          await file(other).rename(file(track).path);
+          break;
+        }
+      } on FileSystemException {
+        // Windows не отдаёт играющий файл: запись загрузится заново.
+      }
+    }
+    missing.value = {...missing.value}..remove(track.id);
+    await prune();
   }
 
   /// Удаляет давние записи сверх лимита и обновляет [cached].

@@ -138,14 +138,20 @@ class DesktopMenuItem<T> extends PopupMenuItem<T> {
     IconData? icon,
     bool destructive = false,
     bool selected = false,
+    super.enabled,
+    String? tooltip,
   }) : super(
          height: 34,
          padding: const EdgeInsets.symmetric(horizontal: 10),
-         child: _DesktopMenuLabel(
-           label: label,
-           icon: icon,
-           destructive: destructive,
-           selected: selected,
+         child: Tooltip(
+           message: tooltip ?? '',
+           child: _DesktopMenuLabel(
+             label: label,
+             icon: icon,
+             destructive: destructive,
+             selected: selected,
+             enabled: enabled,
+           ),
          ),
        );
 }
@@ -156,9 +162,11 @@ class _DesktopMenuLabel extends StatelessWidget {
     this.icon,
     this.destructive = false,
     this.selected = false,
+    this.enabled = true,
   });
 
   final String label;
+  final bool enabled;
   final IconData? icon;
   final bool destructive;
   final bool selected;
@@ -166,7 +174,9 @@ class _DesktopMenuLabel extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final color = destructive ? scheme.error : scheme.onSurface;
+    final color = (destructive ? scheme.error : scheme.onSurface).withValues(
+      alpha: enabled ? 1 : 0.38,
+    );
     return Row(
       children: [
         if (icon != null) ...[
@@ -740,6 +750,10 @@ class ConfirmDialog extends StatelessWidget {
     ],
   );
 }
+
+String sizeLabel(int bytes) => bytes < 1024 * 1024 * 1024
+    ? '${(bytes / (1024 * 1024)).round()} МБ'
+    : '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(1).replaceFirst('.0', '').replaceFirst('.', ',')} ГБ';
 
 String timeLabel(double seconds) {
   final value = seconds.isFinite ? seconds.floor().clamp(0, 8640000) : 0;

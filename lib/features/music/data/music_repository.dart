@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
 import 'package:crypto/crypto.dart';
 import 'package:flutter/foundation.dart' show listEquals;
@@ -38,6 +39,11 @@ class MusicRepository {
     await cleanTrash();
     await PartialAudio(directory).prune();
     await PartialAudio.playlists(directory).prune();
+    try {
+      await online.loadLimit();
+    } catch (_) {
+      // Повреждённая настройка кэша не мешает открыть медиатеку.
+    }
     try {
       await online.prune();
     } on FileSystemException {
@@ -84,15 +90,22 @@ class MusicRepository {
     }
   }
 
-  Future<void> commit(MusicLibrary next) async {
+  Future<void> commit(
+    MusicLibrary next, {
+    Set<String> replaced = const {},
+  }) async {
     await initialize();
-    if (listEquals(library.tracks, next.tracks) &&
+    if (replaced.isEmpty &&
+        listEquals(library.tracks, next.tracks) &&
         listEquals(library.playlists, next.playlists)) {
       await database.save(next, library);
       library = next;
       return;
     }
-    await commitVersions(next, versions.changed(library, next));
+    await commitVersions(
+      next,
+      versions.changed(library, next, replaced: replaced),
+    );
   }
 
   Future<void> commitVersions(
@@ -111,6 +124,13 @@ class MusicRepository {
   }
 
   String pathFor(MusicTrack track) => p.join(directory.path, track.filename);
+
+  /// Сохранённые треки, файлов которых нет, например после частичного
+  /// восстановления копии.
+  Future<Set<String>> lostFiles() async => {
+    for (final track in library.tracks)
+      if (!track.online && !await File(pathFor(track)).exists()) track.id,
+  };
 
   /// Файл для плеера: онлайн-трек лежит в кэше, а не в медиатеке.
   String audioPath(MusicTrack track) =>
@@ -260,6 +280,23 @@ class MusicRepository {
       await probe.dispose();
       if (await temporary.exists()) await temporary.delete();
     }
+  }
+
+  /// Байты на диске: временный кэш и сохранённые файлы треков.
+  Future<({int cache, int saved})> usage() async {
+    var cache = 0, saved = 0;
+    if (await online.directory.exists()) {
+      await for (final entry in online.directory.list(followLinks: false)) {
+        if (entry is File) cache += max(0, (await entry.stat()).size);
+      }
+    }
+    for (final track in library.tracks) {
+      // Для отсутствующего файла stat возвращает размер -1.
+      if (!track.online) {
+        saved += max(0, (await File(pathFor(track)).stat()).size);
+      }
+    }
+    return (cache: cache, saved: saved);
   }
 
   Directory get trash => Directory(p.join(directory.path, '.trash'));

@@ -355,8 +355,26 @@ bool soundcloudPreviewOnly(Map<String, dynamic> track) {
           );
 }
 
+/// Название без «(from …)» и «(feat. …)»: их редко повторяют в самих записях.
+String searchTitle(String title) {
+  final short = title
+      .replaceAll(
+        RegExp(
+          r'\s*[(\[](?:from|feat\.?|ft\.?|with)\s[^)\]]*[)\]]',
+          caseSensitive: false,
+        ),
+        '',
+      )
+      .replaceAll(
+        RegExp(r'\s+-\s+from\s.*?(?=\s+-\s|$)', caseSensitive: false),
+        '',
+      )
+      .trim();
+  return short.isEmpty ? title : short;
+}
+
 bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
-  final title = _matchWords(song['name'] as String);
+  final title = _matchWords(searchTitle(song['name'] as String));
   final artist = _matchWords(metadataArtistNames(song).join(' '));
   final candidateTitle = _matchWords('${candidate['title'] ?? ''}');
   final found = _matchWords(
@@ -432,8 +450,8 @@ List<Map<String, dynamic>> rankedSpotifyMatches(
 
   int titleRank(Map<String, dynamic> row) =>
       same(
-        _matchWords(trackDetails(row).title),
-        _matchWords(song['name'] as String),
+        _matchWords(searchTitle(trackDetails(row).title)),
+        _matchWords(searchTitle(song['name'] as String)),
       )
       ? 1
       : 0;
