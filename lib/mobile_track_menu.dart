@@ -6,8 +6,9 @@ enum _TrackAction { create, up, down, remove, delete }
 /// Лист трека: короткие действия и все плейлисты сеткой обложек.
 Future<_TrackAction?> _showTrackMenu(
   BuildContext context,
-  MusicTrack track, {
-  required List<_TrackAction> actions,
+  MusicTrack track,
+  String playlist, {
+  required bool sortable,
 }) {
   final music = context.read<MusicCubit>();
   return showModalBottomSheet<_TrackAction>(
@@ -15,7 +16,12 @@ Future<_TrackAction?> _showTrackMenu(
     showDragHandle: true,
     isScrollControlled: true,
     useSafeArea: true,
-    builder: (_) => _TrackMenu(music: music, track: track, actions: actions),
+    builder: (_) => _TrackMenu(
+      music: music,
+      track: track,
+      playlist: playlist,
+      sortable: sortable,
+    ),
   );
 }
 
@@ -23,11 +29,28 @@ class _TrackMenu extends StatelessWidget {
   const _TrackMenu({
     required this.music,
     required this.track,
-    required this.actions,
+    required this.playlist,
+    required this.sortable,
   });
   final MusicCubit music;
   final MusicTrack track;
-  final List<_TrackAction> actions;
+
+  /// Открытый список: отметка в сетке меняет в нём и место трека, и действия.
+  final String playlist;
+  final bool sortable;
+
+  List<_TrackAction> _actions(MusicLibrary library) {
+    final ids = library.isSavedPlaylist(playlist)
+        ? library.playlist(playlist)!.trackIDs
+        : const <String>[];
+    final index = ids.indexOf(track.id);
+    return [
+      if (sortable && index > 0) _TrackAction.up,
+      if (sortable && index >= 0 && index < ids.length - 1) _TrackAction.down,
+      if (index >= 0) _TrackAction.remove,
+      _TrackAction.delete,
+    ];
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -71,38 +94,42 @@ class _TrackMenu extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
-            Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final action in actions)
-                  FilledButton.tonalIcon(
-                    onPressed: () => Navigator.pop(context, action),
-                    icon: Icon(switch (action) {
-                      _TrackAction.up => Icons.arrow_upward,
-                      _TrackAction.down => Icons.arrow_downward,
-                      _TrackAction.remove => Icons.playlist_remove,
-                      _TrackAction.delete => Icons.delete_outline,
-                      _TrackAction.create => Icons.add,
-                    }, size: 18),
-                    label: Text(switch (action) {
-                      _TrackAction.up => context.text('Выше', 'Move up'),
-                      _TrackAction.down => context.text('Ниже', 'Move down'),
-                      _TrackAction.remove => context.text(
-                        'Убрать из плейлиста',
-                        'Remove from playlist',
-                      ),
-                      _TrackAction.delete => context.text(
-                        'В корзину',
-                        'Move to trash',
-                      ),
-                      _TrackAction.create => context.text(
-                        'Новый плейлист',
-                        'New playlist',
-                      ),
-                    }),
-                  ),
-              ],
+            BlocSelector<MusicCubit, MusicState, MusicLibrary>(
+              bloc: music,
+              selector: (state) => state.library,
+              builder: (context, library) => Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final action in _actions(library))
+                    FilledButton.tonalIcon(
+                      onPressed: () => Navigator.pop(context, action),
+                      icon: Icon(switch (action) {
+                        _TrackAction.up => Icons.arrow_upward,
+                        _TrackAction.down => Icons.arrow_downward,
+                        _TrackAction.remove => Icons.playlist_remove,
+                        _TrackAction.delete => Icons.delete_outline,
+                        _TrackAction.create => Icons.add,
+                      }, size: 18),
+                      label: Text(switch (action) {
+                        _TrackAction.up => context.text('Выше', 'Move up'),
+                        _TrackAction.down => context.text('Ниже', 'Move down'),
+                        _TrackAction.remove => context.text(
+                          'Убрать из плейлиста',
+                          'Remove from playlist',
+                        ),
+                        _TrackAction.delete => context.text(
+                          'В корзину',
+                          'Move to trash',
+                        ),
+                        _TrackAction.create => context.text(
+                          'Новый плейлист',
+                          'New playlist',
+                        ),
+                      }),
+                    ),
+                ],
+              ),
             ),
             const SizedBox(height: 24),
             Text(

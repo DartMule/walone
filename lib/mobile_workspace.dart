@@ -486,22 +486,15 @@ class _LibraryState extends State<_Library> {
 
   Future<void> _trackMenu(
     MusicTrack track,
-    String playlist,
-    int index, {
+    String playlist, {
     required bool sortable,
-    required int count,
   }) async {
     final music = context.read<MusicCubit>();
-    final before = music.state.library.playlist(playlist);
     final action = await _showTrackMenu(
       context,
       track,
-      actions: [
-        if (sortable && index > 0) _TrackAction.up,
-        if (sortable && index < count - 1) _TrackAction.down,
-        if (music.state.library.isSavedPlaylist(playlist)) _TrackAction.remove,
-        _TrackAction.delete,
-      ],
+      playlist,
+      sortable: sortable,
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -549,8 +542,13 @@ class _LibraryState extends State<_Library> {
           await music.removeTracks({track.id});
         }
       case _TrackAction.up || _TrackAction.down:
-        // Пока лист открыт, порядок мог измениться.
-        if (!identical(before, music.state.library.playlist(playlist))) return;
+        // Пока лист был открыт, порядок мог измениться.
+        final index =
+            music.state.library
+                .playlist(playlist)
+                ?.trackIDs
+                .indexOf(track.id) ??
+            -1;
         await music.reorder(
           playlist,
           index,
@@ -880,13 +878,8 @@ class _LibraryState extends State<_Library> {
         }
         final track = tracks[i];
         final current = selected == track.id;
-        void menu() => _trackMenu(
-          track,
-          playlist,
-          i,
-          sortable: saved && query.isEmpty,
-          count: tracks.length,
-        );
+        void menu() =>
+            _trackMenu(track, playlist, sortable: saved && query.isEmpty);
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: ListTile(

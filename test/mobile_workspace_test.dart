@@ -437,6 +437,29 @@ void main() {
     ScaffoldMessenger.of(tester.element(find.byType(NavigationRail)))
         .clearSnackBars();
     await tester.pumpAndSettle();
+    // Отметка текущего плейлиста переставляет трек: действия листа следуют
+    // за его новым местом.
+    await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Новый список'));
+    await saved(() => session.music.state.library.selectedID == list);
+    List<String> order() =>
+        session.music.state.library.playlist(list)!.trackIDs;
+    final [top, bottom] = order();
+    await tester.tap(find.byTooltip('Действия с треком').first);
+    await tester.pumpAndSettle();
+    expect(find.text('Ниже'), findsOneWidget);
+    expect(find.text('Выше'), findsNothing);
+    await tester.tap(key);
+    await saved(() => !order().contains(top));
+    expect(find.text('Убрать из плейлиста'), findsNothing);
+    await tester.tap(key);
+    await saved(() => order().last == top);
+    expect(find.text('Ниже'), findsNothing);
+    await tester.tap(find.text('Выше'));
+    await saved(() => order().first == top);
+    expect(order(), [top, bottom]);
+    await tester.pumpAndSettle();
     // Плейлист, созданный с вкладки «Исполнители», открывается сразу.
     await tester.tap(find.text('Исполнители'));
     await tester.pumpAndSettle();
