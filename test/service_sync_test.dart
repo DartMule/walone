@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -135,6 +136,14 @@ class FakeVkLibrary extends VkLibrary {
     return address;
   }
 }
+
+final _node = () {
+  try {
+    return Process.runSync('node', ['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}();
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -404,6 +413,28 @@ void main() {
     expect(await late, isNull);
     expect(page.starts, 1);
   });
+
+  test('Запоздалый ответ страницы не попадает в следующий запрос', () async {
+    String later(String value, int ms) =>
+        "new Promise(done => setTimeout(() => done('$value'), $ms))";
+    final script =
+        '''
+globalThis.window = globalThis;
+const poll = () => eval(${jsonEncode(WebLibrary.poll)});
+${WebLibrary.request(later('A', 60))}
+setTimeout(() => {
+  ${WebLibrary.request(later('B', 120))}
+  setTimeout(() => console.log(poll()), 60);
+  setTimeout(() => console.log(poll()), 200);
+}, 10);
+''';
+    final result = await Process.run('node', ['-e', script]);
+    expect(result.stderr, isEmpty);
+    expect((result.stdout as String).trim().split('\n'), [
+      'null',
+      '{"value":"B"}',
+    ]);
+  }, skip: _node ? false : 'Нужен Node.js');
 
   test('VK: успешный ответ страницы без reason читается', () async {
     const uri = 'vk:playlist:_all';

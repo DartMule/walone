@@ -161,24 +161,26 @@ abstract class WebLibrary {
   static List<Map<String, dynamic>> rows(Object? value) =>
       (value as List<dynamic>).whereType<Map<String, dynamic>>().toList();
 
+  /// Ответ пишется в объект своего запроса: запоздалый ответ прежнего уже
+  /// никто не прочитает.
+  static String request(String expression) =>
+      '(() => { const slot = window.__waloneResult = {}; ($expression).then('
+      'value => { slot.done = {value}; }, '
+      'error => { slot.done = {error: String(error?.message)}; }); })(); null;';
+  static const poll = 'JSON.stringify(window.__waloneResult?.done ?? null)';
+
   /// Выполняет асинхронное выражение на странице и ждёт его результата.
   /// [check] прерывает ожидание, если ответ уже не нужен.
   Future<Object?> read(String expression, {void Function()? check}) async {
     final view = _view;
     if (view == null) throw StateError('Окно $service закрыто');
-    await view.evaluateJavaScript(
-      'window.__waloneResult = null; ($expression).then('
-      'value => window.__waloneResult = {value}, '
-      'error => window.__waloneResult = {error: String(error?.message)}); null;',
-    );
+    await view.evaluateJavaScript(request(expression));
     final deadline = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       check?.call();
       if (!identical(_view, view)) throw StateError('Окно $service закрыто');
-      final result = _decode(
-        await view.evaluateJavaScript('JSON.stringify(window.__waloneResult)'),
-      );
+      final result = _decode(await view.evaluateJavaScript(poll));
       if (result is! Map<String, dynamic>) continue;
       if (result['value'] case final value?) return value;
       throw switch (result['error']) {
