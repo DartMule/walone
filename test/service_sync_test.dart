@@ -646,6 +646,58 @@ setTimeout(() => {
       },
     );
 
+    test('отключённый список одного аккаунта VK не отключает другой', () async {
+      Map<String, dynamic> song(String id, String name) => {
+        'id': id,
+        'name': 'Песня $name',
+        'artist': 'Автор',
+        'duration': 100,
+      };
+      Future<void> account(String owner, List<Map<String, dynamic>> songs) {
+        web
+          ..owner = owner
+          ..mine = songs;
+        return vk.connect();
+      }
+
+      bool enabled() =>
+          vk.state.lists.firstWhere((l) => l.uri == web.likedURI).enabled;
+      final first = [song('1_1', 'x')], second = [song('2_1', 'z')];
+      await account('1', first);
+      await music.deletePlaylist('vk:playlist:1_all');
+      // Обновление по таймеру успевает раньше выхода из аккаунта.
+      await vk.sync();
+      expect(enabled(), isFalse);
+      await vk.signOut();
+      await account('2', second);
+      expect(titles('vk:playlist:2_all'), ['z']);
+      expect(enabled(), isTrue);
+
+      // Второе обновление не забывает, что первый свой список удалил.
+      await vk.sync();
+      await vk.signOut();
+      await account('1', first);
+      expect(library().playlist('vk:playlist:1_all'), isNull);
+      expect(enabled(), isFalse);
+      await vk.signOut();
+      await account('2', second);
+      expect(enabled(), isTrue);
+
+      // Снятая вручную отметка тоже своя у каждого аккаунта.
+      await vk.setEnabled(web.likedURI, false);
+      await vk.signOut();
+      await account('3', [song('3_1', 'w')]);
+      expect(titles('vk:playlist:3_all'), ['w']);
+      await vk.signOut();
+      await account('2', second);
+      expect(enabled(), isFalse);
+
+      await vk.removeAll();
+      await vk.signOut();
+      await account('4', [song('4_1', 'v')]);
+      expect(titles('vk:playlist:4_all'), ['v']);
+    });
+
     test('замена записи не отбирает песню у VK', () async {
       await sync.connect();
       await vk.connect();
