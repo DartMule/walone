@@ -28,4 +28,19 @@ void main() {
       expect(tags.difference(allowed), isEmpty, reason: file.path);
     }
   });
+
+  // Сжатие релиза не видит обращений по имени: без значка Android закрывает
+  // приложение при первом же звуке.
+  test('Значки, которые берутся по имени, защищены от сжатия', () {
+    final keep = File('android/app/src/main/res/raw/keep.xml')
+        .readAsStringSync();
+    final handler = File('lib/mobile_audio_handler.dart').readAsStringSync();
+    final icons = RegExp(r"'drawable/(\w+)'").allMatches(handler);
+    expect(icons, isNotEmpty);
+    for (final icon in icons) {
+      expect(keep, contains('@drawable/${icon[1]}'));
+    }
+    // Кнопки уведомления плагин audio_service тоже ищет по имени.
+    expect(keep, contains('@drawable/audio_service_*'));
+  });
 }
