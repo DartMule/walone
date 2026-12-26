@@ -468,6 +468,9 @@ bool _notesClash(String a, String b) {
 
 typedef Recording = ({String title, List<String> artists, double duration});
 
+Recording recordingOf(MusicTrack track) =>
+    (title: track.title, artists: track.artists, duration: track.duration);
+
 /// Одна и та же запись. Внутри одного сервиса ([sameService]) у него уже две
 /// разные строки, поэтому там нужны все те же исполнители и та же длина.
 /// Лучше оставить дубль, чем слить две разные песни.
@@ -494,10 +497,12 @@ Set<String> _services(MusicTrack track) => {
 
 /// Пары «оставить — убрать». Убирается только онлайн-трек; остаётся скачанный
 /// файл, затем VK (играет прямо из VK), затем тот, что раньше в медиатеке.
-/// [lost] — записи без файла: их не трогаем.
+/// [lost] — записи без файла: их не трогаем. [copies] — что уже слито с треком:
+/// его копии тоже должны быть той же записью.
 List<({MusicTrack keep, MusicTrack drop})> duplicateTracks(
   Iterable<MusicTrack> tracks, {
   Set<String> lost = const {},
+  Map<String, Recording> Function(String trackID)? copies,
 }) {
   int rank(MusicTrack t) => !t.online
       ? 0
@@ -508,11 +513,21 @@ List<({MusicTrack keep, MusicTrack drop})> duplicateTracks(
   final pairs = <({MusicTrack keep, MusicTrack drop})>[];
   // Копия должна совпасть со всеми, кто уже слился с тем же треком.
   final merged = <String, List<MusicTrack>>{};
-  bool same(MusicTrack a, MusicTrack b) => sameRecording(
-    (title: a.title, artists: a.artists, duration: a.duration),
-    (title: b.title, artists: b.artists, duration: b.duration),
-    sameService: _services(a).any(_services(b).contains),
-  );
+  List<(Set<String>, Recording)> recordings(MusicTrack track) => [
+    (_services(track), recordingOf(track)),
+    for (final MapEntry(:key, :value)
+        in (copies?.call(track.id) ?? const <String, Recording>{}).entries)
+      ({key.split(':').first}, value),
+  ];
+  bool same(MusicTrack a, MusicTrack b) {
+    final second = recordings(b);
+    return recordings(a).every(
+      (x) => second.every(
+        (y) => sameRecording(x.$2, y.$2, sameService: x.$1.any(y.$1.contains)),
+      ),
+    );
+  }
+
   final usable = tracks.where((t) => !lost.contains(t.id)).toList();
   for (var i = 0; i < 3; i++) {
     for (final track in usable.where((t) => rank(t) == i)) {

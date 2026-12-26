@@ -212,6 +212,9 @@ void main() {
     });
     Future<void> restart() async {
       await sync.close();
+      await music.repository.copies.load({
+        for (final track in library().tracks) track.id,
+      });
       sync = create();
       await sync.initialize();
     }
@@ -223,6 +226,22 @@ void main() {
       spotify.content[liked] = ['a', 'b', 'c'];
       await sync.sync();
       expect(names(), ['Theme', 'Theme (from B)']);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('в разных плейлистах одного CSV', () async {
+      final csv = File(p.join(root.path, 'list.csv'));
+      String row(String id, String name, String list) =>
+          'spotify:track:${id * 22},$name,Автор,200000,$list\n';
+      await csv.writeAsString(
+        'Track URI,Track Name,Artist Name(s),Track Duration (ms),Playlist\n'
+        '${row('a', 'Theme', 'Первый')}${row('b', 'Theme (from A)', 'Первый')}'
+        '${row('c', 'Theme (from B)', 'Второй')}',
+      );
+      await importer.importTrackList(csv.path);
+      expect(importer.state.error, isNull);
+      expect(names(), ['Theme', 'Theme (from B)']);
+      expect(await music.findDuplicates(), isEmpty);
     });
 
     test('в другом плейлисте после перезапуска', () async {
@@ -244,18 +263,10 @@ void main() {
       expect(names(), ['Theme', 'Theme (from B)']);
     });
 
-    test('история прежней версии без вариантов', () async {
+    test('медиатека прежней версии без памяти о копиях', () async {
       spotify.content[liked] = ['a', 'b'];
       await sync.connect();
-      await sync.close();
-      final file = File(p.join(root.path, 'spotify.json'));
-      final row = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      for (final list in row['lists'] as List<dynamic>) {
-        expect((list as Map<String, dynamic>).remove('variants'), isNotNull);
-      }
-      await file.writeAsString(jsonEncode(row));
-      sync = create();
-      await sync.initialize();
+      await music.repository.copies.load({});
       spotify.content[liked] = ['a', 'b', 'c'];
       await sync.sync();
       expect(names(), ['Theme', 'Theme (from B)']);
@@ -624,6 +635,30 @@ setTimeout(() => {
       expect(library().tracks, hasLength(2));
       await sync.removeAll();
       expect(library().tracks, isEmpty);
+    });
+
+    test('после удаления VK его копия помнит, с чем слита', () async {
+      web.mine = [
+        {'id': '1_1', 'name': 'Theme', 'artist': 'Автор', 'duration': 200},
+      ];
+      await vk.connect();
+      spotify
+        ..names.addAll({'b': 'Theme (from A)', 'c': 'Theme (from B)'})
+        ..content[liked] = ['b'];
+      await sync.connect();
+      expect(
+        library().tracks.where((t) => t.title.startsWith('Theme')),
+        hasLength(1),
+      );
+      await vk.removeAll();
+      spotify.content[liked] = ['b', 'c'];
+      await sync.sync();
+      expect(sync.state.error, isNull);
+      expect(library().tracks.map((t) => t.title).toSet(), {
+        'Theme',
+        'Theme (from B)',
+      });
+      expect(await music.findDuplicates(), isEmpty);
     });
 
     test('после объединения дублей удаление VK не трогает Spotify', () async {

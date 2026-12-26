@@ -21,7 +21,6 @@ class SyncList {
     this.owner,
     this.seen = const {},
     this.shared = const {},
-    this.variants = const {},
   });
   final String uri;
   final String name;
@@ -40,10 +39,6 @@ class SyncList {
   /// ID в этом сервисе и ID трека Walone.
   final Map<String, String> shared;
 
-  /// Копии, слитые с другим треком: ID в этом сервисе, ID трека Walone
-  /// и исходное написание. По нему «from B» не сольётся с прежней «from A».
-  final Map<String, Map<String, dynamic>> variants;
-
   factory SyncList.fromJson(Map<String, dynamic> row) => SyncList(
     uri: row['uri'] as String,
     name: row['name'] as String,
@@ -52,7 +47,6 @@ class SyncList {
     owner: row['owner'] as String?,
     seen: (row['seen'] as List<dynamic>).cast<String>().toSet(),
     shared: (row['shared'] as Map<String, dynamic>? ?? const {}).cast(),
-    variants: (row['variants'] as Map<String, dynamic>? ?? const {}).cast(),
   );
   SyncList copyWith({
     String? uri,
@@ -62,7 +56,6 @@ class SyncList {
     String? owner,
     Set<String>? seen,
     Map<String, String>? shared,
-    Map<String, Map<String, dynamic>>? variants,
   }) => SyncList(
     uri: uri ?? this.uri,
     name: name ?? this.name,
@@ -71,7 +64,6 @@ class SyncList {
     owner: owner ?? this.owner,
     seen: seen ?? this.seen,
     shared: shared ?? this.shared,
-    variants: variants ?? this.variants,
   );
   Map<String, dynamic> toJson() => {
     'uri': uri,
@@ -81,7 +73,6 @@ class SyncList {
     if (owner != null) 'owner': owner,
     'seen': seen.toList(),
     if (shared.isNotEmpty) 'shared': shared,
-    if (variants.isNotEmpty) 'variants': variants,
   };
 }
 
@@ -129,9 +120,6 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   LibrarySync(this.importer, this.session, this.store)
     : super(const LibrarySyncState()) {
     importer.claims[session.service] = _claims;
-    importer.variants[session.service.toLowerCase()] = () => [
-      for (final list in state.lists) ...list.variants.entries,
-    ];
     importer.music.onMerged.add(_merged);
   }
   final ImportCubit importer;
@@ -362,26 +350,11 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     };
     final source = service.toLowerCase();
     var find = await importer.songFinder(source);
-    Map<String, Map<String, dynamic>> variants(Set<String> seen) => {
-      ...list.variants,
+    // Прежние версии слитых копий не запоминали: берём их из сервиса.
+    await importer.rememberCopies(source, [
       for (final MapEntry(key: id, value: song) in songs.entries)
-        if (seen.contains(id))
-          if (find(song) case final track?
-              when !track.sourceIDs.contains('$source:$id') &&
-                  !track.sourceIDs.contains('online:$source:$id'))
-            id: {...song, 'track': track.id},
-    };
-    // История прошлых версий вариантов не хранит: берём их из сервиса.
-    list = list.copyWith(variants: variants(list.seen));
-    _emit(
-      state.copyWith(
-        status: state.status,
-        lists: [
-          for (final other in state.lists)
-            if (other.uri == list.uri) list else other,
-        ],
-      ),
-    );
+        if (list.seen.contains(id)) song,
+    ], find);
     final fresh = [
       for (final MapEntry(key: id, value: song) in songs.entries)
         // Трек из другого списка, которого нет в медиатеке, удалён совсем.
@@ -408,7 +381,6 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         playlistID: fresh.isEmpty ? null : target,
         // Трек мог лишь на время пропасть из сервиса.
         seen: {...list.seen, ...songs.keys},
-        variants: variants(songs.keys.toSet()),
         shared: {
           ...list.shared,
           for (final MapEntry(key: id, value: song) in songs.entries)
@@ -482,18 +454,6 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
             pair.drop.sourceID!.startsWith(prefix))
           pair.drop.sourceID!.substring(prefix.length): pair.keep.id,
     };
-    // У оставшегося трека название тоже могло смениться на более короткое.
-    final variants = {
-      for (final pair in pairs)
-        for (final track in [pair.keep, pair.drop])
-          if (track.sourceID?.startsWith(prefix) ?? false)
-            track.sourceID!.substring(prefix.length): {
-              'name': track.title,
-              'artists': track.artists,
-              'duration': track.duration,
-              'track': pair.keep.id,
-            },
-    };
     emit(
       state.copyWith(
         status: state.status,
@@ -506,18 +466,6 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
                   key: keep[value] ?? value,
                 for (final MapEntry(:key, :value) in own.entries)
                   if (list.seen.contains(key)) key: value,
-              },
-              variants: {
-                for (final MapEntry(:key, :value) in list.variants.entries)
-                  key: {
-                    ...value,
-                    'track': keep[value['track']] ?? value['track'],
-                  },
-                for (final MapEntry(:key, :value) in variants.entries)
-                  // Самое первое написание точнее нынешнего названия.
-                  if (list.seen.contains(key) &&
-                      !list.variants.containsKey(key))
-                    key: value,
               },
             ),
         ],
@@ -664,7 +612,6 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
 
   @override
   Future<void> close() async {
-    importer.variants.remove(session.service.toLowerCase());
     importer.music.onMerged.remove(_merged);
     _timer?.cancel();
     cancel();
