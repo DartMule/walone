@@ -332,10 +332,13 @@ void main() {
     });
 
     /// Приходят ли две песни отдельными треками после [songs].
-    Future<void> add(List<Map<String, dynamic>> songs) async {
+    Future<void> add(
+      List<Map<String, dynamic>> songs, {
+      String service = 'Spotify',
+    }) async {
       await importer.addSynced(
         songs,
-        service: 'Spotify',
+        service: service,
         playlistID: 'online:tracks',
         name: 'Любимые',
         onTop: false,
@@ -397,6 +400,29 @@ void main() {
       expect(titles(), ['Other']);
       expect(await music.findDuplicates(), isEmpty);
     });
+
+    for (final service in ['Spotify', 'VK']) {
+      test('Копия из $service не мешает узнать точный дубль замены', () async {
+        await add([song('1_1', 'Theme')]);
+        await add([song('1_2', 'Theme')], service: service);
+        expect(titles(), ['Theme']);
+        const artists = ['Автор', 'Гость'];
+        await music.replaceOnline(
+          library().tracks.single.id,
+          MusicTrack.online(
+            key: 'youtube:x',
+            title: 'Theme',
+            artists: artists,
+            duration: 200,
+          ),
+        );
+        await add([
+          {...song('1_3', 'Theme'), 'artists': artists},
+        ], service: service);
+        expect(titles(), ['Theme']);
+        expect(await music.findDuplicates(), isEmpty);
+      });
+    }
 
     test('Память уходит вместе с удалённым треком', () async {
       await add([song('a', 'Theme'), song('b', 'Theme (from A)')]);
