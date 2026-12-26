@@ -153,36 +153,43 @@ class _StatsState extends State<_Stats> {
           builder: (context, box) {
             const gap = 6.0;
             // На планшете календарь не растягивается во весь экран.
-            final size = (min(box.maxWidth, 480) - gap * 6) / 7 - 0.01;
+            final width = min(box.maxWidth, 480.0);
+            final size = (width - gap * 6) / 7 - 0.01;
             final first = local.firstDayOfWeekIndex;
-            return Wrap(
-              spacing: gap,
-              runSpacing: gap,
-              children: [
-                for (var i = 0; i < 7; i++)
-                  SizedBox(
-                    width: size,
-                    child: Text(
-                      local.narrowWeekdays[(first + i) % 7],
-                      textAlign: TextAlign.center,
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ),
-                for (var i = 0; i < (month.weekday - first) % 7; i++)
-                  SizedBox.square(dimension: size),
-                for (var day = 1; day <= count; day++)
-                  _DayKey(
-                    day: day,
-                    size: size,
-                    share: share(
-                      dayKey(DateTime(month.year, month.month, day)),
-                    ),
-                    future: _back == 0 && day > stats.now.day,
-                    label:
-                        '${local.formatMediumDate(DateTime(month.year, month.month, day))}, '
-                        '${_hours(spent(day))}',
-                  ),
-              ],
+            return Align(
+              alignment: Alignment.centerLeft,
+              child: SizedBox(
+                width: width,
+                child: Wrap(
+                  spacing: gap,
+                  runSpacing: gap,
+                  children: [
+                    for (var i = 0; i < 7; i++)
+                      SizedBox(
+                        width: size,
+                        child: Text(
+                          local.narrowWeekdays[(first + i) % 7],
+                          textAlign: TextAlign.center,
+                          style: theme.textTheme.bodySmall,
+                        ),
+                      ),
+                    for (var i = 0; i < (month.weekday - first) % 7; i++)
+                      SizedBox.square(dimension: size),
+                    for (var day = 1; day <= count; day++)
+                      _DayKey(
+                        day: day,
+                        size: size,
+                        share: share(
+                          dayKey(DateTime(month.year, month.month, day)),
+                        ),
+                        future: _back == 0 && day > stats.now.day,
+                        label:
+                            '${local.formatMediumDate(DateTime(month.year, month.month, day))}, '
+                            '${_hours(spent(day))}',
+                      ),
+                  ],
+                ),
+              ),
             );
           },
         ),

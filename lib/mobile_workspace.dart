@@ -396,6 +396,23 @@ class _LibraryState extends State<_Library> {
   /// Открытая полка: 1 — плейлисты, 2 — исполнители, 0 — список треков.
   int _shelf = 0;
 
+  /// Шапка переезжает между списками вместе с полем поиска и его фокусом.
+  final _header = GlobalKey();
+
+  /// Возврат к полке закрывает и плейлист: меню не должно менять скрытый.
+  void _openShelf(int shelf) {
+    final music = context.read<MusicCubit>();
+    setState(() {
+      _search.clear();
+      _found = null;
+      _shelf = shelf;
+    });
+    if (!music.state.importing &&
+        music.state.library.selectedID != allMusicID) {
+      music.select(allMusicID);
+    }
+  }
+
   @override
   void dispose() {
     _search.dispose();
@@ -551,12 +568,12 @@ class _LibraryState extends State<_Library> {
                     context.text('Создать плейлист', 'Create playlist'),
                   ),
                 ),
-                if (saved)
+                if (saved && !shelf)
                   PopupMenuItem(
                     value: 'rename',
                     child: Text(context.text('Переименовать', 'Rename')),
                   ),
-                if (saved)
+                if (saved && !shelf)
                   PopupMenuItem(
                     value: 'delete',
                     child: Text(
@@ -651,8 +668,9 @@ class _LibraryState extends State<_Library> {
             emptySelectionAllowed: true,
             onSelectionChanged: (value) {
               final tab = value.firstOrNull ?? kind;
-              setState(() => _shelf = tab);
-              if (tab == 0 && kind > 0 && !busy) music.select(allMusicID);
+              if (tab > 0) return _openShelf(tab);
+              setState(() => _shelf = 0);
+              if (kind > 0 && !busy) music.select(allMusicID);
             },
           ),
         ),
@@ -663,7 +681,7 @@ class _LibraryState extends State<_Library> {
               if (kind > 0)
                 IconButton(
                   tooltip: context.text('Назад', 'Back'),
-                  onPressed: () => setState(() => _shelf = kind),
+                  onPressed: () => _openShelf(kind),
                   icon: const Icon(Icons.arrow_back),
                 ),
               Expanded(
@@ -870,6 +888,7 @@ class _LibraryState extends State<_Library> {
       },
     );
     final header = Padding(
+      key: _header,
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
       child: actions,
     );
@@ -937,7 +956,7 @@ class _LibraryState extends State<_Library> {
         if (query.isNotEmpty) {
           _clearSearch();
         } else {
-          setState(() => _shelf = kind);
+          _openShelf(kind);
         }
       },
       child: page,

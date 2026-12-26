@@ -325,7 +325,49 @@ void main() {
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsOneWidget);
+    // С полки скрытый плейлист уже не изменить.
+    await saved(() => session.music.state.library.selectedID == allMusicID);
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    expect(find.text('Создать плейлист'), findsOneWidget);
+    expect(find.text('Удалить плейлист'), findsNothing);
+    await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    // Телефон боком: поле сохраняет фокус, полка сбрасывает запрос.
+    tester.view.physicalSize = const Size(667, 375);
+    await tester.pumpAndSettle();
+    await tester.showKeyboard(find.byType(TextField));
+    tester.testTextInput.enterText('S');
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistShelf), findsNothing);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
+      isTrue,
+    );
+    await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistShelf), findsOneWidget);
+    expect(
+      tester.widget<EditableText>(find.byType(EditableText)).controller.text,
+      isEmpty,
+    );
+    tester.view.physicalSize = const Size(1024, 900);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Статистика'));
+    await tester.pumpAndSettle();
+    // Соседние недели стоят в одних колонках.
+    expect(
+      tester.getCenter(find.text('8')).dx,
+      moreOrLessEquals(tester.getCenter(find.text('1')).dx),
+    );
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Музыка').first);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Новый список'));
+    await saved(() => session.music.state.library.selectedID != allMusicID);
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsNothing);
     expect(find.text('Sunrise'), findsWidgets);

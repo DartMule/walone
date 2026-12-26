@@ -305,7 +305,8 @@ void main() {
     await controls.mediaItem.firstWhere((item) => item?.id != track.id);
     expect(controls.mediaItem.value!.artUri, isNull);
     expect(states.last['cover'], '');
-  });
+    // В системный плеер Windows обложка намеренно не передаётся.
+  }, skip: Platform.isWindows);
 
   test('Виджет управляет общей сессией и не публикует каждый тик', () async {
     expect(states.last['title'], '60');
