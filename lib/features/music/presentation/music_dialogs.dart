@@ -1027,3 +1027,68 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
     ],
   );
 }
+
+class DuplicatesDialog extends StatelessWidget {
+  const DuplicatesDialog({super.key, required this.pairs});
+  final List<({MusicTrack keep, MusicTrack drop})> pairs;
+
+  static String _line(MusicTrack track) {
+    final from = !track.online
+        ? 'файл'
+        : track.sourceID!.startsWith('online:vk:')
+        ? 'VK'
+        : track.sourceID!.startsWith('online:spotify:')
+        ? 'Spotify'
+        : 'онлайн';
+    return '${track.artist} — ${track.title} · $from';
+  }
+
+  @override
+  Widget build(BuildContext context) => WaloneDialog(
+    title: const Text('Объединить дубли'),
+    content: pairs.isEmpty
+        ? const Text('Дублей не найдено.')
+        : SizedBox(
+            width: 480,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Лишних копий: ${pairs.length}. В плейлистах их заменят '
+                  'оставшиеся треки, скачанные файлы не удаляются.',
+                ),
+                const SizedBox(height: 8),
+                Flexible(
+                  child: Material(
+                    type: MaterialType.transparency,
+                    child: ListView.builder(
+                      shrinkWrap: true,
+                      itemCount: pairs.length,
+                      itemBuilder: (_, i) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        title: Text(
+                          _line(mergedTrack(pairs[i].keep, pairs[i].drop)),
+                        ),
+                        subtitle: Text('убрать: ${_line(pairs[i].drop)}'),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+    actions: [
+      OutlinedButton(
+        onPressed: () => Navigator.pop(context, false),
+        child: Text(pairs.isEmpty ? 'Закрыть' : 'Отмена'),
+      ),
+      if (pairs.isNotEmpty)
+        FilledButton(
+          onPressed: () => Navigator.pop(context, true),
+          child: const Text('Объединить'),
+        ),
+    ],
+  );
+}

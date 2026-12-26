@@ -44,7 +44,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
   ThemeMode themeMode = ThemeMode.system;
   Color _manualAccentColor = WaloneDesign.defaultAccent;
   Color? _systemAccentColor;
-  bool useSystemAccentColor = true;
+  bool useSystemAccentColor = false;
   Color get accentColor => useSystemAccentColor
       ? _systemAccentColor ?? WaloneDesign.defaultAccent
       : _manualAccentColor;
@@ -111,7 +111,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
           throw const FormatException('Некорректные настройки интерфейса');
         }
         compactPlayer = (compact as bool?) ?? true;
-        useSystemAccentColor = (systemAccent as bool?) ?? true;
+        useSystemAccentColor = (systemAccent as bool?) ?? false;
         _manualAccentColor = accent == null
             ? WaloneDesign.defaultAccent
             : Color(accent as int);

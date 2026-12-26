@@ -88,9 +88,24 @@ void main() {
     expect(loaded, isNot(contains(hidden.title)));
   });
 
-  test('Источник определяется только по ключам Spotify и YouTube', () {
-    expect(TrackCovers.source(song)?.spotify, isTrue);
-    expect(TrackCovers.source(track('youtube:LZwkMkiY0bs'))?.spotify, isFalse);
+  test('Источник определяется только по ключам известных сервисов', () {
+    for (final (service, id) in [
+      ('spotify', '1WkjBfQwP7Y3o1h4OTqr4G'),
+      ('youtube', 'LZwkMkiY0bs'),
+      ('soundcloud', '123'),
+      ('vk', '-1_23'),
+    ]) {
+      final key = TrackCovers.source(track('$service:$id'));
+      expect((key?.service, key?.id), (service, id));
+    }
+    // Точная обложка Spotify важнее поиска похожей для VK.
+    expect(
+      TrackCovers.source(
+        track('vk:-1_23').withSources(['spotify:1WkjBfQwP7Y3o1h4OTqr4G']),
+      )?.service,
+      'spotify',
+    );
+    expect(TrackCovers.source(track('soundcloud:1/../2')), isNull);
     // Импорт по ссылке YouTube хранит в ключе и границы фрагмента.
     for (final range in ['0.0:4.0', '12.5:200', '0:10']) {
       final key = TrackCovers.source(track('youtube:LZwkMkiY0bs:$range'));

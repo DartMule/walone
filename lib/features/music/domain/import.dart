@@ -373,6 +373,200 @@ String searchTitle(String title) {
   return short.isEmpty ? title : short;
 }
 
+/// Запрос для поиска записи [song].
+String songQuery(Map<String, dynamic> song) =>
+    '${metadataArtistNames(song).join(' ')} ${searchTitle(song['name'] as String)}';
+
+/// Приписки, которые не меняют запись: участники, паблики, сайты, источник.
+final _harmlessNote = RegExp(
+  r'^(?:(?:feat\.?|ft\.?|featuring|with|from|music from|из|prod\.?)\s.*'
+  r'|рифмы и панчи|rhymes & punches|#?nr|nzk|студийная банда|animenewmusic'
+  r'|bonus track|explicit|official(?: music)?(?: audio| video)?|original mix'
+  r'|#(?!\s*\d).*'
+  r'|.*\b[\w-]+\.(?:com|net|org|ru|su)\b.*'
+  r'|.*\b(?:ost|soundtrack)\b.*|.*\s(?:op|ed))$',
+);
+
+/// Слова другой записи: приписка с любым из них остаётся частью названия.
+// ponytail: список слов; незнакомая приписка и так остаётся в названии.
+final _otherVersion = RegExp(
+  r'\b(?:re-?mix|rmx|mix|cover|live|acoustic|instrumental|sped|speed|slowed'
+  r'|nightcore|bass\w*|demo|version|ver|edit|reverb|minus|karaoke|parts?|pt'
+  r'|remaster\w*|extended|tv|piano|strings|orchestra\w*|intro|outro|reprise'
+  r'|alternat\w*|full|short|rus|eng|bootleg|flip|mashup|vocal|phonk)\b'
+  r'|ремикс|ремастер|кавер|концерт|акуст|минус|инструмент|ускорен|замедл'
+  r'|верси|караоке|демо|част|русск|пианино|фортепиано',
+);
+
+String _recordingText(String text) {
+  String drop(Match match) {
+    final note = match[1]!.trim();
+    final harmless =
+        note == 'original mix' ||
+        _harmlessNote.hasMatch(note) && !_otherVersion.hasMatch(note);
+    return harmless ? ' ' : match[0]!;
+  }
+
+  final lower = text.toLowerCase().replaceAll('ё', 'е');
+  final words = lower
+      .replaceAllMapped(RegExp(r'[(\[{【]([^()\[\]{}【】]*)[)\]}】]'), drop)
+      // То же без скобок: «… feat. X», «… - from Y». Просто «from» бывает и
+      // частью названия: «Greetings from Tokyo».
+      .replaceAllMapped(
+        RegExp(
+          r'\s(?:-\s+)?((?:(?:feat|ft|prod)\.|(?<=\s-\s+)from\s)[^-()\[\]]*)',
+        ),
+        drop,
+      )
+      .replaceAll(RegExp("['’`´]"), '')
+      .replaceAll(RegExp(r'[^\p{L}\p{M}\p{N}]+', unicode: true), ' ')
+      .trim();
+  return words.isEmpty ? lower.trim() : words;
+}
+
+Set<String> _recordingArtists(Iterable<String> names) => {
+  for (final name in names)
+    // VK пишет всех исполнителей одной строкой.
+    for (final part in name.split(
+      RegExp(r'\s*[,&;]\s*|\s+(?:feat\.?|ft\.?|featuring)\s+'),
+    ))
+      if (part.trim().isNotEmpty) _recordingText(part),
+};
+
+/// Название для сравнения записей. Скобки с одними именами исполнителей
+/// тоже приписка: «Song (A & B)».
+String recordingTitle(String title, Iterable<String> artists) {
+  final names = _recordingArtists(artists);
+  final short = title.replaceAllMapped(RegExp(r'[(\[]([^()\[\]]*)[)\]]'), (m) {
+    final inside = _recordingArtists([m[1]!]);
+    return inside.isNotEmpty && names.containsAll(inside) ? ' ' : m[0]!;
+  });
+  return _recordingText(short.trim().isEmpty ? title : short);
+}
+
+/// Участники и источники из приписок. Если они названы у обеих записей и не
+/// совпали, песни разные: «Theme (from A)» и «Theme (from B)».
+Set<String> _recordingNotes(String title) => {
+  for (final match in RegExp(
+    r'(?:^|[\s(\[{【])(feat\.?|ft\.?|featuring|with|from|из)\s+([^()\[\]{}【】]+)',
+  ).allMatches(title.toLowerCase().replaceAll('ё', 'е')))
+    '${switch (match[1]) {
+      'from' => 'from',
+      'из' => 'from',
+      _ => 'feat',
+    }} ${_recordingText(match[2]!)}',
+};
+
+bool _notesClash(String a, String b) {
+  final first = _recordingNotes(a), second = _recordingNotes(b);
+  return ['from ', 'feat '].any((kind) {
+    final x = first.where((note) => note.startsWith(kind));
+    final y = second.where((note) => note.startsWith(kind));
+    return x.isNotEmpty && y.isNotEmpty && !x.any(y.contains);
+  });
+}
+
+typedef Recording = ({String title, List<String> artists, double duration});
+
+Recording recordingOf(MusicTrack track) =>
+    (title: track.title, artists: track.artists, duration: track.duration);
+
+/// Одна и та же запись. Внутри одного сервиса ([sameService]) у него уже две
+/// разные строки, поэтому там нужны все те же исполнители и та же длина.
+/// Лучше оставить дубль, чем слить две разные песни.
+bool sameRecording(Recording a, Recording b, {required bool sameService}) {
+  if ((a.duration - b.duration).abs() >= (sameService ? 2 : 3) ||
+      recordingTitle(a.title, a.artists) !=
+          recordingTitle(b.title, b.artists) ||
+      _notesClash(a.title, b.title)) {
+    return false;
+  }
+  final first = _recordingArtists(a.artists);
+  final second = _recordingArtists(b.artists);
+  return sameService
+      ? first.isNotEmpty &&
+            first.length == second.length &&
+            first.containsAll(second)
+      : first.any(second.contains);
+}
+
+Set<String> _services(MusicTrack track) => {
+  for (final key in track.sourceIDs)
+    key.replaceFirst('online:', '').split(':').first,
+};
+
+/// Пары «оставить — убрать». Убирается только онлайн-трек; остаётся скачанный
+/// файл, затем VK (играет прямо из VK), затем тот, что раньше в медиатеке.
+/// [lost] — записи без файла: их не трогаем. [copies] — что уже слито с треком:
+/// его копии тоже должны быть той же записью.
+List<({MusicTrack keep, MusicTrack drop})> duplicateTracks(
+  Iterable<MusicTrack> tracks, {
+  Set<String> lost = const {},
+  Map<String, Recording> Function(String trackID)? copies,
+}) {
+  int rank(MusicTrack t) => !t.online
+      ? 0
+      : _services(t).contains('vk')
+      ? 1
+      : 2;
+  final kept = <String, List<MusicTrack>>{};
+  final pairs = <({MusicTrack keep, MusicTrack drop})>[];
+  // Копия должна совпасть со всеми, кто уже слился с тем же треком.
+  final merged = <String, List<MusicTrack>>{};
+  List<(Set<String>, Recording)> recordings(MusicTrack track) => [
+    (_services(track), recordingOf(track)),
+    for (final MapEntry(:key, :value)
+        in (copies?.call(track.id) ?? const <String, Recording>{}).entries)
+      ({key.split(':').first}, value),
+  ];
+  bool same(MusicTrack a, MusicTrack b) {
+    final second = recordings(b);
+    return recordings(a).every(
+      (x) => second.every(
+        (y) => sameRecording(x.$2, y.$2, sameService: x.$1.any(y.$1.contains)),
+      ),
+    );
+  }
+
+  final usable = tracks.where((t) => !lost.contains(t.id)).toList();
+  for (var i = 0; i < 3; i++) {
+    for (final track in usable.where((t) => rank(t) == i)) {
+      final group = kept.putIfAbsent(
+        recordingTitle(track.title, track.artists),
+        () => [],
+      );
+      final keep = !track.online
+          ? null
+          : group
+                .where(
+                  (other) => [
+                    other,
+                    ...?merged[other.id],
+                  ].every((t) => same(t, track)),
+                )
+                .firstOrNull;
+      if (keep == null) {
+        group.add(track);
+      } else {
+        pairs.add((keep: keep, drop: track));
+        (merged[keep.id] ??= []).add(track);
+      }
+    }
+  }
+  return pairs;
+}
+
+/// Что останется от пары: звук от [keep], название без лишней приписки, а
+/// исполнители по возможности от Spotify, там они записаны раздельно.
+MusicTrack mergedTrack(MusicTrack keep, MusicTrack drop) => !keep.online
+    ? keep
+    : keep.copyWith(
+        title: drop.title.length < keep.title.length ? drop.title : null,
+        artists: drop.sourceID!.startsWith('online:spotify:')
+            ? drop.artists
+            : null,
+      );
+
 bool spotifyMatch(Map<String, dynamic> song, Map<String, dynamic> candidate) {
   final title = _matchWords(searchTitle(song['name'] as String));
   final artist = _matchWords(metadataArtistNames(song).join(' '));

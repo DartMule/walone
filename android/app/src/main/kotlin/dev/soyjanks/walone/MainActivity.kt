@@ -42,6 +42,11 @@ class MainActivity : AudioServiceActivity() {
         }
     }
 
+    override fun onDestroy() {
+        SiteWindows.closeDialogs()
+        super.onDestroy()
+    }
+
     override fun onResume() {
         super.onResume()
         TimerControls.refresh(this)
@@ -117,6 +122,7 @@ class MainActivity : AudioServiceActivity() {
             else result.notImplemented()
         }
         WaloneWidget.connect(applicationContext, flutterEngine.dartExecutor.binaryMessenger)
+        SiteWindows.connect(this, flutterEngine.dartExecutor.binaryMessenger)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.soyjanks.walone/timer")
             .setMethodCallHandler { call, result ->
                 when (call.method) {

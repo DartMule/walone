@@ -204,6 +204,8 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         throw StateError(error);
       }
       await session.start(login: login);
+      // После входа может найтись то, чего раньше не было.
+      if (login) importer.music.repository.online.missing.value = const {};
       _emit(state.copyWith(connected: true, status: 'Читаем плейлисты…'));
       final rows = await session.library();
       final known = {
@@ -348,6 +350,11 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     };
     final source = service.toLowerCase();
     var find = await importer.songFinder(source);
+    // Прежние версии слитых копий не запоминали: берём их из сервиса.
+    await importer.rememberCopies(source, [
+      for (final MapEntry(key: id, value: song) in songs.entries)
+        if (list.seen.contains(id)) song,
+    ], find);
     final fresh = [
       for (final MapEntry(key: id, value: song) in songs.entries)
         // Трек из другого списка, которого нет в медиатеке, удалён совсем.
@@ -627,6 +634,7 @@ class VkSync extends LibrarySync {
   VkSync(super.importer, VkLibrary super.session, super.store, this.player) {
     importer.vkAudio = _audio;
     importer.vkSignOut = signOut;
+    importer.vkSearch = _search;
   }
   final VkLibrary player;
 
@@ -637,6 +645,13 @@ class VkSync extends LibrarySync {
         ? null
         : player.audio(id, lists.map((l) => l.uri), check: check);
   }
+
+  Future<List<Map<String, dynamic>>> _search(
+    String query,
+    void Function() check,
+  ) => state.connected
+      ? player.search(query, check: check)
+      : throw const LoginRequired('VK');
 
   /// Вход общий с импортом по ссылке: окно импорта закрывается тоже.
   @override

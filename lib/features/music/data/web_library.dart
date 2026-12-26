@@ -6,6 +6,9 @@ import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
+import 'music_process.dart';
+import 'site_window.dart';
+
 class LoginRequired implements Exception {
   const LoginRequired(this.service);
   final String service;
@@ -28,6 +31,9 @@ abstract class WebLibrary {
   static final _open = <WebLibrary>{};
   Webview? _view;
 
+  /// Меняется при каждом закрытии: устаревшее открытие узнаёт, что оно лишнее.
+  int _turn = 0;
+
   /// Имя сервиса в интерфейсе.
   String get service;
 
@@ -42,6 +48,9 @@ abstract class WebLibrary {
   String get homeURL;
   String get windowsData;
   bool get safariAgent => false;
+
+  /// Где на Android работает [script].
+  List<String> get origins => const [];
 
   bool get isOpen => _view != null;
 
@@ -60,7 +69,8 @@ abstract class WebLibrary {
   /// Открывает плеер. С [login] окно видно, пока пользователь не войдёт.
   Future<void> start({bool login = false}) async {
     stop();
-    if (!await WebviewWindow.isWebviewAvailable()) {
+    final turn = _turn;
+    if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
       );
@@ -69,17 +79,23 @@ abstract class WebLibrary {
     // На macOS плагин всегда показывает новое окно. Для фонового обновления
     // оно создаётся крошечным, а рабочий размер получает уже скрытым.
     final tiny = Platform.isMacOS && !login;
-    final view = await WebviewWindow.create(
-      configuration: CreateConfiguration(
-        title: title,
-        windowWidth: tiny ? 1 : 1000,
-        windowHeight: tiny ? 1 : 760,
-        titleBarHeight: 0,
-        userDataFolderWindows: _windowsData,
-        openHidden: !login,
-        denyCameraAndMicrophone: true,
-      ),
-    );
+    final view = Platform.isAndroid
+        ? await SiteWindow.open(source, origins: origins, visible: login)
+        : await WebviewWindow.create(
+            configuration: CreateConfiguration(
+              title: title,
+              windowWidth: tiny ? 1 : 1000,
+              windowHeight: tiny ? 1 : 760,
+              titleBarHeight: 0,
+              userDataFolderWindows: _windowsData,
+              openHidden: !login,
+              denyCameraAndMicrophone: true,
+            ),
+          );
+    if (turn != _turn) {
+      view.close();
+      throw StateError('Окно $service закрыто');
+    }
     _view = view;
     _open.add(this);
     unawaited(
@@ -95,7 +111,9 @@ abstract class WebLibrary {
           ' Version/26.0 Safari/605.1.15',
         );
       }
-      view.addScriptToExecuteOnDocumentCreated(source);
+      if (!Platform.isAndroid) {
+        view.addScriptToExecuteOnDocumentCreated(source);
+      }
       view.launch(login ? loginURL : homeURL);
       final deadline = DateTime.now().add(_loadTimeout);
       var signedOut = 0;
@@ -122,16 +140,19 @@ abstract class WebLibrary {
         signedOut = state == 'login' ? signedOut + 1 : 0;
         if (!login && signedOut >= 6) throw LoginRequired(service);
       }
-      throw StateError('$service не ответил. Проверьте соединение.');
+      throw ImportTemporaryFailure(
+        '$service не ответил. Проверьте соединение.',
+      );
     } catch (_) {
-      stop();
+      // Вместо этого окна могли уже открыть новое.
+      if (turn == _turn) stop();
       rethrow;
     }
   }
 
   static Object? _decode(String? raw) {
     final value = jsonDecode(raw ?? 'null');
-    // WebView2 возвращает строку, ещё раз упакованную в JSON.
+    // WebView2 и Android возвращают строку, ещё раз упакованную в JSON.
     return value is String && value.startsWith(RegExp(r'[\[{"]'))
         ? jsonDecode(value)
         : value;
@@ -140,36 +161,42 @@ abstract class WebLibrary {
   static List<Map<String, dynamic>> rows(Object? value) =>
       (value as List<dynamic>).whereType<Map<String, dynamic>>().toList();
 
+  /// Ответ пишется в объект своего запроса: запоздалый ответ прежнего уже
+  /// никто не прочитает.
+  static String request(String expression) =>
+      '(() => { const slot = window.__waloneResult = {}; ($expression).then('
+      'value => { slot.done = {value}; }, '
+      'error => { slot.done = {error: String(error?.message)}; }); })(); null;';
+  static const poll = 'JSON.stringify(window.__waloneResult?.done ?? null)';
+
   /// Выполняет асинхронное выражение на странице и ждёт его результата.
-  Future<Object?> read(String expression) async {
+  /// [check] прерывает ожидание, если ответ уже не нужен.
+  Future<Object?> read(String expression, {void Function()? check}) async {
     final view = _view;
     if (view == null) throw StateError('Окно $service закрыто');
-    await view.evaluateJavaScript(
-      'window.__waloneResult = null; ($expression).then('
-      'value => window.__waloneResult = {value}, '
-      'error => window.__waloneResult = {error: String(error?.message)}); null;',
-    );
+    await view.evaluateJavaScript(request(expression));
     final deadline = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
+      check?.call();
       if (!identical(_view, view)) throw StateError('Окно $service закрыто');
-      final result = _decode(
-        await view.evaluateJavaScript('JSON.stringify(window.__waloneResult)'),
-      );
+      final result = _decode(await view.evaluateJavaScript(poll));
       if (result is! Map<String, dynamic>) continue;
       if (result['value'] case final value?) return value;
       throw switch (result['error']) {
         'login' => LoginRequired(service),
-        'limit' => StateError(
+        'limit' => ImportTemporaryFailure(
           '$service просит подождать. Попробуйте обновить позже.',
         ),
-        'changed' => StateError(
+        'changed' => ImportTemporaryFailure(
           '$service изменил сайт. Синхронизация заработает после обновления Walone.',
         ),
-        _ => StateError('Не удалось прочитать $service. Попробуйте ещё раз.'),
+        _ => ImportTemporaryFailure(
+          'Не удалось прочитать $service. Попробуйте ещё раз.',
+        ),
       };
     }
-    throw StateError('$service не ответил. Попробуйте ещё раз.');
+    throw ImportTemporaryFailure('$service не ответил. Попробуйте ещё раз.');
   }
 
   /// Плейлисты сервиса без главного списка: `uri` и `name`.
@@ -196,7 +223,9 @@ abstract class WebLibrary {
       });
     } else {
       stopAll();
-      await WebviewWindow.clearAll(userDataFolderWindows: _windowsData);
+      await (Platform.isAndroid
+          ? SiteWindow.clearAll()
+          : WebviewWindow.clearAll(userDataFolderWindows: _windowsData));
     }
   }
 
@@ -208,6 +237,7 @@ abstract class WebLibrary {
   }
 
   void stop() {
+    _turn++;
     final view = _view;
     _view = null;
     _open.remove(this);
@@ -272,6 +302,13 @@ class VkLibrary extends WebLibrary {
   String get homeURL => 'https://m.vk.ru/audio?block=my_playlists';
   @override
   String get windowsData => 'VK-WebView2';
+  @override
+  List<String> get origins => const [
+    'https://vk.ru',
+    'https://*.vk.ru',
+    'https://vk.com',
+    'https://*.vk.com',
+  ];
   @override
   bool isPlaylist(String uri) => uri.startsWith('vk:playlist:');
 
@@ -349,15 +386,58 @@ class VkLibrary extends WebLibrary {
     String id,
     Iterable<String> lists, {
     void Function()? check,
-  }) {
-    // Текущий и следующий треки ищутся в одном окне: по очереди.
+  }) => _queue(() => _audio(id, lists), check);
+
+  /// Записи VK по запросу: `title`, `artist`, `duration` и `url`.
+  Future<List<Map<String, dynamic>>> search(
+    String query, {
+    void Function()? check,
+  }) async {
+    final found = await _queue(
+      () => read('window.$api.search(${jsonEncode(query)})', check: check),
+      check,
+    );
+    return [
+      for (final row in WebLibrary.rows(found ?? const []))
+        if (_address(row['url']) != null) row,
+    ];
+  }
+
+  // Текущий и следующий треки ищутся в одном окне: по очереди.
+  Future<T?> _queue<T>(Future<T?> Function() action, void Function()? check) {
     final shut = _shut;
-    final result = _last.then((_) {
+    final result = _last.then((_) async {
       check?.call();
-      return _shut == shut ? _audio(id, lists, shut) : null;
+      if (_shut != shut) return null;
+      // Данные записей на странице со временем устаревают.
+      if (!isOpen ||
+          DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
+        await start();
+        if (_shut != shut) return null;
+        _opened = DateTime.now();
+      }
+      _idle?.cancel();
+      _idle = Timer(const Duration(minutes: 5), stop);
+      try {
+        return await action();
+      } on LoginRequired {
+        // Открытое окно держало бы устаревший вход и после нового.
+        stop();
+        rethrow;
+      }
     });
     _last = result.then((_) {}, onError: (_) {});
     return result;
+  }
+
+  static Uri? _address(Object? url) {
+    final uri = url is String ? Uri.tryParse(url) : null;
+    return uri != null &&
+            uri.scheme == 'https' &&
+            uri.host.isNotEmpty &&
+            uri.userInfo.isEmpty
+        ? uri
+        : null;
   }
 
   /// Закрывает окно плеера и отменяет запросы, которые ещё ждут очереди.
@@ -366,16 +446,7 @@ class VkLibrary extends WebLibrary {
     stop();
   }
 
-  Future<Uri?> _audio(String id, Iterable<String> lists, int shut) async {
-    // Данные записей на странице со временем устаревают.
-    if (!isOpen ||
-        DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
-      await start();
-      if (_shut != shut) return null;
-      _opened = DateTime.now();
-    }
-    _idle?.cancel();
-    _idle = Timer(const Duration(minutes: 5), stop);
+  Future<Uri?> _audio(String id, Iterable<String> lists) async {
     final key = jsonEncode(id);
     Future<bool> known() async =>
         await read('(async () => Boolean(window.__waloneVKRows?.[$key]))()') ==
@@ -399,14 +470,6 @@ class VkLibrary extends WebLibrary {
     rawTrack = window.__waloneVKRows[$key];
   $resolve
 })()''');
-    final uri = result is Map<String, dynamic>
-        ? Uri.tryParse(result['url'] as String? ?? '')
-        : null;
-    return uri != null &&
-            uri.scheme == 'https' &&
-            uri.host.isNotEmpty &&
-            uri.userInfo.isEmpty
-        ? uri
-        : null;
+    return result is Map<String, dynamic> ? _address(result['url']) : null;
   }
 }

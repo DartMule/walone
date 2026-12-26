@@ -40,3 +40,8 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    // Скрипт страницы раньше неё самой: в системном WebView этого нет.
+    implementation("androidx.webkit:webkit:1.12.1")
+}

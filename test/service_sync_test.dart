@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -18,6 +19,7 @@ import 'media_fakes.dart';
 class FakeSpotify extends SpotifySession {
   FakeSpotify(super.directory);
   final content = <String, List<String>>{};
+  final names = <String, String>{};
   Object? failure;
   int starts = 0, stops = 0;
 
@@ -41,7 +43,7 @@ class FakeSpotify extends SpotifySession {
     for (final id in content[uri]!)
       {
         'id': id,
-        'name': 'Песня $id',
+        'name': names[id] ?? 'Песня $id',
         'artists': ['Автор'],
         'duration': 200,
       },
@@ -71,7 +73,7 @@ class VkPlayerPage extends VkLibrary {
   }
 
   @override
-  Future<Object?> read(String expression) async =>
+  Future<Object?> read(String expression, {void Function()? check}) async =>
       expression.contains('Boolean')
       ? listed.contains('открыт')
       : <String, dynamic>{'url': 'https://example.com/a.mp3'};
@@ -82,7 +84,8 @@ class VkPage extends VkLibrary {
   VkPage(super.directory, this.answer) : super(player: true);
   final Object? answer;
   @override
-  Future<Object?> read(String expression) async => answer;
+  Future<Object?> read(String expression, {void Function()? check}) async =>
+      answer;
 }
 
 class FakeVkLibrary extends VkLibrary {
@@ -139,6 +142,14 @@ class FakeVkLibrary extends VkLibrary {
   }
 }
 
+final _node = () {
+  try {
+    return Process.runSync('node', ['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}();
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const liked = 'spotify:collection:tracks';
@@ -190,6 +201,101 @@ void main() {
     spotify.content[liked] = ['c', 'a'];
     await sync.sync();
     expect(titles(id), ['c', 'b']);
+  });
+
+  group('Разные темы не сливаются в разных обновлениях', () {
+    const other = 'spotify:playlist:other';
+    List<String> names() => [for (final t in library().tracks) t.title]..sort();
+    setUp(() {
+      spotify.names.addAll({
+        'a': 'Theme',
+        'b': 'Theme (from A)',
+        'c': 'Theme (from B)',
+        'd': 'Theme (from A)',
+      });
+    });
+    Future<void> restart() async {
+      await sync.close();
+      await music.repository.copies.load({
+        for (final track in library().tracks) track.id,
+      });
+      sync = create();
+      await sync.initialize();
+    }
+
+    test('в том же плейлисте', () async {
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      expect(names(), ['Theme']);
+      spotify.content[liked] = ['a', 'b', 'c'];
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('в разных плейлистах одного CSV', () async {
+      final csv = File(p.join(root.path, 'list.csv'));
+      String row(String id, String name, String list) =>
+          'spotify:track:${id * 22},$name,Автор,200000,$list\n';
+      await csv.writeAsString(
+        'Track URI,Track Name,Artist Name(s),Track Duration (ms),Playlist\n'
+        '${row('a', 'Theme', 'Первый')}${row('b', 'Theme (from A)', 'Первый')}'
+        '${row('c', 'Theme (from B)', 'Второй')}',
+      );
+      await importer.importTrackList(csv.path);
+      expect(importer.state.error, isNull);
+      expect(names(), ['Theme', 'Theme (from B)']);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('в другом плейлисте после перезапуска', () async {
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      await restart();
+      // «from A» из сервиса уже пропала, но с «Theme» она слита.
+      spotify.content
+        ..[liked] = ['a']
+        ..[other] = ['c'];
+      await sync.sync();
+      await sync.setEnabled(other, true);
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+      // Настоящая копия по-прежнему узнаётся.
+      spotify.content[liked] = ['a', 'd'];
+      await sync.sync();
+      expect(sync.state.error, isNull);
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
+
+    test('медиатека прежней версии без памяти о копиях', () async {
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      await music.repository.copies.load({});
+      spotify.content[liked] = ['a', 'b', 'c'];
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
+
+    test('после ручного объединения', () async {
+      // Раньше обе песни были отдельными треками.
+      await music.accept([
+        for (final (id, title) in [('b', 'Theme (from A)'), ('a', 'Theme')])
+          MusicTrack.online(
+            key: 'spotify:$id',
+            title: title,
+            artists: ['Автор'],
+            duration: 200,
+          ),
+      ]);
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      expect(names(), ['Theme', 'Theme (from A)']);
+      await music.mergeDuplicates(await music.findDuplicates());
+      expect(names(), ['Theme']);
+      spotify.content[liked] = ['c'];
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
   });
 
   test('Плейлист из CSV дополняется, а удалённый не создаётся снова', () async {
@@ -408,6 +514,28 @@ void main() {
     expect(page.starts, 1);
   });
 
+  test('Запоздалый ответ страницы не попадает в следующий запрос', () async {
+    String later(String value, int ms) =>
+        "new Promise(done => setTimeout(() => done('$value'), $ms))";
+    final script =
+        '''
+globalThis.window = globalThis;
+const poll = () => eval(${jsonEncode(WebLibrary.poll)});
+${WebLibrary.request(later('A', 60))}
+setTimeout(() => {
+  ${WebLibrary.request(later('B', 120))}
+  setTimeout(() => console.log(poll()), 60);
+  setTimeout(() => console.log(poll()), 200);
+}, 10);
+''';
+    final result = await Process.run('node', ['-e', script]);
+    expect(result.stderr, isEmpty);
+    expect((result.stdout as String).trim().split('\n'), [
+      'null',
+      '{"value":"B"}',
+    ]);
+  }, skip: _node ? false : 'Нужен Node.js');
+
   test('VK: успешный ответ страницы без reason читается', () async {
     const uri = 'vk:playlist:_all';
     const track = {'id': '1_2', 'name': 'Песня', 'artist': 'А', 'duration': 9};
@@ -511,6 +639,51 @@ void main() {
       expect(library().tracks, hasLength(2));
       await sync.removeAll();
       expect(library().tracks, isEmpty);
+    });
+
+    test('после удаления VK его копия помнит, с чем слита', () async {
+      web.mine = [
+        {'id': '1_1', 'name': 'Theme', 'artist': 'Автор', 'duration': 200},
+      ];
+      await vk.connect();
+      spotify
+        ..names.addAll({'b': 'Theme (from A)', 'c': 'Theme (from B)'})
+        ..content[liked] = ['b'];
+      await sync.connect();
+      expect(
+        library().tracks.where((t) => t.title.startsWith('Theme')),
+        hasLength(1),
+      );
+      await vk.removeAll();
+      spotify.content[liked] = ['b', 'c'];
+      await sync.sync();
+      expect(sync.state.error, isNull);
+      expect(library().tracks.map((t) => t.title).toSet(), {
+        'Theme',
+        'Theme (from B)',
+      });
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('после объединения дублей удаление VK не трогает Spotify', () async {
+      await sync.connect();
+      final song = library().tracks.firstWhere((t) => t.title == 'Песня a');
+      await music.accept([
+        MusicTrack.online(
+          key: 'vk:9_9',
+          title: 'Песня a [NR]',
+          artists: song.artists,
+          duration: song.duration,
+        ),
+      ], playlistID: allMusicID);
+      final before = titles('online:tracks');
+      final pairs = await music.findDuplicates();
+      expect(pairs.single.drop.id, song.id);
+      await music.mergeDuplicates(pairs);
+      expect(music.state.error, isNull);
+      expect(vk.tracks, isEmpty, reason: 'Песню держит Spotify');
+      await vk.removeAll();
+      expect(titles('online:tracks'), before);
     });
 
     test('у каждого аккаунта VK своя «Моя музыка»', () async {

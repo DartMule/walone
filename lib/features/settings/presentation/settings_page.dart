@@ -8,6 +8,7 @@ import '../../sensor/presentation/sensor_panel.dart';
 import '../../keyboard/presentation/keyboard_cubit.dart';
 import '../../keyboard/presentation/keyboard_page.dart';
 import '../../music/presentation/music_storage.dart';
+import '../../music/presentation/online_sources.dart';
 import '../../music/presentation/library_sync.dart';
 import '../../profile/presentation/profile_page.dart';
 import 'settings_cubit.dart';
@@ -183,6 +184,8 @@ class SettingsPage extends StatelessWidget {
               LibrarySyncSettings<VkSync>(),
               SizedBox(height: 16),
             ],
+            const OnlineSourcesSettings(),
+            const SizedBox(height: 16),
             const MusicStorageSettings(),
             const SizedBox(height: 16),
             const KeyboardDiagnostics(),

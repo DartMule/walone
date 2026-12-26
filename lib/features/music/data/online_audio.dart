@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/storage.dart';
+import '../domain/import.dart';
 import '../domain/music.dart';
 import 'music_process.dart';
 
@@ -17,28 +18,117 @@ class OnlineUnavailable extends StateError {
   OnlineUnavailable(super.message);
 }
 
+/// Где искать звук онлайн-трека.
+enum AudioSource {
+  soundcloud('SoundCloud'),
+  vk('VK'),
+  youtube('YouTube');
+
+  const AudioSource(this.label);
+  final String label;
+}
+
 /// Временный кэш онлайн-треков. Не входит в медиатеку, архивы и обмен.
 class OnlineAudio {
   OnlineAudio(this.directory, {this.limit = 1024 * 1024 * 1024});
   final Directory directory;
   int limit;
 
+  /// Порядок поиска; выключенные [off] пропускаются, но место сохраняют.
+  List<AudioSource> order = AudioSource.values;
+  Set<AudioSource> off = const {};
+
+  /// Браузер, из которого берётся вход в YouTube.
+  String? browser;
+
+  /// Записи, выбранные вручную: ID трека и ключ записи. Ключ самого трека
+  /// остаётся от Spotify, чтобы импорт его узнавал.
+  // ponytail: выбор не синхронизируется между устройствами: прежние версии
+  // отвергнут онлайн-трек со вторым ключом.
+  Map<String, String> _chosen = const {};
+
+  Future<void> choose(MusicTrack track, String key) {
+    _chosen = {..._chosen, track.id: key};
+    return _save();
+  }
+
+  /// Пользователь сам подобрал треку другую запись.
+  bool hasChoice(MusicTrack track) => _chosen.containsKey(track.id);
+
+  /// Трек получил новый ID: выбор записи переходит к нему.
+  Future<void> moveChoice(String from, String to) async {
+    final key = _chosen[from];
+    if (key == null) return;
+    _chosen = {..._chosen, to: key}..remove(from);
+    await _save();
+  }
+
+  /// ID записи сервиса, которую означает трек.
+  String? ownID(MusicTrack track, AudioSource source) {
+    final key = _chosen[track.id] ?? track.sourceID!;
+    final prefix = 'online:${source.name}:';
+    return key.startsWith(prefix) ? key.substring(prefix.length) : null;
+  }
+
   /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
   Future<void> setLimit(int value) async {
-    await JsonStore(_settings).write({'limit': value});
+    await _save(limit: value);
     limit = value;
     await prune();
   }
 
+  Future<void> setSources({
+    List<AudioSource>? order,
+    Set<AudioSource>? off,
+    String? Function()? browser,
+  }) async {
+    order ??= this.order;
+    off ??= this.off;
+    final login = browser == null ? this.browser : browser();
+    await _save(order: order, off: off, browser: login);
+    this.order = order;
+    this.off = off;
+    this.browser = login;
+    // Ненайденное раньше может найтись в другом источнике.
+    missing.value = const {};
+  }
+
+  Future<void> _save({
+    int? limit,
+    List<AudioSource>? order,
+    Set<AudioSource>? off,
+    String? browser,
+  }) => JsonStore(_settings).write({
+    'limit': limit ?? this.limit,
+    'sources': [for (final source in order ?? this.order) source.name],
+    'off': [for (final source in off ?? this.off) source.name],
+    // Пустой [browser] вместе с [order] означает выход.
+    'browser': order == null ? this.browser : browser,
+    'chosen': _chosen,
+  });
+
   /// Лежит рядом с кэшем: внутри его удалила бы очистка.
   File get _settings => File('${directory.path}.json');
 
-  Future<void> loadLimit() async {
-    final saved = (await JsonStore(_settings).read())?['limit'];
-    if (saved is int && saved > 0) limit = saved;
+  Future<void> loadSettings() async {
+    final saved = await JsonStore(_settings).read();
+    if (saved?['limit'] case final int value when value > 0) limit = value;
+    Set<AudioSource> sources(Object? names) => {
+      for (final name in names is List ? names : const [])
+        ?AudioSource.values.asNameMap()[name],
+    };
+    order = {...sources(saved?['sources']), ...AudioSource.values}.toList();
+    off = sources(saved?['off']);
+    _chosen = {
+      if (saved?['chosen'] case final Map<dynamic, dynamic> rows)
+        for (final MapEntry(:key, :value) in rows.entries)
+          if (key is String && value is String) key: value,
+    };
+    final login = saved?['browser'];
+    browser = youtubeBrowsers.containsKey(login) ? login as String : null;
   }
 
-  /// Поиск и загрузка работают только там, где есть импорт (macOS, Windows).
+  /// На компьютере это импорт, на телефоне `SoundcloudAudio`.
   OnlineLoader? loader;
 
   /// Треки, которые сейчас играют без загрузки.
@@ -83,7 +173,7 @@ class OnlineAudio {
     final target = file(track);
     final load = loader;
     if (load == null) {
-      throw OnlineUnavailable('Онлайн-треки пока играют только на компьютере');
+      throw OnlineUnavailable('Загрузка онлайн-треков не подключена');
     }
     await directory.create(recursive: true);
     final draft = File('${target.path}.${const Uuid().v4()}.part');
@@ -123,6 +213,10 @@ class OnlineAudio {
   Future<void> reset(MusicTrack track) async {
     cancel(track.id);
     missing.value = {...missing.value}..remove(track.id);
+    if (_chosen.containsKey(track.id)) {
+      _chosen = {..._chosen}..remove(track.id);
+      await _save();
+    }
     await remove(track);
   }
 

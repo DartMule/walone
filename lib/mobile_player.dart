@@ -151,7 +151,18 @@ class _NowPlaying extends StatelessWidget {
                     ),
                     child: AspectRatio(
                       aspectRatio: 1,
-                      child: _TrackTile(track: track),
+                      child: LayoutBuilder(
+                        builder: (context, art) => TrackCover(
+                          key: ValueKey(track.id),
+                          covers: context.read<MusicCubit>().repository.covers,
+                          track: track,
+                          size: art.maxWidth,
+                          radius: 20,
+                          overlay: (covered) => covered
+                              ? const SizedBox.shrink()
+                              : const _KeyArt(),
+                        ),
+                      ),
                     ),
                   ),
                 );
@@ -218,24 +229,16 @@ class _NowPlaying extends StatelessWidget {
   }
 }
 
-// У локальных треков пока нет встроенной обложки в модели медиатеки.
-class _TrackTile extends StatelessWidget {
-  const _TrackTile({required this.track});
-  final MusicTrack track;
+/// Без обложки: клавиша с иконки приложения.
+class _KeyArt extends StatelessWidget {
+  const _KeyArt();
   @override
   Widget build(BuildContext context) {
-    final hue = track.id.codeUnits
-        .fold<int>(0, (n, c) => (n * 31 + c) % 360)
-        .toDouble();
-    Color tint(double offset, double light) =>
-        HSLColor.fromAHSL(1, (hue + offset) % 360, 0.54, light).toColor();
     return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [tint(48, 0.68), tint(0, 0.39), tint(-26, 0.18)],
+      decoration: const BoxDecoration(
+        color: WaloneDesign.keyFace,
+        border: Border(
+          bottom: BorderSide(color: WaloneDesign.keyEdge, width: 16),
         ),
       ),
       child: Center(
@@ -252,7 +255,7 @@ class _TrackTile extends StatelessWidget {
                     heightFactor: height,
                     child: DecoratedBox(
                       decoration: BoxDecoration(
-                        color: Colors.white,
+                        color: WaloneDesign.keyInk,
                         borderRadius: BorderRadius.circular(50),
                       ),
                     ),
@@ -310,9 +313,10 @@ class _Transport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit>();
-    final (playing, shuffle, repeat) = context.select(
+    final (playing, loading, shuffle, repeat) = context.select(
       (MusicCubit c) => (
-        c.state.playing,
+        c.state.active,
+        c.state.loading,
         c.state.library.shuffle,
         c.state.library.repeatMode,
       ),
@@ -339,17 +343,14 @@ class _Transport extends StatelessWidget {
           onPressed: music.previous,
           icon: const Icon(Icons.skip_previous_rounded),
         ),
-        IconButton.filled(
+        PlayKey(
+          size: 76,
+          playing: playing,
+          loading: loading,
           tooltip: playing
               ? context.text('Пауза', 'Pause')
               : context.text('Воспроизвести', 'Play'),
-          style: IconButton.styleFrom(
-            shape: const CircleBorder(),
-            minimumSize: const Size.square(64),
-          ),
-          iconSize: 36,
           onPressed: playing ? music.pause : music.play,
-          icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
         ),
         IconButton(
           tooltip: context.text('Далее', 'Next'),
