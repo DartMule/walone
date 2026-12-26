@@ -118,6 +118,17 @@ abstract final class WaloneDesign {
       colorScheme: scheme,
       fontFamily: font,
       visualDensity: VisualDensity.compact,
+      adaptations: const [_SwitchColors()],
+      switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? scheme.primary : null,
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? scheme.onPrimary : null,
+        ),
+      ),
     );
     final text = base.textTheme
         .copyWith(
@@ -356,6 +367,14 @@ abstract final class WaloneDesign {
       ),
     );
   }
+}
+
+/// Без этого Switch.adaptive на macOS и iOS остаётся системно-зелёным.
+class _SwitchColors extends Adaptation<SwitchThemeData> {
+  const _SwitchColors();
+  @override
+  SwitchThemeData adapt(ThemeData theme, SwitchThemeData defaultValue) =>
+      defaultValue;
 }
 
 /// Клавиша с иконки приложения.
