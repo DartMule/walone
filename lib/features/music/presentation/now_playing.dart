@@ -47,39 +47,46 @@ class NowPlaying extends StatelessWidget {
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    // Поверх цветов обложки читается только светлый текст в обеих темах.
+  /// Поверх цветов обложки читается только светлый текст в обеих темах.
+  static ThemeData theme() {
     final dark = WaloneDesign.theme(Brightness.dark);
-    return Theme(
-      data: dark.copyWith(
-        colorScheme: dark.colorScheme.copyWith(
-          primary: Colors.white,
-          surface: Colors.black,
-          onSurface: Colors.white,
-          onSurfaceVariant: Colors.white70,
-        ),
-        // Готовые стили темы не следуют за изменённой схемой цветов.
-        textTheme: dark.textTheme.apply(
-          bodyColor: Colors.white,
-          displayColor: Colors.white,
-        ),
-        iconButtonTheme: IconButtonThemeData(
-          style: dark.iconButtonTheme.style?.copyWith(
-            foregroundColor: WidgetStateProperty.resolveWith(
-              (states) => states.contains(WidgetState.disabled)
-                  ? Colors.white38
-                  : states.contains(WidgetState.selected)
-                  ? Colors.white
-                  : Colors.white70,
-            ),
-            backgroundColor: WidgetStateProperty.resolveWith(
-              (states) =>
-                  states.contains(WidgetState.selected) ? Colors.white24 : null,
-            ),
+    return dark.copyWith(
+      colorScheme: dark.colorScheme.copyWith(
+        primary: Colors.white,
+        surface: Colors.black,
+        onSurface: Colors.white,
+        onSurfaceVariant: Colors.white70,
+      ),
+      sliderTheme: dark.sliderTheme.copyWith(
+        inactiveTrackColor: Colors.white24,
+      ),
+      // Готовые стили темы не следуют за изменённой схемой цветов.
+      textTheme: dark.textTheme.apply(
+        bodyColor: Colors.white,
+        displayColor: Colors.white,
+      ),
+      iconButtonTheme: IconButtonThemeData(
+        style: dark.iconButtonTheme.style?.copyWith(
+          foregroundColor: WidgetStateProperty.resolveWith(
+            (states) => states.contains(WidgetState.disabled)
+                ? Colors.white38
+                : states.contains(WidgetState.selected)
+                ? Colors.white
+                : Colors.white70,
+          ),
+          backgroundColor: WidgetStateProperty.resolveWith(
+            (states) =>
+                states.contains(WidgetState.selected) ? Colors.white24 : null,
           ),
         ),
       ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Theme(
+      data: theme(),
       child: CallbackShortcuts(
         bindings: {
           const SingleActivator(LogicalKeyboardKey.escape): () =>
@@ -108,16 +115,20 @@ class NowPlaying extends StatelessWidget {
   }
 }
 
-class _Player extends StatefulWidget {
-  const _Player({required this.track, required this.error});
+/// Обложка трека и фон в её цвете. Пока обложки нет, [cover] пуст, а цвет
+/// берётся у сцены звучащего фона.
+class CoverBackdrop extends StatefulWidget {
+  const CoverBackdrop({super.key, required this.track, required this.builder});
   final MusicTrack? track;
-  final String? error;
+
+  /// [art] заполняет отведённое место: обложка или сцена.
+  final Widget Function(BuildContext context, Widget art, Color back) builder;
 
   @override
-  State<_Player> createState() => _PlayerState();
+  State<CoverBackdrop> createState() => _CoverBackdropState();
 }
 
-class _PlayerState extends State<_Player> {
+class _CoverBackdropState extends State<CoverBackdrop> {
   File? _cover;
   Color? _color;
 
@@ -128,7 +139,7 @@ class _PlayerState extends State<_Player> {
   }
 
   @override
-  void didUpdateWidget(_Player old) {
+  void didUpdateWidget(CoverBackdrop old) {
     super.didUpdateWidget(old);
     if (old.track?.id != widget.track?.id) unawaited(_load());
   }
@@ -165,8 +176,6 @@ class _PlayerState extends State<_Player> {
 
   @override
   Widget build(BuildContext context) {
-    final track = widget.track;
-    final theme = Theme.of(context);
     final still = MediaQuery.disableAnimationsOf(context);
     final fade = still ? Duration.zero : const Duration(milliseconds: 500);
     final layers = context
@@ -210,7 +219,22 @@ class _PlayerState extends State<_Player> {
     return AnimatedContainer(
       duration: fade,
       color: back,
-      child: LayoutBuilder(
+      child: widget.builder(context, art, back),
+    );
+  }
+}
+
+class _Player extends StatelessWidget {
+  const _Player({required this.track, required this.error});
+  final MusicTrack? track;
+  final String? error;
+
+  @override
+  Widget build(BuildContext context) => CoverBackdrop(
+    track: track,
+    builder: (context, art, back) {
+      final theme = Theme.of(context);
+      return LayoutBuilder(
         builder: (context, box) {
           final wide = box.maxWidth >= 760;
           final artWidth = min(box.maxHeight, box.maxWidth - 380);
@@ -260,9 +284,9 @@ class _PlayerState extends State<_Player> {
             ],
           );
         },
-      ),
-    );
-  }
+      );
+    },
+  );
 
   Widget _info(
     BuildContext context,
@@ -316,7 +340,7 @@ class _PlayerState extends State<_Player> {
               ),
               const SizedBox(height: 6),
               Text(
-                widget.error ?? track?.artist ?? '',
+                error ?? track?.artist ?? '',
                 maxLines: 2,
                 overflow: TextOverflow.ellipsis,
                 style: theme.textTheme.bodyLarge?.copyWith(

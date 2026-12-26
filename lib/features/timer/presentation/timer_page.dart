@@ -1,6 +1,7 @@
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
@@ -13,7 +14,11 @@ import 'timer_readout.dart';
 /// «Фокус»: время поверх сцены из «Атмосферы». Она в цвете, пока звучит фон
 /// или идёт таймер; в тишине остаётся контур.
 class TimerPage extends StatefulWidget {
-  const TimerPage({super.key});
+  const TimerPage({super.key, this.russian = true, this.header});
+  final bool russian;
+
+  /// Заголовок телефона: стоит на сцене и берёт её цвет текста.
+  final Widget? header;
 
   @override
   State<TimerPage> createState() => _TimerPageState();
@@ -53,7 +58,7 @@ class _TimerPageState extends State<TimerPage> {
         final ink = lit
             ? ScenePanorama.ink(scene)
             : theme.colorScheme.onSurface;
-        return Stack(
+        final page = Stack(
           fit: StackFit.expand,
           children: [
             AnimatedSwitcher(
@@ -72,6 +77,9 @@ class _TimerPageState extends State<TimerPage> {
             // Подписи и значки берут цвет, читаемый на выбранной сцене.
             Theme(
               data: theme.copyWith(
+                textButtonTheme: TextButtonThemeData(
+                  style: TextButton.styleFrom(foregroundColor: ink),
+                ),
                 iconButtonTheme: IconButtonThemeData(
                   style: theme.iconButtonTheme.style?.copyWith(
                     foregroundColor: WidgetStateProperty.resolveWith(
@@ -94,6 +102,13 @@ class _TimerPageState extends State<TimerPage> {
             ),
           ],
         );
+        if (widget.header == null) return page;
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+          value: ink.computeLuminance() > 0.5
+              ? SystemUiOverlayStyle.light
+              : SystemUiOverlayStyle.dark,
+          child: page,
+        );
       },
     );
   }
@@ -106,6 +121,8 @@ class _TimerPageState extends State<TimerPage> {
     Color ink,
   ) {
     final cubit = context.read<TimerCubit>();
+    String t(String ru, String en) => widget.russian ? ru : en;
+    final phone = widget.header != null;
     final current = state.current;
     final focus = state.mode == TimerMode.pomodoro;
     final configurable =
@@ -119,7 +136,12 @@ class _TimerPageState extends State<TimerPage> {
       spacing: 16,
       runSpacing: 12,
       children: [
-        _ModeSwitch(mode: state.mode, ink: ink, onChanged: cubit.selectMode),
+        _ModeSwitch(
+          mode: state.mode,
+          ink: ink,
+          russian: widget.russian,
+          onChanged: cubit.selectMode,
+        ),
         Row(
           mainAxisSize: MainAxisSize.min,
           children: [
@@ -128,40 +150,108 @@ class _TimerPageState extends State<TimerPage> {
                 child: _ScenePicker(
                   atmosphere: atmosphere,
                   ink: ink,
+                  russian: widget.russian,
                   onPicked: (id) => setState(() => _picked = id),
                 ),
               ),
-            IconButton(
-              tooltip: 'Показывать в трее',
-              isSelected: state.showInTray,
-              onPressed: () => cubit.setShowInTray(!state.showInTray),
-              icon: const Icon(Icons.push_pin_outlined, size: 18),
-              selectedIcon: const Icon(Icons.push_pin_rounded, size: 18),
-            ),
+            if (!phone)
+              IconButton(
+                tooltip: 'Показывать в трее',
+                isSelected: state.showInTray,
+                onPressed: () => cubit.setShowInTray(!state.showInTray),
+                icon: const Icon(Icons.push_pin_outlined, size: 18),
+                selectedIcon: const Icon(Icons.push_pin_rounded, size: 18),
+              ),
           ],
         ),
       ],
     );
+    final note = Text(
+      _note(state, t),
+      style: TextStyle(fontSize: 14, color: ink.withValues(alpha: 0.86)),
+    );
+    final key = PlayKey(
+      size: 64,
+      playing: current.running,
+      tooltip: current.running ? t('Пауза', 'Pause') : t('Запустить', 'Start'),
+      onPressed: cubit.toggle,
+    );
+    final keys = [
+      if (!configurable) ...[
+        IconButton(
+          tooltip: t('Сбросить', 'Reset'),
+          onPressed: cubit.reset,
+          icon: const Icon(Icons.stop_rounded, size: 26),
+        ),
+      ],
+      if (focus && !configurable) ...[
+        const SizedBox(width: 4),
+        IconButton(
+          tooltip: t('Следующий этап', 'Next phase'),
+          onPressed: current.finished ? null : cubit.skip,
+          icon: const Icon(Icons.skip_next_rounded, size: 28),
+        ),
+      ],
+    ];
+    final steps = [
+      _Stepper(
+        label: t('Работа, мин', 'Focus, min'),
+        russian: widget.russian,
+        value: state.workMinutes,
+        min: 1,
+        max: 180,
+        onChanged: (v) => cubit.configure(workMinutes: v),
+      ),
+      _Stepper(
+        label: t('Отдых, мин', 'Rest, min'),
+        russian: widget.russian,
+        value: state.restMinutes,
+        min: 1,
+        max: 60,
+        onChanged: (v) => cubit.configure(restMinutes: v),
+      ),
+      _Stepper(
+        label: t('Повторы', 'Repeats'),
+        russian: widget.russian,
+        value: state.repeats,
+        min: 1,
+        max: 12,
+        onChanged: (v) => cubit.configure(repeats: v),
+      ),
+    ];
     return LayoutBuilder(
       builder: (context, box) {
         final wide = box.maxWidth >= 640;
-        final side = wide ? 48.0 : 24.0;
+        final side = wide
+            ? 48.0
+            : phone
+            ? 16.0
+            : 24.0;
         final width = box.maxWidth - side * 2;
-        final size = min(168.0, min(width * 0.24, box.maxHeight * 0.25));
+        // На телефоне минуты стоят над секундами: цифры вдвое крупнее.
+        final stacked = phone && !wide && box.maxHeight > box.maxWidth;
+        final size = stacked
+            ? min(width * 0.42, box.maxHeight * 0.165)
+            : min(168.0, min(width * 0.24, box.maxHeight * 0.25));
+        final time = shortTimerTime(state.time);
         return SingleChildScrollView(
           padding: EdgeInsets.fromLTRB(
             side,
-            24 + MediaQuery.paddingOf(context).top,
+            (phone ? 4 : 24) + MediaQuery.paddingOf(context).top,
             side,
             24,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
+              ?widget.header,
+              if (phone) const SizedBox(height: 8),
               SizedBox(width: width, child: top),
-              SizedBox(height: (box.maxHeight * 0.075).clamp(20, 64)),
+              SizedBox(
+                height: phone ? 20 : (box.maxHeight * 0.075).clamp(20, 64),
+              ),
               Text(
-                _title(state),
+                _title(state, t),
                 style: const TextStyle(
                   fontSize: 20,
                   fontWeight: FontWeight.w600,
@@ -169,7 +259,7 @@ class _TimerPageState extends State<TimerPage> {
               ),
               const SizedBox(height: 12),
               Semantics(
-                label: '${state.label}: ${state.time}',
+                label: '${_title(state, t)}: ${state.time}',
                 child: ExcludeSemantics(
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -177,14 +267,22 @@ class _TimerPageState extends State<TimerPage> {
                     child: Transform.translate(
                       // У шрифта поле слева от цифры: равняем с подписью.
                       offset: Offset(-size * 0.07, 0),
-                      child: TimerReadout(
-                        value: shortTimerTime(state.time),
-                        style: TextStyle(
-                          fontFamily: WaloneDesign.digits,
-                          fontSize: size,
-                          height: 1.05,
-                          color: ink,
-                        ),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          for (final (i, part)
+                              in (stacked ? time.split(':') : [time]).indexed)
+                            TimerReadout(
+                              key: ValueKey(i),
+                              value: part,
+                              style: TextStyle(
+                                fontFamily: WaloneDesign.digits,
+                                fontSize: size,
+                                height: 1.05,
+                                color: ink,
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
@@ -200,74 +298,45 @@ class _TimerPageState extends State<TimerPage> {
                       _Phases(ink: ink),
                       const SizedBox(height: 10),
                     ],
-                    Text(
-                      _note(state),
-                      style: TextStyle(
-                        fontSize: 14,
-                        color: ink.withValues(alpha: 0.86),
-                      ),
-                    ),
+                    if (!phone) note,
                   ],
                 ),
               ),
-              const SizedBox(height: 24),
-              Wrap(
-                spacing: 20,
-                runSpacing: 16,
-                crossAxisAlignment: WrapCrossAlignment.center,
-                children: [
-                  Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      PlayKey(
-                        size: 64,
-                        playing: current.running,
-                        tooltip: current.running ? 'Пауза' : 'Запустить',
-                        onPressed: cubit.toggle,
-                      ),
-                      if (!configurable) ...[
-                        const SizedBox(width: 12),
-                        IconButton(
-                          tooltip: 'Сбросить',
-                          onPressed: cubit.reset,
-                          icon: const Icon(Icons.stop_rounded, size: 26),
-                        ),
-                      ],
-                      if (focus && !configurable) ...[
-                        const SizedBox(width: 4),
-                        IconButton(
-                          tooltip: 'Следующий этап',
-                          onPressed: current.finished ? null : cubit.skip,
-                          icon: const Icon(Icons.skip_next_rounded, size: 28),
-                        ),
-                      ],
-                    ],
-                  ),
-                  if (configurable) ...[
-                    _Stepper(
-                      label: 'Работа, мин',
-                      value: state.workMinutes,
-                      min: 1,
-                      max: 180,
-                      onChanged: (v) => cubit.configure(workMinutes: v),
-                    ),
-                    _Stepper(
-                      label: 'Отдых, мин',
-                      value: state.restMinutes,
-                      min: 1,
-                      max: 60,
-                      onChanged: (v) => cubit.configure(restMinutes: v),
-                    ),
-                    _Stepper(
-                      label: 'Повторы',
-                      value: state.repeats,
-                      min: 1,
-                      max: 12,
-                      onChanged: (v) => cubit.configure(repeats: v),
-                    ),
+              if (phone) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(child: note),
+                    ...keys,
+                    const SizedBox(width: 12),
+                    key,
                   ],
-                ],
-              ),
+                ),
+              ] else ...[
+                const SizedBox(height: 24),
+                Wrap(
+                  spacing: 20,
+                  runSpacing: 16,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [key, const SizedBox(width: 12), ...keys],
+                    ),
+                    if (configurable && !phone) ...steps,
+                  ],
+                ),
+              ],
+              if (configurable && phone) ...[
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: width,
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Row(spacing: 12, children: steps),
+                  ),
+                ),
+              ],
             ],
           ),
         );
@@ -295,38 +364,46 @@ Object _shown(TimerState s) => (
 String shortTimerTime(String time) =>
     time.startsWith('00:') ? time.substring(3) : time;
 
-String _title(TimerState s) {
+typedef _Text = String Function(String ru, String en);
+
+String _title(TimerState s, _Text t) {
   if (s.mode == TimerMode.stopwatch) {
     return s.stopwatch.running
-        ? 'Секундомер идёт'
+        ? t('Секундомер идёт', 'Stopwatch running')
         : s.stopwatch.elapsed > Duration.zero
-        ? 'На паузе'
-        : 'Секундомер';
+        ? t('На паузе', 'Paused')
+        : t('Секундомер', 'Stopwatch');
   }
   final p = s.pomodoro;
-  if (p.finished) return 'Готово, можно отдохнуть';
+  if (p.finished) return t('Готово, можно отдохнуть', 'Done, time to rest');
   if (!p.running && p.elapsed == Duration.zero && p.phase == 0) {
-    return 'Готово к работе';
+    return t('Готово к работе', 'Ready to focus');
   }
-  final phase =
-      '${s.resting ? 'Отдых' : 'Работа'}, ${p.phase ~/ 2 + 1} из ${s.repeats}';
-  return p.running ? phase : 'На паузе: ${phase.toLowerCase()}';
+  final round = p.phase ~/ 2 + 1;
+  final phase = s.resting
+      ? t('Отдых, $round из ${s.repeats}', 'Rest, $round of ${s.repeats}')
+      : t('Работа, $round из ${s.repeats}', 'Focus, $round of ${s.repeats}');
+  return p.running ? phase : t('На паузе: ', 'Paused: ') + phase.toLowerCase();
 }
 
-String _length(int minutes) => [
-  if (minutes >= 60) '${minutes ~/ 60} ч',
-  if (minutes % 60 > 0) '${minutes % 60} мин',
+String _length(int minutes, _Text t) => [
+  if (minutes >= 60) '${minutes ~/ 60} ${t('ч', 'h')}',
+  if (minutes % 60 > 0) '${minutes % 60} ${t('мин', 'min')}',
 ].join(' ');
 
-String _note(TimerState s) {
+String _note(TimerState s, _Text t) {
   if (s.mode == TimerMode.stopwatch) {
-    return 'Считает время, пока не остановите';
+    return t('Считает время, пока не остановите', 'Counts until you stop it');
   }
   final p = s.pomodoro;
-  if (p.finished) return 'Отработано ${_length(s.workMinutes * s.repeats)}';
+  final work = _length(s.workMinutes * s.repeats, t);
+  if (p.finished) return t('Отработано $work', 'Focused for $work');
   if (!p.running) {
-    return 'Работы ${_length(s.workMinutes * s.repeats)}, вместе с отдыхом '
-        '${_length((s.workMinutes + s.restMinutes) * s.repeats)}';
+    final all = _length((s.workMinutes + s.restMinutes) * s.repeats, t);
+    return t(
+      'Работы $work, вместе с отдыхом $all',
+      '$work of focus, $all with rest',
+    );
   }
   String at(Duration left) {
     final time = DateTime.now().add(left);
@@ -339,9 +416,13 @@ String _note(TimerState s) {
   for (var phase = p.phase + 1; phase < s.repeats * 2; phase++) {
     left += Duration(minutes: phase.isOdd ? s.restMinutes : s.workMinutes);
   }
-  return p.phase == s.repeats * 2 - 1
-      ? 'Закончите в $next'
-      : '${s.resting ? 'Работа' : 'Перерыв'} в $next, закончите в ${at(left)}';
+  if (p.phase == s.repeats * 2 - 1) {
+    return t('Закончите в $next', 'Done at $next');
+  }
+  final end = at(left);
+  return s.resting
+      ? t('Работа в $next, закончите в $end', 'Focus at $next, done at $end')
+      : t('Перерыв в $next, закончите в $end', 'Break at $next, done at $end');
 }
 
 /// Этапы отрезками по их длине: 25 минут работы, 5 отдыха и так далее.
@@ -401,9 +482,11 @@ class _ModeSwitch extends StatelessWidget {
   const _ModeSwitch({
     required this.mode,
     required this.ink,
+    required this.russian,
     required this.onChanged,
   });
   final TimerMode mode;
+  final bool russian;
   final Color ink;
   final ValueChanged<TimerMode> onChanged;
 
@@ -418,9 +501,15 @@ class _ModeSwitch extends StatelessWidget {
         ),
       ),
     ),
-    segments: const [
-      ButtonSegment(value: TimerMode.pomodoro, label: Text('Помодоро')),
-      ButtonSegment(value: TimerMode.stopwatch, label: Text('Секундомер')),
+    segments: [
+      ButtonSegment(
+        value: TimerMode.pomodoro,
+        label: Text(russian ? 'Помодоро' : 'Pomodoro'),
+      ),
+      ButtonSegment(
+        value: TimerMode.stopwatch,
+        label: Text(russian ? 'Секундомер' : 'Stopwatch'),
+      ),
     ],
     selected: {mode},
     onSelectionChanged: (value) => onChanged(value.single),
@@ -432,9 +521,11 @@ class _ScenePicker extends StatelessWidget {
   const _ScenePicker({
     required this.atmosphere,
     required this.ink,
+    required this.russian,
     required this.onPicked,
   });
   final AtmosphereCubit atmosphere;
+  final bool russian;
   final Color ink;
   final ValueChanged<String> onPicked;
 
@@ -443,7 +534,8 @@ class _ScenePicker extends StatelessWidget {
     scrollDirection: Axis.horizontal,
     child: Row(
       children: [
-        for (final MapEntry(key: id, value: title) in ambientTitles.entries)
+        for (final MapEntry(key: id, value: title)
+            in (russian ? ambientTitles : ambientTitlesEn).entries)
           _tile(id, title),
       ],
     ),
@@ -488,12 +580,14 @@ class _ScenePicker extends StatelessWidget {
 class _Stepper extends StatelessWidget {
   const _Stepper({
     required this.label,
+    required this.russian,
     required this.value,
     required this.min,
     required this.max,
     required this.onChanged,
   });
   final String label;
+  final bool russian;
   final int value;
   final int min;
   final int max;
@@ -507,7 +601,7 @@ class _Stepper extends StatelessWidget {
         mainAxisSize: MainAxisSize.min,
         children: [
           IconButton(
-            tooltip: 'Уменьшить: $label',
+            tooltip: '${russian ? 'Уменьшить' : 'Decrease'}: $label',
             onPressed: onChanged != null && value > min
                 ? () => onChanged!(value - 1)
                 : null,
@@ -531,7 +625,7 @@ class _Stepper extends StatelessWidget {
             ),
           ),
           IconButton(
-            tooltip: 'Увеличить: $label',
+            tooltip: '${russian ? 'Увеличить' : 'Increase'}: $label',
             onPressed: onChanged != null && value < max
                 ? () => onChanged!(value + 1)
                 : null,

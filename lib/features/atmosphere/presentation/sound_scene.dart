@@ -25,7 +25,7 @@ class SoundScene extends StatelessWidget {
     // Непрозрачные тона: наложенные части рисунка не просвечивают.
     Color shade(double alpha) => Color.alphaBlend(
       scheme.onSurface.withValues(alpha: alpha),
-      scheme.surface,
+      Theme.of(context).scaffoldBackgroundColor,
     );
     return ExcludeSemantics(
       child: RepaintBoundary(
@@ -211,7 +211,8 @@ class _ScenePainter extends CustomPainter {
     Color tone(int color) => back != null
         ? ink
         : faint
-        ? Color.lerp(ScenePanorama.sky(id), Color(color), 0.32)!
+        // Громче звук — ярче рисунок, но текст поверх всё ещё читается.
+        ? Color.lerp(ScenePanorama.sky(id), Color(color), 0.16 + 0.36 * volume)!
         : Color(color);
     void sky(int color) => canvas.drawRect(
       Rect.fromLTWH(0, 0, wide, 100),

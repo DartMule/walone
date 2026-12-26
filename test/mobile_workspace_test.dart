@@ -9,6 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/core/design_system.dart';
 import 'package:walone/features/atmosphere/domain/atmosphere.dart';
 import 'package:walone/features/music/domain/music.dart';
+import 'package:walone/features/music/presentation/playlist_shelf.dart';
 import 'package:walone/features/profile/data/profile_backups.dart';
 import 'package:walone/features/profile/presentation/profile_page.dart';
 import 'package:walone/mobile_workspace.dart';
@@ -140,6 +141,8 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.tap(find.byTooltip('Профиль и устройства'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Подключить устройство'));
     await tester.pump();
     await tester.runAsync(() async {
@@ -167,7 +170,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.text('Sunrise'));
     await tester.pumpAndSettle();
-    expect(find.text('Плеер'), findsOneWidget);
+    expect(find.byTooltip('Свернуть'), findsOneWidget);
     expect(find.text('02:00'), findsOneWidget);
     await tester.tap(find.byTooltip('Таймер сна'));
     await tester.pumpAndSettle();
@@ -188,10 +191,16 @@ void main() {
     expect(session.sleep.state, isNull);
     for (final (tab, label) in [
       ('Музыка', '1 трек'),
-      ('Звуки', 'Дождь'),
-      ('Таймер', 'Старт'),
+      ('Атмосфера', 'Дождь'),
+      ('Статистика', 'Дней подряд с целью: 0'),
+      ('Фокус', 'Готово к работе'),
     ]) {
-      await tester.tap(find.text(tab));
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text(tab),
+        ),
+      );
       await tester.pumpAndSettle();
       expect(find.text(label), findsOneWidget);
     }
@@ -200,7 +209,7 @@ void main() {
     expect(find.byType(NavigationRail), findsOneWidget);
     await tester.tap(find.text('Sunrise'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('Очередь'));
+    await tester.tap(find.byTooltip('Очередь'));
     await tester.pumpAndSettle();
     expect(find.byType(BottomSheet), findsOneWidget);
     await tester.tapAt(const Offset(20, 20));
@@ -217,16 +226,25 @@ void main() {
       }, session.music.state.library.selectedID!);
     });
     await tester.pumpAndSettle();
-    // Плитка в ленте и заголовок открытого плейлиста.
-    expect(find.text('Новый список'), findsNWidgets(2));
-    await tester.tap(find.text('Все треки'));
+    // Созданный плейлист открыт; «Треки» возвращают ко всей медиатеке.
+    expect(find.text('Новый список'), findsOneWidget);
+    await tester.tap(find.text('Треки'));
     await tester.pumpAndSettle();
     await saved(() => session.music.state.library.selectedID == allMusicID);
-    expect(find.text('Новый список'), findsOneWidget);
+    expect(find.text('Новый список'), findsNothing);
+    await tester.tap(find.text('Исполнители'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Новый список'));
+    await saved(() => session.music.state.library.selectedID != allMusicID);
+    // «Назад» из плейлиста ведёт к полке, повторно — в него же.
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistShelf), findsOneWidget);
     await tester.tap(find.text('Новый список'));
     await tester.pumpAndSettle();
-    await saved(() => session.music.state.library.selectedID != allMusicID);
-    expect(find.text('Новый список'), findsNWidgets(2));
+    expect(find.byType(PlaylistShelf), findsNothing);
     expect(find.text('Sunrise'), findsWidgets);
     await tester.tap(find.byTooltip('Обмен плейлистами'));
     await tester.pumpAndSettle();
@@ -237,7 +255,7 @@ void main() {
     );
     await tester.tap(find.byType(BackButton));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Плейлисты'));
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
     await tester.pumpAndSettle();
     expect(find.text('Добавить файлы'), findsOneWidget);
     expect(find.text('Удалить плейлист'), findsOneWidget);

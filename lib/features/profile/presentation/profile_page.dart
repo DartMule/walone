@@ -30,18 +30,23 @@ class ProfileButton extends StatelessWidget {
     return IconButton(
       tooltip: russian ? 'Профиль и копии' : 'Profile and backups',
       icon: const Icon(Icons.account_circle_outlined),
-      onPressed: () async {
-        final changed = await Navigator.push<bool>(
-          context,
-          MaterialPageRoute(
-            builder: (_) =>
-                _ProfilePage(backups: access.backups, russian: russian),
-          ),
-        );
-        if (changed == true) await access.reload();
-      },
+      onPressed: () => openProfile(context, access, russian),
     );
   }
+}
+
+Future<void> openProfile(
+  BuildContext context,
+  ProfileAccess access,
+  bool russian,
+) async {
+  final changed = await Navigator.push<bool>(
+    context,
+    MaterialPageRoute(
+      builder: (_) => _ProfilePage(backups: access.backups, russian: russian),
+    ),
+  );
+  if (changed == true) await access.reload();
 }
 
 void openDeviceSetup(
