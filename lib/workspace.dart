@@ -15,8 +15,10 @@ import 'playback_session.dart';
 import 'features/profile/data/profile_backups.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'core/widgets.dart';
+import 'features/atmosphere/domain/atmosphere.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart';
+import 'features/atmosphere/presentation/sound_scene.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
 import 'features/music/data/mobile_sources.dart';
@@ -269,24 +271,9 @@ class WorkspacePage extends StatefulWidget {
 class _WorkspacePageState extends State<WorkspacePage>
     with WidgetsBindingObserver {
   int _section = 0;
-  final _playerKey = GlobalKey();
   final _musicPageKey = GlobalKey<MusicPageState>();
-  double _playerHeight = 0;
-  bool _measurementScheduled = false;
+  bool _soundOpen = false;
   WaloneGlassHostState? _appearance;
-
-  void _measurePlayer() {
-    if (_measurementScheduled) return;
-    _measurementScheduled = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      _measurementScheduled = false;
-      if (!mounted) return;
-      final height = _playerKey.currentContext?.size?.height ?? 0;
-      if ((height - _playerHeight).abs() > 0.5) {
-        setState(() => _playerHeight = height);
-      }
-    });
-  }
 
   late final SettingsCubit _settings;
   @override
@@ -343,13 +330,17 @@ class _WorkspacePageState extends State<WorkspacePage>
   @override
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
-      _measurePlayer();
       final wide = constraints.maxWidth >= 760;
       final appearance = _appearance = WaloneGlassHost.maybeOf(context);
       final compact = wide && (appearance?.compactPlayer ?? false);
-      // В компактном режиме все панели читают GlassBackdrop.color, а не снимок окна.
-      appearance?.setLiveBackdropNeeded(!compact);
-      void togglePlayer() => appearance?.setCompactPlayer(!compact);
+      // Плеер стоит под содержимым, а не поверх: панели читают ровный цвет
+      // GlassBackdrop.color, снимок окна не нужен.
+      appearance?.setLiveBackdropNeeded(false);
+      void togglePlayer() {
+        setState(() => _soundOpen = false);
+        appearance?.setCompactPlayer(!compact);
+      }
+
       final page = KeyedSubtree(
         key: PageStorageKey(_section),
         child: switch (_section) {
@@ -384,107 +375,42 @@ class _WorkspacePageState extends State<WorkspacePage>
           child: Row(
             children: [
               if (wide)
-                if (compact)
-                  GlassBackdrop.color(
-                    Theme.of(context).scaffoldBackgroundColor,
-                    child: sidebar,
-                  )
-                else
-                  sidebar,
+                GlassBackdrop.color(
+                  Theme.of(context).scaffoldBackgroundColor,
+                  child: sidebar,
+                ),
               Expanded(
                 child: Stack(
                   key: const ValueKey('workspace-content'),
                   children: [
                     Positioned.fill(
                       child: RepaintBoundary(
-                        child: MediaQuery(
-                          data: MediaQuery.of(context).copyWith(
-                            padding: MediaQuery.paddingOf(context).copyWith(
-                              bottom: compact ? 0 : _playerHeight + 32,
+                        child: Center(
+                          child: ConstrainedBox(
+                            // Сцена «Фокуса» идёт до краёв окна.
+                            constraints: BoxConstraints(
+                              maxWidth: _section == 4 ? double.infinity : 1320,
                             ),
-                          ),
-                          child: Center(
-                            child: ConstrainedBox(
-                              constraints: const BoxConstraints(maxWidth: 1320),
-                              // Под плавающим плеером фон должен оставаться живым.
-                              child: compact
-                                  ? GlassBackdrop.color(
-                                      Theme.of(context).scaffoldBackgroundColor,
-                                      child: page,
-                                    )
-                                  : page,
+                            child: GlassBackdrop.color(
+                              Theme.of(context).scaffoldBackgroundColor,
+                              child: page,
                             ),
                           ),
                         ),
                       ),
                     ),
-                    if (!compact)
+                    if (_soundOpen && !compact)
                       Positioned(
-                        left: wide ? 24 : 12,
-                        right: wide ? 24 : 12,
-                        bottom: 16,
-                        child:
-                            NotificationListener<SizeChangedLayoutNotification>(
-                              onNotification: (_) {
-                                _measurePlayer();
-                                return true;
-                              },
-                              child: GlassAbove(
-                                child: SizeChangedLayoutNotifier(
-                                  child: RepaintBoundary(
-                                    child: FrostedPanel(
-                                      key: _playerKey,
-                                      radius: WaloneDesign.playerRadius,
-                                      child: Column(
-                                        mainAxisSize: MainAxisSize.min,
-                                        children: [
-                                          MusicPlayerBar(
-                                            onOpenLibrary: _openMusicLibrary,
-                                          ),
-                                          Padding(
-                                            padding: const EdgeInsets.fromLTRB(
-                                              16,
-                                              0,
-                                              16,
-                                              8,
-                                            ),
-                                            child: Row(
-                                              crossAxisAlignment:
-                                                  CrossAxisAlignment.start,
-                                              children: [
-                                                for (final section in [
-                                                  1,
-                                                  0,
-                                                  2,
-                                                  null,
-                                                ]) ...[
-                                                  if (section != 1)
-                                                    const SizedBox(width: 12),
-                                                  Expanded(
-                                                    child: _PlayerChannel(
-                                                      section: section,
-                                                      onSectionSelected:
-                                                          _selectSection,
-                                                    ),
-                                                  ),
-                                                ],
-                                              ],
-                                            ),
-                                          ),
-                                          GlobalMixerBar(
-                                            onCompact:
-                                                wide &&
-                                                    appearance?.ready == true
-                                                ? togglePlayer
-                                                : null,
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                            ),
+                        right: 12,
+                        bottom: 12,
+                        width: 360,
+                        child: _SoundPanel(
+                          onClose: () => setState(() => _soundOpen = false),
+                          onSectionSelected: _selectSection,
+                          onCompact: wide && appearance?.ready == true
+                              ? togglePlayer
+                              : null,
+                        ),
                       ),
                   ],
                 ),
@@ -496,6 +422,19 @@ class _WorkspacePageState extends State<WorkspacePage>
           mainAxisSize: MainAxisSize.min,
           children: [
             const MusicImportBar(),
+            if (!compact) ...[
+              const GlobalPauseNotice(),
+              MusicPlayerBar(
+                onOpenLibrary: _openMusicLibrary,
+                trailing: TapRegion(
+                  groupId: _SoundPanel,
+                  child: _SoundButton(
+                    open: _soundOpen,
+                    onPressed: () => setState(() => _soundOpen = !_soundOpen),
+                  ),
+                ),
+              ),
+            ],
             if (!wide)
               FrostedPanel(
                 radius: 0,
@@ -526,7 +465,7 @@ class _WorkspacePageState extends State<WorkspacePage>
 
 // Идентификаторы разделов сохраняют маршруты нативного меню и плеера.
 const _destinations = [
-  (id: 4, title: 'Таймеры', icon: Icons.timer_outlined),
+  (id: 4, title: 'Фокус', icon: Icons.timer_outlined),
   (id: 5, title: 'Статистика', icon: Icons.bar_chart_rounded),
   (id: 0, title: 'Атмосфера', icon: Icons.air_rounded),
   (id: 1, title: 'Моя музыка', icon: Icons.music_note_outlined),
@@ -707,7 +646,7 @@ class WorkspaceSidebar extends StatelessWidget {
                             Column(
                               crossAxisAlignment: CrossAxisAlignment.stretch,
                               children: [
-                                heading('Фокус'),
+                                heading('Работа'),
                                 destination(0),
                                 destination(1),
                                 heading('Звук'),
@@ -1099,9 +1038,8 @@ class GlobalMixerBar extends StatelessWidget {
           return Column(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const GlobalPauseNotice(),
               Padding(
-                padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+                padding: const EdgeInsets.fromLTRB(4, 0, 4, 4),
                 child: Row(
                   children: [
                     Expanded(
@@ -1155,6 +1093,110 @@ class GlobalMixerBar extends StatelessWidget {
           );
         },
       );
+}
+
+/// Открывает громкости; показывает, какие звуки атмосферы включены.
+class _SoundButton extends StatelessWidget {
+  const _SoundButton({required this.open, required this.onPressed});
+  final bool open;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) =>
+      BlocSelector<AtmosphereCubit, AtmosphereState, AtmosphereMix?>(
+        selector: (state) =>
+            state.running && state.mix.layers.values.any((l) => l.enabled)
+            ? state.mix
+            : null,
+        builder: (context, mix) {
+          final scheme = Theme.of(context).colorScheme;
+          return Tooltip(
+            message: 'Громкость звуков',
+            child: TextButton(
+              onPressed: onPressed,
+              style: TextButton.styleFrom(
+                backgroundColor: open
+                    ? scheme.primaryContainer
+                    : scheme.surfaceContainerHigh,
+                foregroundColor: scheme.onSurface,
+                minimumSize: const Size(0, 44),
+                padding: EdgeInsets.fromLTRB(mix == null ? 12 : 6, 0, 12, 0),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (mix != null) ...[
+                    MixCover(mix: mix, size: 32),
+                    const SizedBox(width: 8),
+                  ],
+                  const Text('Звук'),
+                  const SizedBox(width: 8),
+                  const Icon(Icons.tune_rounded, size: 18),
+                ],
+              ),
+            ),
+          );
+        },
+      );
+}
+
+/// Громкости всех источников и общая пауза.
+class _SoundPanel extends StatelessWidget {
+  const _SoundPanel({
+    required this.onClose,
+    required this.onSectionSelected,
+    required this.onCompact,
+  });
+  final VoidCallback onClose;
+  final ValueChanged<int> onSectionSelected;
+  final VoidCallback? onCompact;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return CallbackShortcuts(
+      bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
+      child: FocusScope(
+        autofocus: true,
+        child: TapRegion(
+          groupId: _SoundPanel,
+          onTapOutside: (_) {
+            // Нажатие в меню паузы — ещё не уход с панели.
+            if (ModalRoute.of(context)?.isCurrent ?? true) onClose();
+          },
+          child: Material(
+            key: const ValueKey('sound-panel'),
+            color: scheme.surface,
+            elevation: 12,
+            shadowColor: Colors.black.withValues(alpha: 0.35),
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(WaloneDesign.playerRadius),
+              side: BorderSide(color: scheme.outlineVariant, width: 0.5),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  for (final section in const [1, 0, 2, null]) ...[
+                    _PlayerChannel(
+                      section: section,
+                      onSectionSelected: onSectionSelected,
+                    ),
+                    const SizedBox(height: 4),
+                  ],
+                  GlobalMixerBar(onCompact: onCompact),
+                ],
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _PlayerChannel extends StatelessWidget {

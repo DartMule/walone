@@ -1,299 +1,483 @@
-import 'dart:math' as math;
+import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
-import 'sleep_timer_button.dart';
+import '../../atmosphere/domain/atmosphere.dart';
+import '../../atmosphere/presentation/atmosphere_cubit.dart';
+import '../../atmosphere/presentation/sound_scene.dart';
 import 'timer_cubit.dart';
-import 'timer_colors.dart';
 import 'timer_readout.dart';
 
-class TimerPage extends StatelessWidget {
+/// «Фокус»: время поверх сцены из «Атмосферы». Таймер идёт — сцена в цвете,
+/// до старта и на паузе остаётся контур.
+class TimerPage extends StatefulWidget {
   const TimerPage({super.key});
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    backgroundColor: Colors.transparent,
-    appBar: AppBar(
-      title: const Text('Таймеры'),
-      actions: const [SleepTimerButton(russian: true)],
-    ),
-    body: BlocBuilder<TimerCubit, TimerState>(
-      buildWhen: (previous, next) =>
-          (
-            previous.mode,
-            previous.time,
-            previous.label,
-            previous.current.running,
-            previous.current.finished,
-            previous.current.phase,
-            previous.workMinutes,
-            previous.restMinutes,
-            previous.repeats,
-            previous.showInTray,
-          ) !=
-          (
-            next.mode,
-            next.time,
-            next.label,
-            next.current.running,
-            next.current.finished,
-            next.current.phase,
-            next.workMinutes,
-            next.restMinutes,
-            next.repeats,
-            next.showInTray,
-          ),
+  State<TimerPage> createState() => _TimerPageState();
+}
+
+class _TimerPageState extends State<TimerPage> {
+  /// Последний включённый здесь звук: его сцена главнее остальных.
+  String? _picked;
+
+  /// Без включённых звуков рисуется океан: он ничего не воспроизводит.
+  String _scene(AtmosphereState? atmosphere) {
+    final on = {
+      for (final layer in {...?atmosphere?.mix.layers}.entries)
+        if (layer.value.enabled) layer.key: layer.value.volume,
+    };
+    if (on.containsKey(_picked)) return _picked!;
+    if (on.isEmpty) return 'ocean';
+    return on.entries.reduce((a, b) => b.value > a.value ? b : a).key;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final atmosphere = context.watch<AtmosphereCubit?>();
+    final scene = _scene(atmosphere?.state);
+    final volume = atmosphere?.state.mix.layers[scene]?.volume ?? 0.5;
+    final still = MediaQuery.disableAnimationsOf(context);
+    return BlocBuilder<TimerCubit, TimerState>(
+      buildWhen: (previous, next) => _shown(previous) != _shown(next),
       builder: (context, state) {
-        final cubit = context.read<TimerCubit>();
-        final focus = state.mode == TimerMode.pomodoro;
-        final current = state.current;
-        final scheme = Theme.of(context).colorScheme;
-        final phaseColor = pomodoroColor(
-          scheme,
-          resting: focus && state.resting,
-        );
-        final motion = MediaQuery.disableAnimationsOf(context)
-            ? Duration.zero
-            : const Duration(milliseconds: 240);
-        final configurable =
-            !state.pomodoro.running &&
-            state.pomodoro.elapsed == Duration.zero &&
-            state.pomodoro.phase == 0;
-        return TimerColorTransition(
-          color: phaseColor,
-          builder: (context, phaseColor) => ListView(
-            padding: EdgeInsets.fromLTRB(
-              WaloneDesign.pagePadding,
-              WaloneDesign.cardPadding,
-              WaloneDesign.pagePadding,
-              WaloneDesign.pagePadding + MediaQuery.paddingOf(context).bottom,
-            ),
-            children: [
-              Center(
-                child: SegmentedButton<TimerMode>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(
-                      value: TimerMode.pomodoro,
-                      icon: Icon(Icons.local_cafe_outlined),
-                      label: Text('Помодоро'),
-                    ),
-                    ButtonSegment(
-                      value: TimerMode.stopwatch,
-                      icon: Icon(Icons.timer_outlined),
-                      label: Text('Секундомер'),
-                    ),
-                  ],
-                  selected: {state.mode},
-                  onSelectionChanged: (value) => cubit.selectMode(value.single),
-                ),
+        final theme = Theme.of(context);
+        final lit = state.current.running;
+        final ink = lit
+            ? ScenePanorama.ink(scene)
+            : theme.colorScheme.onSurface;
+        return Stack(
+          fit: StackFit.expand,
+          children: [
+            AnimatedSwitcher(
+              duration: still
+                  ? Duration.zero
+                  : const Duration(milliseconds: 600),
+              layoutBuilder: (child, previous) =>
+                  Stack(fit: StackFit.expand, children: [...previous, ?child]),
+              child: ScenePanorama(
+                key: ValueKey((scene, lit)),
+                id: scene,
+                volume: volume,
+                lit: lit,
               ),
-              const SizedBox(height: 24),
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 390),
-                  child: AspectRatio(
-                    aspectRatio: 1,
-                    child: Stack(
-                      alignment: Alignment.center,
-                      children: [
-                        const Positioned.fill(
-                          child: GlassPanel(
-                            radius: 220,
-                            child: SizedBox.expand(),
-                          ),
-                        ),
-                        const Positioned.fill(child: _TimerProgress()),
-                        Padding(
-                          padding: const EdgeInsets.all(34),
-                          child: Column(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              if (focus)
-                                Text(
-                                  '${state.pomodoro.finished ? state.repeats : state.pomodoro.phase ~/ 2 + 1} / ${state.repeats}',
-                                  style: Theme.of(context)
-                                      .textTheme
-                                      .titleMedium,
-                                ),
-                              const SizedBox(height: 8),
-                              AnimatedSwitcher(
-                                duration: motion,
-                                child: Text(
-                                  state.label,
-                                  key: ValueKey(state.label),
-                                  textAlign: TextAlign.center,
-                                  style: Theme.of(context).textTheme.titleLarge
-                                      ?.copyWith(
-                                        color: focus ? phaseColor : null,
-                                      ),
-                                ),
-                              ),
-                              const SizedBox(height: 8),
-                              Semantics(
-                                label: '${state.label}: ${state.time}',
-                                child: ExcludeSemantics(
-                                  child: FittedBox(
-                                    child: TimerReadout(
-                                      value: state.time,
-                                      style: TextStyle(
-                                        fontSize: 54,
-                                        fontWeight: FontWeight.w500,
-                                        color: focus
-                                            ? phaseColor
-                                            : scheme.onSurface,
-                                      ),
-                                    ),
-                                  ),
-                                ),
-                              ),
-                              const SizedBox(height: 16),
-                              Row(
-                                mainAxisAlignment: MainAxisAlignment.center,
-                                children: [
-                                  IconButton(
-                                    tooltip: 'Сбросить',
-                                    onPressed: cubit.reset,
-                                    icon: const Icon(Icons.stop_rounded),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  IconButton.filled(
-                                    style: focus
-                                        ? IconButton.styleFrom(
-                                            backgroundColor: phaseColor,
-                                            foregroundColor:
-                                                ThemeData.estimateBrightnessForColor(
-                                                      phaseColor,
-                                                    ) ==
-                                                    Brightness.dark
-                                                ? Colors.white
-                                                : Colors.black,
-                                          )
-                                        : null,
-                                    iconSize: 36,
-                                    padding: const EdgeInsets.all(12),
-                                    tooltip: current.running
-                                        ? 'Пауза'
-                                        : 'Запустить',
-                                    onPressed: cubit.toggle,
-                                    icon: AnimatedSwitcher(
-                                      duration: motion,
-                                      transitionBuilder: (child, animation) =>
-                                          ScaleTransition(
-                                            scale: animation,
-                                            child: FadeTransition(
-                                              opacity: animation,
-                                              child: child,
-                                            ),
-                                          ),
-                                      child: Icon(
-                                        current.running
-                                            ? Icons.pause_rounded
-                                            : Icons.play_arrow_rounded,
-                                        key: ValueKey(current.running),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(width: 8),
-                                  if (focus)
-                                    IconButton(
-                                      tooltip: 'Следующий этап',
-                                      onPressed: current.finished
-                                          ? null
-                                          : cubit.skip,
-                                      icon: const Icon(Icons.skip_next_rounded),
-                                    )
-                                  else
-                                    const SizedBox(width: 40),
-                                ],
-                              ),
-                              _TimerReveal(
-                                child:
-                                    !current.running &&
-                                        current.elapsed > Duration.zero
-                                    ? const Padding(
-                                        padding: EdgeInsets.only(top: 8),
-                                        child: Text('На паузе'),
-                                      )
-                                    : const SizedBox(width: double.infinity),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
+            ),
+            // Подписи и значки берут цвет, читаемый на выбранной сцене.
+            Theme(
+              data: theme.copyWith(
+                iconButtonTheme: IconButtonThemeData(
+                  style: theme.iconButtonTheme.style?.copyWith(
+                    foregroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.disabled)
+                          ? ink.withValues(alpha: 0.38)
+                          : ink,
+                    ),
+                    backgroundColor: WidgetStateProperty.resolveWith(
+                      (states) => states.contains(WidgetState.selected)
+                          ? ink.withValues(alpha: 0.14)
+                          : null,
                     ),
                   ),
                 ),
               ),
-              const SizedBox(height: 24),
-              _TimerReveal(
-                child: !focus
-                    ? const SizedBox(width: double.infinity)
-                    : Center(
-                        child: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 560),
-                          child: SectionCard(
-                            child: Wrap(
-                              alignment: WrapAlignment.center,
-                              spacing: 20,
-                              runSpacing: 12,
-                              children: [
-                                _Stepper(
-                                  label: 'Работа, мин',
-                                  value: state.workMinutes,
-                                  min: 1,
-                                  max: 180,
-                                  onChanged: configurable
-                                      ? (v) => cubit.configure(workMinutes: v)
-                                      : null,
-                                ),
-                                _Stepper(
-                                  label: 'Отдых, мин',
-                                  value: state.restMinutes,
-                                  min: 1,
-                                  max: 60,
-                                  onChanged: configurable
-                                      ? (v) => cubit.configure(restMinutes: v)
-                                      : null,
-                                ),
-                                _Stepper(
-                                  label: 'Повторы',
-                                  value: state.repeats,
-                                  min: 1,
-                                  max: 12,
-                                  onChanged: configurable
-                                      ? (v) => cubit.configure(repeats: v)
-                                      : null,
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ),
+              child: DefaultTextStyle.merge(
+                style: TextStyle(color: ink),
+                child: _content(context, state, atmosphere, scene, ink),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
+  Widget _content(
+    BuildContext context,
+    TimerState state,
+    AtmosphereCubit? atmosphere,
+    String scene,
+    Color ink,
+  ) {
+    final cubit = context.read<TimerCubit>();
+    final current = state.current;
+    final focus = state.mode == TimerMode.pomodoro;
+    final configurable =
+        focus &&
+        !current.running &&
+        current.elapsed == Duration.zero &&
+        current.phase == 0;
+    final top = Wrap(
+      alignment: WrapAlignment.spaceBetween,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      spacing: 16,
+      runSpacing: 12,
+      children: [
+        _ModeSwitch(mode: state.mode, ink: ink, onChanged: cubit.selectMode),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (atmosphere != null)
+              Flexible(
+                child: _ScenePicker(
+                  atmosphere: atmosphere,
+                  ink: ink,
+                  onPicked: (id) => setState(() => _picked = id),
+                ),
+              ),
+            IconButton(
+              tooltip: 'Показывать в трее',
+              isSelected: state.showInTray,
+              onPressed: () => cubit.setShowInTray(!state.showInTray),
+              icon: const Icon(Icons.push_pin_outlined, size: 18),
+              selectedIcon: const Icon(Icons.push_pin_rounded, size: 18),
+            ),
+          ],
+        ),
+      ],
+    );
+    return LayoutBuilder(
+      builder: (context, box) {
+        final wide = box.maxWidth >= 640;
+        final side = wide ? 48.0 : 24.0;
+        final width = box.maxWidth - side * 2;
+        final size = min(168.0, min(width * 0.24, box.maxHeight * 0.25));
+        return SingleChildScrollView(
+          padding: EdgeInsets.fromLTRB(
+            side,
+            24 + MediaQuery.paddingOf(context).top,
+            side,
+            24,
+          ),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              SizedBox(width: width, child: top),
+              SizedBox(height: (box.maxHeight * 0.075).clamp(20, 64)),
+              Text(
+                _title(state),
+                style: const TextStyle(
+                  fontSize: 20,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
               const SizedBox(height: 12),
-              Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 560),
-                  child: SwitchListTile.adaptive(
-                    contentPadding: EdgeInsets.zero,
-                    title: const Text('Показывать в трее'),
-                    subtitle: const Text(
-                      'Время выбранного режима и управление без окна',
+              Semantics(
+                label: '${state.label}: ${state.time}',
+                child: ExcludeSemantics(
+                  child: FittedBox(
+                    fit: BoxFit.scaleDown,
+                    alignment: Alignment.centerLeft,
+                    child: Transform.translate(
+                      // У шрифта поле слева от цифры: равняем с подписью.
+                      offset: Offset(-size * 0.07, 0),
+                      child: TimerReadout(
+                        value: shortTimerTime(state.time),
+                        style: TextStyle(
+                          fontFamily: WaloneDesign.digits,
+                          fontSize: size,
+                          height: 1.05,
+                          color: ink,
+                        ),
+                      ),
                     ),
-                    value: state.showInTray,
-                    onChanged: cubit.setShowInTray,
                   ),
                 ),
+              ),
+              const SizedBox(height: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 560),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    if (focus) ...[
+                      _Phases(ink: ink),
+                      const SizedBox(height: 10),
+                    ],
+                    Text(
+                      _note(state),
+                      style: TextStyle(
+                        fontSize: 14,
+                        color: ink.withValues(alpha: 0.86),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 24),
+              Wrap(
+                spacing: 20,
+                runSpacing: 16,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      PlayKey(
+                        size: 64,
+                        playing: current.running,
+                        tooltip: current.running ? 'Пауза' : 'Запустить',
+                        onPressed: cubit.toggle,
+                      ),
+                      if (!configurable) ...[
+                        const SizedBox(width: 12),
+                        IconButton(
+                          tooltip: 'Сбросить',
+                          onPressed: cubit.reset,
+                          icon: const Icon(Icons.stop_rounded, size: 26),
+                        ),
+                      ],
+                      if (focus && !configurable) ...[
+                        const SizedBox(width: 4),
+                        IconButton(
+                          tooltip: 'Следующий этап',
+                          onPressed: current.finished ? null : cubit.skip,
+                          icon: const Icon(Icons.skip_next_rounded, size: 28),
+                        ),
+                      ],
+                    ],
+                  ),
+                  if (configurable) ...[
+                    _Stepper(
+                      label: 'Работа, мин',
+                      value: state.workMinutes,
+                      min: 1,
+                      max: 180,
+                      onChanged: (v) => cubit.configure(workMinutes: v),
+                    ),
+                    _Stepper(
+                      label: 'Отдых, мин',
+                      value: state.restMinutes,
+                      min: 1,
+                      max: 60,
+                      onChanged: (v) => cubit.configure(restMinutes: v),
+                    ),
+                    _Stepper(
+                      label: 'Повторы',
+                      value: state.repeats,
+                      min: 1,
+                      max: 12,
+                      onChanged: (v) => cubit.configure(repeats: v),
+                    ),
+                  ],
+                ],
               ),
             ],
           ),
         );
       },
+    );
+  }
+}
+
+/// Всё, что видно на экране, кроме полосы этапов: она обновляется чаще.
+Object _shown(TimerState s) => (
+  s.mode,
+  s.time,
+  s.label,
+  s.current.running,
+  s.current.finished,
+  s.current.phase,
+  s.current.elapsed == Duration.zero,
+  s.workMinutes,
+  s.restMinutes,
+  s.repeats,
+  s.showInTray,
+);
+
+/// «00:18:42» → «18:42»: часы появляются только когда они есть.
+String shortTimerTime(String time) =>
+    time.startsWith('00:') ? time.substring(3) : time;
+
+String _title(TimerState s) {
+  if (s.mode == TimerMode.stopwatch) {
+    return s.stopwatch.running
+        ? 'Секундомер идёт'
+        : s.stopwatch.elapsed > Duration.zero
+        ? 'На паузе'
+        : 'Секундомер';
+  }
+  final p = s.pomodoro;
+  if (p.finished) return 'Готово, можно отдохнуть';
+  if (!p.running && p.elapsed == Duration.zero && p.phase == 0) {
+    return 'Готово к работе';
+  }
+  final phase =
+      '${s.resting ? 'Отдых' : 'Работа'}, ${p.phase ~/ 2 + 1} из ${s.repeats}';
+  return p.running ? phase : 'На паузе: ${phase.toLowerCase()}';
+}
+
+String _length(int minutes) => [
+  if (minutes >= 60) '${minutes ~/ 60} ч',
+  if (minutes % 60 > 0) '${minutes % 60} мин',
+].join(' ');
+
+String _note(TimerState s) {
+  if (s.mode == TimerMode.stopwatch) {
+    return 'Считает время, пока не остановите';
+  }
+  final p = s.pomodoro;
+  if (p.finished) return 'Отработано ${_length(s.workMinutes * s.repeats)}';
+  if (!p.running) {
+    return 'Работы ${_length(s.workMinutes * s.repeats)}, вместе с отдыхом '
+        '${_length((s.workMinutes + s.restMinutes) * s.repeats)}';
+  }
+  String at(Duration left) {
+    final time = DateTime.now().add(left);
+    return '${time.hour.toString().padLeft(2, '0')}:'
+        '${time.minute.toString().padLeft(2, '0')}';
+  }
+
+  var left = s.remaining;
+  final next = at(left);
+  for (var phase = p.phase + 1; phase < s.repeats * 2; phase++) {
+    left += Duration(minutes: phase.isOdd ? s.restMinutes : s.workMinutes);
+  }
+  return p.phase == s.repeats * 2 - 1
+      ? 'Закончите в $next'
+      : '${s.resting ? 'Работа' : 'Перерыв'} в $next, закончите в ${at(left)}';
+}
+
+/// Этапы отрезками по их длине: 25 минут работы, 5 отдыха и так далее.
+class _Phases extends StatelessWidget {
+  const _Phases({required this.ink});
+  final Color ink;
+
+  @override
+  Widget build(BuildContext context) =>
+      BlocSelector<
+        TimerCubit,
+        TimerState,
+        (Duration, int, bool, int, int, int)
+      >(
+        selector: (s) => (
+          s.pomodoro.elapsed,
+          s.pomodoro.phase,
+          s.pomodoro.finished,
+          s.workMinutes,
+          s.restMinutes,
+          s.repeats,
+        ),
+        builder: (context, value) {
+          final (elapsed, phase, finished, work, rest, repeats) = value;
+          return ExcludeSemantics(
+            child: Row(
+              children: [
+                for (var i = 0; i < repeats * 2; i++) ...[
+                  if (i > 0) SizedBox(width: repeats > 5 ? 3 : 6),
+                  Expanded(
+                    flex: i.isEven ? work : rest,
+                    child: ClipRRect(
+                      borderRadius: BorderRadius.circular(3),
+                      child: LinearProgressIndicator(
+                        minHeight: 6,
+                        color: ink,
+                        backgroundColor: ink.withValues(alpha: 0.2),
+                        value: finished || i < phase
+                            ? 1
+                            : i > phase
+                            ? 0
+                            : elapsed.inMilliseconds /
+                                  Duration(minutes: i.isEven ? work : rest)
+                                      .inMilliseconds,
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          );
+        },
+      );
+}
+
+class _ModeSwitch extends StatelessWidget {
+  const _ModeSwitch({
+    required this.mode,
+    required this.ink,
+    required this.onChanged,
+  });
+  final TimerMode mode;
+  final Color ink;
+  final ValueChanged<TimerMode> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SegmentedButton<TimerMode>(
+    showSelectedIcon: false,
+    style: ButtonStyle(
+      foregroundColor: WidgetStatePropertyAll(ink),
+      backgroundColor: WidgetStateProperty.resolveWith(
+        (states) => ink.withValues(
+          alpha: states.contains(WidgetState.selected) ? 0.22 : 0.08,
+        ),
+      ),
+    ),
+    segments: const [
+      ButtonSegment(value: TimerMode.pomodoro, label: Text('Помодоро')),
+      ButtonSegment(value: TimerMode.stopwatch, label: Text('Секундомер')),
+    ],
+    selected: {mode},
+    onSelectionChanged: (value) => onChanged(value.single),
+  );
+}
+
+/// Быстрое включение звуков; рамкой отмечены включённые.
+class _ScenePicker extends StatelessWidget {
+  const _ScenePicker({
+    required this.atmosphere,
+    required this.ink,
+    required this.onPicked,
+  });
+  final AtmosphereCubit atmosphere;
+  final Color ink;
+  final ValueChanged<String> onPicked;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+    scrollDirection: Axis.horizontal,
+    child: Row(
+      children: [
+        for (final MapEntry(key: id, value: title) in ambientTitles.entries)
+          _tile(id, title),
+      ],
     ),
   );
+
+  Widget _tile(String id, String title) {
+    final on = atmosphere.state.mix.layers[id]?.enabled ?? false;
+    return Tooltip(
+      message: title,
+      child: Semantics(
+        label: title,
+        button: true,
+        toggled: on,
+        child: InkWell(
+          key: ValueKey(('scene', id)),
+          borderRadius: BorderRadius.circular(12),
+          onTap: () {
+            if (!on) onPicked(id);
+            atmosphere.setLayer(id, enabled: !on, start: !on);
+          },
+          child: Container(
+            padding: const EdgeInsets.all(2),
+            margin: const EdgeInsets.symmetric(horizontal: 1),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                color: on ? ink : Colors.transparent,
+                width: 2,
+              ),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SoundScene(id: id, size: 32),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 class _Stepper extends StatelessWidget {
@@ -313,7 +497,7 @@ class _Stepper extends StatelessWidget {
   Widget build(BuildContext context) => Column(
     mainAxisSize: MainAxisSize.min,
     children: [
-      Text(label, style: Theme.of(context).textTheme.labelLarge),
+      Text(label, style: const TextStyle(fontSize: 13)),
       Row(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -334,7 +518,10 @@ class _Stepper extends StatelessWidget {
                 '$value',
                 key: ValueKey(value),
                 textAlign: TextAlign.center,
-                style: Theme.of(context).textTheme.titleLarge,
+                style: const TextStyle(
+                  fontSize: 18,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ),
@@ -349,217 +536,4 @@ class _Stepper extends StatelessWidget {
       ),
     ],
   );
-}
-
-class _TimerProgress extends StatelessWidget {
-  const _TimerProgress();
-  @override
-  Widget build(BuildContext context) =>
-      BlocSelector<
-        TimerCubit,
-        TimerState,
-        (TimerMode, Duration, Duration?, bool, bool, int, bool)
-      >(
-        selector: (s) => (
-          s.mode,
-          s.current.elapsed,
-          s.mode == TimerMode.pomodoro ? s.phaseDuration : null,
-          s.current.running,
-          s.current.finished,
-          s.current.phase,
-          s.resting,
-        ),
-        builder: (context, value) {
-          final (mode, elapsed, duration, running, finished, phase, resting) =
-              value;
-          final scheme = Theme.of(context).colorScheme;
-          return TimerColorTransition(
-            color: mode == TimerMode.pomodoro
-                ? pomodoroColor(scheme, resting: resting)
-                : scheme.primary,
-            builder: (context, color) => _TimerRing(
-              key: ValueKey((mode, phase)),
-              elapsed: elapsed,
-              duration: duration,
-              running: running,
-              finished: finished,
-              color: color,
-            ),
-          );
-        },
-      );
-}
-
-class _TimerRing extends StatefulWidget {
-  const _TimerRing({
-    super.key,
-    required this.elapsed,
-    required this.duration,
-    required this.running,
-    required this.finished,
-    required this.color,
-  });
-  final Duration elapsed;
-  final Duration? duration;
-  final bool running;
-  final bool finished;
-  final Color color;
-
-  @override
-  State<_TimerRing> createState() => _TimerRingState();
-}
-
-class _TimerRingState extends State<_TimerRing>
-    with SingleTickerProviderStateMixin {
-  late final _breath = AnimationController(
-    vsync: this,
-    duration: const Duration(milliseconds: 1800),
-  );
-
-  void _syncMotion() {
-    if (widget.running &&
-        !MediaQuery.disableAnimationsOf(context) &&
-        TickerMode.valuesOf(context).enabled) {
-      if (!_breath.isAnimating) _breath.repeat(reverse: true);
-    } else {
-      _breath.stop();
-      _breath.value = 0;
-    }
-  }
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _syncMotion();
-  }
-
-  @override
-  void didUpdateWidget(covariant _TimerRing oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    _syncMotion();
-  }
-
-  @override
-  void dispose() {
-    _breath.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final reduced = MediaQuery.disableAnimationsOf(context);
-    final turns =
-        widget.elapsed.inMicroseconds / Duration.microsecondsPerMinute;
-    return ExcludeSemantics(
-      child: RepaintBoundary(
-        child: Stack(
-          children: [
-            Positioned.fill(
-              child: AnimatedBuilder(
-                animation: _breath,
-                builder: (context, child) => Transform.scale(
-                  key: const ValueKey('timer-breath'),
-                  scale: 1 + Curves.easeInOut.transform(_breath.value) * 0.018,
-                  child: DecoratedBox(
-                    decoration: BoxDecoration(
-                      shape: BoxShape.circle,
-                      border: Border.all(
-                        color: widget.color.withValues(
-                          alpha: widget.running ? 0.22 : 0,
-                        ),
-                        width: 2,
-                      ),
-                      boxShadow: [
-                        BoxShadow(
-                          color: widget.color.withValues(
-                            alpha: widget.running
-                                ? 0.08 + _breath.value * 0.06
-                                : 0,
-                          ),
-                          blurRadius: 20,
-                          spreadRadius: 3,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
-            ),
-            Positioned.fill(
-              child: Padding(
-                padding: const EdgeInsets.all(8),
-                child: TweenAnimationBuilder<double>(
-                  tween: Tween(begin: turns, end: turns),
-                  duration: reduced || !widget.running
-                      ? Duration.zero
-                      : const Duration(milliseconds: 200),
-                  builder: (context, value, child) => Stack(
-                    fit: StackFit.expand,
-                    children: [
-                      CircularProgressIndicator(
-                        value: widget.finished
-                            ? 1
-                            : widget.duration == null
-                            ? value % 1
-                            : (value *
-                                      Duration.microsecondsPerMinute /
-                                      widget.duration!.inMicroseconds)
-                                  .clamp(0, 1),
-                        strokeWidth: 4,
-                        strokeCap: StrokeCap.round,
-                        backgroundColor: widget.color.withValues(alpha: 0.12),
-                        color: widget.color,
-                      ),
-                      if (!reduced &&
-                          (widget.running || widget.elapsed > Duration.zero))
-                        Transform.rotate(
-                          angle: value * math.pi * 2,
-                          child: Align(
-                            alignment: Alignment.topCenter,
-                            child: Container(
-                              key: const ValueKey('timer-orbit'),
-                              width: 10,
-                              height: 10,
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                color: widget.color,
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: widget.color.withValues(alpha: 0.5),
-                                    blurRadius: 10,
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _TimerReveal extends StatelessWidget {
-  const _TimerReveal({required this.child});
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    if (MediaQuery.disableAnimationsOf(context) ||
-        !TickerMode.valuesOf(context).enabled) {
-      return child;
-    }
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: child,
-    );
-  }
 }

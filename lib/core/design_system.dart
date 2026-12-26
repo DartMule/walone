@@ -16,6 +16,9 @@ abstract final class WaloneDesign {
   static const motion = Duration(milliseconds: 200);
   static const blue = Color(0xFF007AFF);
 
+  /// Только цифры и двоеточие.
+  static const digits = 'Unbounded';
+
   /// Цвета клавиши и волны с иконки приложения.
   static const keyFace = Color(0xFFEBE6DA);
   static const keyEdge = Color(0xFFBDB6A6);

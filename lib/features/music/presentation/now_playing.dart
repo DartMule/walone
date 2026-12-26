@@ -1,22 +1,31 @@
+import 'dart:async';
+import 'dart:io';
 import 'dart:math';
-import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
+import '../../atmosphere/presentation/atmosphere_cubit.dart';
+import '../../atmosphere/presentation/sound_scene.dart';
+import '../../timer/presentation/timer_cubit.dart';
+import '../../timer/presentation/timer_page.dart' show shortTimerTime;
+import '../../timer/presentation/timer_readout.dart';
 import '../domain/music.dart';
+import 'cover_color.dart';
 import 'music_cubit.dart';
 import 'music_page.dart';
-import 'track_cover.dart';
 
-/// Плеер на всё окно: обложка и её размытые цвета, медленно плывущие фоном.
+/// Плеер на всё окно: обложка во всю высоту, рядом фон в её цвете.
+/// Без обложки её место занимает сцена из «Атмосферы».
 class NowPlaying extends StatelessWidget {
   const NowPlaying({super.key});
 
   static Future<void> open(BuildContext context) {
     final music = context.read<MusicCubit>();
+    final atmosphere = context.read<AtmosphereCubit?>();
+    final timer = context.read<TimerCubit?>();
     final motion = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 300);
@@ -24,8 +33,14 @@ class NowPlaying extends StatelessWidget {
       PageRouteBuilder<void>(
         transitionDuration: motion,
         reverseTransitionDuration: motion,
-        pageBuilder: (_, _, _) =>
-            BlocProvider.value(value: music, child: const NowPlaying()),
+        pageBuilder: (_, _, _) => MultiBlocProvider(
+          providers: [
+            BlocProvider.value(value: music),
+            if (atmosphere != null) BlocProvider.value(value: atmosphere),
+            if (timer != null) BlocProvider.value(value: timer),
+          ],
+          child: const NowPlaying(),
+        ),
         transitionsBuilder: (_, animation, _, child) =>
             FadeTransition(opacity: animation, child: child),
       ),
@@ -81,218 +96,234 @@ class NowPlaying extends StatelessWidget {
                   a.playing != b.playing ||
                   a.loading != b.loading ||
                   a.error != b.error,
-              builder: _content,
+              builder: (context, state) => _Player(
+                track: state.library.track(state.library.trackID),
+                error: state.error,
+              ),
             ),
           ),
         ),
       ),
     );
   }
-
-  Widget _content(BuildContext context, MusicState state) {
-    final cubit = context.read<MusicCubit>();
-    final track = state.library.track(state.library.trackID);
-    final theme = Theme.of(context);
-    final still = MediaQuery.disableAnimationsOf(context);
-    final fade = still ? Duration.zero : const Duration(milliseconds: 700);
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        AnimatedSwitcher(
-          duration: fade,
-          layoutBuilder: (current, previous) =>
-              Stack(fit: StackFit.expand, children: [...previous, ?current]),
-          child: _Backdrop(
-            key: ValueKey(track?.id),
-            track: track,
-            moving:
-                state.playing &&
-                !still &&
-                (WaloneGlassHost.maybeOf(context)?.windowVisible ?? true),
-          ),
-        ),
-        const ColoredBox(color: Color(0x99000000)),
-        SafeArea(
-          child: LayoutBuilder(
-            builder: (context, constraints) {
-              final cover = min(
-                400.0,
-                min(constraints.maxWidth - 96, constraints.maxHeight - 300),
-              ).clamp(120.0, 400.0);
-              return Center(
-                child: SingleChildScrollView(
-                  padding: const EdgeInsets.symmetric(vertical: 24),
-                  child: SizedBox(
-                    width: max(cover, 320),
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        // На паузе обложка отступает, при игре выходит вперёд.
-                        AnimatedScale(
-                          scale: state.active ? 1 : 0.84,
-                          duration: still
-                              ? Duration.zero
-                              : const Duration(milliseconds: 450),
-                          curve: Curves.easeOutCubic,
-                          child: DecoratedBox(
-                            decoration: const BoxDecoration(
-                              boxShadow: [
-                                BoxShadow(
-                                  color: Color(0x80000000),
-                                  blurRadius: 48,
-                                  offset: Offset(0, 20),
-                                ),
-                              ],
-                            ),
-                            child: AnimatedSwitcher(
-                              duration: fade,
-                              child: TrackCover(
-                                key: ValueKey(track?.id),
-                                covers: cubit.repository.covers,
-                                track: track,
-                                size: cover,
-                              ),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 28),
-                        Text(
-                          track?.title ?? 'Выберите трек в медиатеке',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.titleLarge?.copyWith(
-                            fontSize: 24,
-                            height: 1.2,
-                          ),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(
-                          state.error ?? track?.artist ?? '',
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          textAlign: TextAlign.center,
-                          style: theme.textTheme.bodyMedium?.copyWith(
-                            fontSize: 15,
-                            color: Colors.white.withValues(alpha: 0.85),
-                          ),
-                        ),
-                        const SizedBox(height: 12),
-                        const MusicTransport(),
-                      ],
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-        Positioned(
-          top: 36,
-          right: 16,
-          child: IconButton(
-            tooltip: 'Свернуть плеер',
-            onPressed: () => Navigator.maybePop(context),
-            icon: const Icon(Icons.close_fullscreen_rounded, size: 20),
-          ),
-        ),
-      ],
-    );
-  }
 }
 
-/// Три копии обложки вращаются с разной скоростью под общим размытием.
-class _Backdrop extends StatefulWidget {
-  const _Backdrop({super.key, required this.track, required this.moving});
+class _Player extends StatefulWidget {
+  const _Player({required this.track, required this.error});
   final MusicTrack? track;
-  final bool moving;
+  final String? error;
 
   @override
-  State<_Backdrop> createState() => _BackdropState();
+  State<_Player> createState() => _PlayerState();
 }
 
-class _BackdropState extends State<_Backdrop>
-    with SingleTickerProviderStateMixin {
-  late final _turn = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 90),
-  );
+class _PlayerState extends State<_Player> {
+  File? _cover;
+  Color? _color;
 
   @override
   void initState() {
     super.initState();
-    if (widget.moving) _turn.repeat();
+    unawaited(_load());
   }
 
   @override
-  void didUpdateWidget(_Backdrop old) {
+  void didUpdateWidget(_Player old) {
     super.didUpdateWidget(old);
-    if (old.moving != widget.moving) {
-      // На паузе и в скрытом окне кадры не нужны.
-      widget.moving ? _turn.repeat() : _turn.stop();
+    if (old.track?.id != widget.track?.id) unawaited(_load());
+  }
+
+  /// Картинка и цвет меняются вместе, прежние остаются до готовности новых.
+  Future<void> _load() async {
+    final track = widget.track;
+    final covers = context.read<MusicCubit>().repository.covers;
+    bool current() => mounted && widget.track?.id == track?.id;
+    var shown = false;
+    if (track != null) {
+      // Обложка из списка уже на диске, крупная может ещё скачиваться.
+      for (final large in [false, true]) {
+        final file = await covers.request(track, large: large);
+        covers.release(track);
+        if (!current()) return;
+        if (file == null) continue;
+        try {
+          final color = await coverColorOf(file);
+          if (!current()) return;
+          shown = true;
+          setState(() {
+            _cover = file;
+            _color = color;
+          });
+        } on Exception {
+          // Битый файл — то же, что его отсутствие.
+        }
+      }
     }
+    if (shown || !current()) return;
+    setState(() => _cover = null);
   }
 
   @override
-  void dispose() {
-    _turn.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => ExcludeSemantics(
-    child: RepaintBoundary(
-      child: ClipRect(
-        child: LayoutBuilder(
-          builder: (context, constraints) {
-            final side = constraints.biggest.longestSide;
-            Widget layer(Alignment at, double size, int turns) => Align(
-              alignment: at,
-              child: AnimatedBuilder(
-                animation: _turn,
-                builder: (_, child) => Transform.rotate(
-                  angle: _turn.value * 2 * pi * turns,
-                  child: child,
+  Widget build(BuildContext context) {
+    final track = widget.track;
+    final theme = Theme.of(context);
+    final still = MediaQuery.disableAnimationsOf(context);
+    final fade = still ? Duration.zero : const Duration(milliseconds: 500);
+    final layers = context
+        .watch<AtmosphereCubit?>()
+        ?.state
+        .mix
+        .layers
+        .entries
+        .where((layer) => layer.value.enabled);
+    final scene = layers?.firstOrNull?.key ?? 'ocean';
+    final back = _cover == null
+        // Светлое небо затемняем: текст плеера всегда белый.
+        ? Color.lerp(
+            ScenePanorama.sky(scene),
+            Colors.black,
+            ScenePanorama.sky(scene).computeLuminance() > 0.2 ? 0.65 : 0.25,
+          )!
+        : _color!;
+    final art = AnimatedSwitcher(
+      duration: fade,
+      layoutBuilder: (child, previous) =>
+          Stack(fit: StackFit.expand, children: [...previous, ?child]),
+      child: _cover == null
+          ? ScenePanorama(key: ValueKey(scene), id: scene)
+          : ExcludeSemantics(
+              key: ValueKey(_cover!.path),
+              child: Image.file(
+                _cover!,
+                fit: BoxFit.cover,
+                filterQuality: FilterQuality.medium,
+              ),
+            ),
+    );
+    return AnimatedContainer(
+      duration: fade,
+      color: back,
+      child: LayoutBuilder(
+        builder: (context, box) {
+          final wide = box.maxWidth >= 760;
+          final artWidth = min(box.maxHeight, box.maxWidth - 380);
+          final info = SafeArea(
+            top: wide,
+            child: _info(context, track, theme, wide),
+          );
+          return Stack(
+            children: [
+              Positioned.fill(
+                child: wide
+                    ? Row(
+                        children: [
+                          Expanded(child: info),
+                          SizedBox(
+                            width: artWidth,
+                            height: box.maxHeight,
+                            child: art,
+                          ),
+                        ],
+                      )
+                    : Column(
+                        children: [
+                          SizedBox(
+                            height: box.maxHeight * 0.42,
+                            width: box.maxWidth,
+                            child: art,
+                          ),
+                          Expanded(child: info),
+                        ],
+                      ),
+              ),
+              Positioned(
+                top: 16 + MediaQuery.paddingOf(context).top,
+                right: 16,
+                child: IconButton(
+                  tooltip: 'Свернуть плеер',
+                  style: IconButton.styleFrom(
+                    backgroundColor: back.withValues(alpha: 0.8),
+                    foregroundColor: Colors.white,
+                    minimumSize: const Size.square(40),
+                  ),
+                  onPressed: () => Navigator.maybePop(context),
+                  icon: const Icon(Icons.close_fullscreen_rounded, size: 20),
                 ),
-                child: OverflowBox(
-                  maxWidth: side * size,
-                  maxHeight: side * size,
-                  child: TrackCover(
-                    covers: context.read<MusicCubit>().repository.covers,
-                    track: widget.track,
-                    size: side * size,
-                    // Под размытием хватает нескольких десятков точек.
-                    pixels: 64,
-                    overlay: (_) => const SizedBox.shrink(),
+              ),
+            ],
+          );
+        },
+      ),
+    );
+  }
+
+  Widget _info(
+    BuildContext context,
+    MusicTrack? track,
+    ThemeData theme,
+    bool wide,
+  ) => LayoutBuilder(
+    builder: (context, box) => SingleChildScrollView(
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          minHeight: box.maxHeight,
+          minWidth: box.maxWidth,
+        ),
+        child: Padding(
+          padding: EdgeInsets.symmetric(
+            horizontal: wide ? 36 : 24,
+            vertical: wide ? 36 : 20,
+          ),
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.end,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (context.watch<TimerCubit?>()?.state case final timer?
+                  when timer.current.running) ...[
+                Text(
+                  timer.label,
+                  style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
+                ),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: TimerReadout(
+                    value: shortTimerTime(timer.time),
+                    style: TextStyle(
+                      fontFamily: WaloneDesign.digits,
+                      fontSize: wide ? 88 : 56,
+                      height: 1.15,
+                    ),
                   ),
                 ),
-              ),
-            );
-            return ColorFiltered(
-              // Размытие гасит цвета, насыщенность возвращает их.
-              colorFilter: const ColorFilter.matrix([
-                1.55, -0.50, -0.05, 0, 0, //
-                -0.15, 1.20, -0.05, 0, 0, //
-                -0.15, -0.50, 1.65, 0, 0, //
-                0, 0, 0, 1, 0,
-              ]),
-              child: ImageFiltered(
-                imageFilter: ImageFilter.blur(
-                  sigmaX: 60,
-                  sigmaY: 60,
-                  tileMode: TileMode.clamp,
-                ),
-                child: Stack(
-                  fit: StackFit.expand,
-                  children: [
-                    layer(Alignment.center, 1.5, 1),
-                    layer(Alignment.topLeft, 0.7, -2),
-                    layer(Alignment.bottomRight, 0.6, 3),
-                  ],
+                SizedBox(height: wide ? 56 : 16),
+              ],
+              Text(
+                track?.title ?? 'Выберите трек в медиатеке',
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.headlineSmall?.copyWith(
+                  fontSize: wide ? 32 : 24,
+                  height: 1.15,
+                  fontWeight: FontWeight.w700,
                 ),
               ),
-            );
-          },
+              const SizedBox(height: 6),
+              Text(
+                widget.error ?? track?.artist ?? '',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: theme.textTheme.bodyLarge?.copyWith(
+                  fontSize: 16,
+                  color: Colors.white.withValues(alpha: 0.85),
+                ),
+              ),
+              const SizedBox(height: 16),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: const MusicTransport(),
+              ),
+            ],
+          ),
         ),
       ),
     ),
