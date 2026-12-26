@@ -232,15 +232,22 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
             for (final MapEntry(:key, value: list) in known.entries)
               if (key != session.likedURI &&
                   !present.contains(key) &&
-                  (list.enabled || list.seen.isNotEmpty))
+                  (list.enabled || list.seen.isNotEmpty || isArchived(list)))
                 list,
           ],
         ),
       );
+      // Отметка «Моей музыки» тоже своя у каждого аккаунта: сначала владелец.
+      _forAccount(
+        state.lists.firstWhere((l) => l.uri == session.likedURI),
+        session.playlistKey(session.likedURI),
+      );
       await _save();
       var added = 0;
       final skipped = <String>[];
-      for (final list in state.lists.where((l) => l.enabled)) {
+      for (final list in state.lists.where(
+        (l) => l.enabled && !isArchived(l),
+      )) {
         _check();
         _emit(state.copyWith(status: 'Проверяем «${list.name}»…'));
         final int count;
@@ -397,7 +404,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     // Владелец ещё не записан, истории у списка нет.
     if (saved == null && archived == null) return list.copyWith(owner: key);
     final current =
-        archived?.copyWith(uri: list.uri, enabled: true, owner: key) ??
+        archived?.copyWith(uri: list.uri, owner: key) ??
         SyncList(uri: list.uri, name: list.name, enabled: true, owner: key);
     _emit(
       state.copyWith(
@@ -406,8 +413,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
           for (final other in state.lists)
             if (other.uri == list.uri) ...[
               current,
-              if (saved != null)
-                list.copyWith(uri: 'vk:playlist:$saved', enabled: false),
+              if (saved != null) list.copyWith(uri: 'vk:playlist:$saved'),
             ] else if (other.uri != uri)
               other,
         ],
@@ -473,7 +479,12 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
               // Плейлист удалён в Walone и отмечен снова: он нужен целиком.
               list.playlistID != null &&
                       library.playlist(list.playlistID) == null
-                  ? SyncList(uri: uri, name: list.name, enabled: enabled)
+                  ? SyncList(
+                      uri: uri,
+                      name: list.name,
+                      enabled: enabled,
+                      owner: list.owner,
+                    )
                   : list.copyWith(enabled: enabled)
             else
               list,
@@ -568,7 +579,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
         // Без истории отмеченный снова плейлист придёт целиком.
         lists: [
           for (final list in state.lists)
-            SyncList(uri: list.uri, name: list.name),
+            SyncList(uri: list.uri, name: list.name, owner: list.owner),
         ],
       ),
     );
