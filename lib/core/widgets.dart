@@ -581,13 +581,13 @@ class _GainSliderState extends State<GainSlider> {
       ),
       if (widget.max == 1 && widget.showValue)
         SizedBox(
-          width: widget.compact ? 32 : 42,
+          width: widget.compact ? 34 : 42,
           child: Text(
             '${((_drag ?? widget.value) * 100).round()}%',
             textAlign: TextAlign.end,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(
               color: Theme.of(context).colorScheme.onSurfaceVariant,
-              fontSize: widget.compact ? 10 : null,
+              fontSize: widget.compact ? 11 : null,
               fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),

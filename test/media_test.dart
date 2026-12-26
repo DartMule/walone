@@ -213,15 +213,17 @@ void main() {
   });
 
   test('Импорт ссылки SoundCloud распознаёт только превью', () async {
-    final worker = FakeProcess(soundcloudMetadata: {
-      'id': '2164301742',
-      'title': 'Loser',
-      'duration': 30,
-      'formats': [
-        {'format_id': 'hls_mp3_1_0_preview'},
-        {'format_id': 'http_mp3_1_0_preview'},
-      ],
-    });
+    final worker = FakeProcess(
+      soundcloudMetadata: {
+        'id': '2164301742',
+        'title': 'Loser',
+        'duration': 30,
+        'formats': [
+          {'format_id': 'hls_mp3_1_0_preview'},
+          {'format_id': 'http_mp3_1_0_preview'},
+        ],
+      },
+    );
     final importer = ImportCubit(
       music,
       FakeVkSession(root),
@@ -380,18 +382,21 @@ void main() {
     expect(repository.library.selectedID, old);
   });
 
-  test('Импорт ссылки VK показывает причину сбоя единственного трека', () async {
-    final importer = ImportCubit(
-      music,
-      FakeVkSession(root),
-      toolFinder: (name) async => name,
-      workerFactory: () => FakeProcess()..failAt = 1,
-    );
-    addTearDown(importer.close);
-    await importer.remote(ImportProvider.vk, 'https://vk.ru/audio1_2');
-    expect(importer.state.error, 'Ошибка нарезки');
-    expect(repository.library.tracks, isEmpty);
-  });
+  test(
+    'Импорт ссылки VK показывает причину сбоя единственного трека',
+    () async {
+      final importer = ImportCubit(
+        music,
+        FakeVkSession(root),
+        toolFinder: (name) async => name,
+        workerFactory: () => FakeProcess()..failAt = 1,
+      );
+      addTearDown(importer.close);
+      await importer.remote(ImportProvider.vk, 'https://vk.ru/audio1_2');
+      expect(importer.state.error, 'Ошибка нарезки');
+      expect(repository.library.tracks, isEmpty);
+    },
+  );
 
   test(
     'YouTube, SoundCloud и VK сохраняют локальные треки и ID источника',
@@ -1556,7 +1561,10 @@ void main() {
             .state<ScrollableState>(
               find
                   .descendant(
-                    of: find.descendant(of: find.byType(MusicPage), matching: find.byType(CustomScrollView)),
+                    of: find.descendant(
+                      of: find.byType(MusicPage),
+                      matching: find.byType(CustomScrollView),
+                    ),
                     matching: find.byType(Scrollable),
                   )
                   .first,
@@ -1569,7 +1577,10 @@ void main() {
           .state<ScrollableState>(
             find
                 .descendant(
-                  of: find.descendant(of: find.byType(MusicPage), matching: find.byType(CustomScrollView)),
+                  of: find.descendant(
+                    of: find.byType(MusicPage),
+                    matching: find.byType(CustomScrollView),
+                  ),
                   matching: find.byType(Scrollable),
                 )
                 .first,
@@ -1736,13 +1747,19 @@ void main() {
       appearance.setTransparency(0.85);
       await settle();
       await tester.tap(
-        find.descendant(of: compactPanel, matching: find.text('Клавиатура')),
+        find.descendant(
+          of: compactPanel,
+          matching: find.byTooltip('Клавиатура'),
+        ),
       );
       await settle();
       expect(find.text('Звук вашей клавиатуры'), findsOneWidget);
       expect(music.state.playing, isTrue);
       await tester.tap(
-        find.descendant(of: compactPanel, matching: find.text('Атмосфера')),
+        find.descendant(
+          of: compactPanel,
+          matching: find.byTooltip('Атмосфера'),
+        ),
       );
       await settle();
       expect(find.text('Звуки окружения'), findsOneWidget);
@@ -1804,7 +1821,10 @@ void main() {
       );
       expect(music.state.playing, isTrue);
       await tester.tap(
-        find.descendant(of: compactPanel, matching: find.text('Атмосфера')),
+        find.descendant(
+          of: compactPanel,
+          matching: find.byTooltip('Атмосфера'),
+        ),
       );
       await settle();
 

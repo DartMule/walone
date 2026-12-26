@@ -194,4 +194,32 @@ void main() {
       );
     }
   });
+
+  testWidgets('Включённый переключатель отличается от выключенного', (
+    tester,
+  ) async {
+    for (final brightness in Brightness.values) {
+      final theme = WaloneDesign.theme(brightness);
+      Color? color(IconData icon) =>
+          IconTheme.of(tester.element(find.byIcon(icon))).color;
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: theme,
+          home: Row(
+            children: [
+              for (final on in [true, false])
+                IconButton(
+                  isSelected: on,
+                  onPressed: () {},
+                  icon: Icon(on ? Icons.shuffle : Icons.repeat),
+                ),
+            ],
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(color(Icons.shuffle), theme.colorScheme.primary);
+      expect(color(Icons.repeat), theme.colorScheme.onSurfaceVariant);
+    }
+  });
 }
