@@ -33,6 +33,9 @@ class MusicProcess {
     if (cancelled) throw ImportCancelled();
   }
 
+  /// Для работы без процесса: чем прервать её при отмене.
+  set onCancel(void Function()? stop) => _stop = stop;
+
   void cancel() {
     cancelled = true;
     _stop?.call();

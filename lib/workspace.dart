@@ -19,6 +19,7 @@ import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
+import 'features/music/data/mobile_sources.dart';
 import 'features/music/data/vk_session.dart';
 import 'features/music/data/web_library.dart';
 import 'features/music/presentation/import_cubit.dart';
@@ -51,6 +52,7 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
   ImportCubit? _import;
   SpotifySync? _spotify;
   VkSync? _vk;
+  MobileSources? _sources;
   SettingsCubit? _settings;
   WindowsUpdates? _updates;
   String? _error;
@@ -104,6 +106,17 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
       final active = await ProfileBackups.active(directory);
       if (!mounted || _closing != null) return;
       final session = _session = PlaybackSession(active, keyboard: keyboard);
+      if (widget.mobile) {
+        final repository = session.music.repository;
+        final sources = _sources = MobileSources(
+          repository.online,
+          // Вход общий для всех профилей, как и cookies страницы.
+          JsonStore(File(p.join(directory.path, 'mobile-sources.json'))),
+          audio: repository.audioFactory,
+          vk: Platform.isAndroid ? VkLibrary(directory, player: true) : null,
+        );
+        await sources.initialize();
+      }
       _backups = ProfileBackups(directory, session);
       if (!widget.mobile) session.music.setVisualizationVisible(_windowVisible);
       await session.initialize();
@@ -169,6 +182,7 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
     _import = null;
     _spotify = null;
     _vk = null;
+    _sources = null;
     _releasing = null;
     await _initialize();
   }
@@ -180,6 +194,7 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
     await _spotify?.close();
     await _vk?.close();
     await _import?.close();
+    _sources?.close();
     await _controls?.detach();
     await _session?.close();
   }();
@@ -228,8 +243,11 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
         BlocProvider.value(value: session.statistics),
       ],
       child: widget.mobile
-          ? RepositoryProvider.value(
-              value: session,
+          ? MultiRepositoryProvider(
+              providers: [
+                RepositoryProvider.value(value: session),
+                RepositoryProvider.value(value: _sources!),
+              ],
               child: const MobileWorkspace(),
             )
           : _updates == null

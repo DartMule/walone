@@ -702,19 +702,54 @@ void main() {
     },
   );
 
-  test('Второй ключ источника передаётся без повторной отправки аудио', () async {
-    final music = a.app.music;
-    final track = await add(a, 'one');
-    final saved = track.withSources(['soundcloud:123']);
-    await music.accept([saved], playlistID: allMusicID);
+  test(
+    'Второй ключ источника передаётся без повторной отправки аудио',
+    () async {
+      final music = a.app.music;
+      final track = await add(a, 'one');
+      final saved = track.withSources(['soundcloud:123']);
+      await music.accept([saved], playlistID: allMusicID);
+      await sync(a, b);
+      final updated = saved.withSources(['spotify:abc']);
+      await music.accept([updated], playlistID: allMusicID);
+      expect(await sync(a, b), 0);
+      expect(b.app.music.state.library.tracks.single.sourceIDs, [
+        'soundcloud:123',
+        'spotify:abc',
+      ]);
+    },
+  );
+
+  test('Объединённые дубли уходят и со второго устройства', () async {
+    MusicTrack online(String key, String title) => MusicTrack.online(
+      key: key,
+      title: title,
+      artists: ['Автор'],
+      duration: 200,
+    );
+    final spotify = online('spotify:a', 'Песня');
+    final other = online('spotify:b', 'Другая');
+    final vk = online('vk:1_1', 'Песня [NR]');
+    await a.app.music.accept([spotify, other], newPlaylistName: 'Список');
+    await a.app.music.accept([vk], playlistID: allMusicID);
     await sync(a, b);
-    final updated = saved.withSources(['spotify:abc']);
-    await music.accept([updated], playlistID: allMusicID);
-    expect(await sync(a, b), 0);
-    expect(b.app.music.state.library.tracks.single.sourceIDs, [
-      'soundcloud:123',
-      'spotify:abc',
-    ]);
+    List<String> all(Device d) =>
+        d.app.music.state.library.tracks.map((t) => t.id).toList();
+    List<String> list(Device d) => d.app.music.state.library.playlists
+        .singleWhere((p) => p.name == 'Список')
+        .trackIDs;
+    expect(all(b), hasLength(3));
+
+    await a.app.music.mergeDuplicates(await a.app.music.findDuplicates());
+    // Обмен начинает телефон, на котором копия ещё есть.
+    await sync(b, a);
+    for (final device in [a, b]) {
+      expect(all(device), unorderedEquals([vk.id, other.id]));
+      expect(list(device), [vk.id, other.id]);
+      expect(device.app.music.state.library.track(vk.id)!.title, 'Песня');
+    }
+    await sync(a, b);
+    expect(all(a), hasLength(2));
   });
 
   test('Состав и порядок списков, удаление и повторное добавление', () async {

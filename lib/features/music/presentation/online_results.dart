@@ -7,11 +7,12 @@ import '../../../core/audio.dart';
 import '../../../core/widgets.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
+import '../data/web_library.dart' show LoginRequired;
 import '../domain/music.dart';
 import 'music_cubit.dart';
 import 'track_cover.dart';
 
-/// Найденные в каталоге треки: их можно послушать и добавить в [playlist].
+/// Найденные треки по сервисам: их можно послушать и добавить в [playlist].
 class OnlineResults extends StatefulWidget {
   const OnlineResults({
     super.key,
@@ -21,8 +22,10 @@ class OnlineResults extends StatefulWidget {
     required this.playlist,
     this.replacing,
     this.onReplaced,
+    this.russian = true,
   });
-  final Future<List<MusicTrack>>? results;
+  final bool russian;
+  final Map<String, Future<List<MusicTrack>>> results;
   final MusicCubit music;
   final MusicLibrary library;
   final MusicPlaylist playlist;
@@ -47,12 +50,21 @@ class _OnlineResultsState extends State<OnlineResults> {
   int _revision = 0;
   Set<String> _lost = const {};
 
+  /// Сервисы, где показаны все находки, а не первые [_short].
+  final _expanded = <String>{};
+  static const _short = 5;
+
+  String _t(String ru, String en) => widget.russian ? ru : en;
+
   OnlineAudio get _online => widget.music.repository.online;
 
   @override
   void didUpdateWidget(OnlineResults old) {
     super.didUpdateWidget(old);
-    if (old.results != widget.results) _stop();
+    if (old.results != widget.results) {
+      _stop();
+      _expanded.clear();
+    }
     if (!listEquals(old.library.tracks, widget.library.tracks)) _checkFiles();
   }
 
@@ -123,7 +135,10 @@ class _OnlineResultsState extends State<OnlineResults> {
         _failed = track.id;
         _error = error is OnlineUnavailable
             ? error.message
-            : 'Не удалось включить трек. Попробуйте ещё раз.';
+            : _t(
+                'Не удалось включить трек. Попробуйте ещё раз.',
+                'Could not play this track. Try again.',
+              );
       });
     }
 
@@ -178,39 +193,86 @@ class _OnlineResultsState extends State<OnlineResults> {
   }
 
   @override
-  Widget build(BuildContext context) => FutureBuilder(
-    future: widget.results,
-    builder: (context, result) {
-      Widget message(Widget child) => SliverToBoxAdapter(
-        child: Padding(padding: const EdgeInsets.all(24), child: child),
-      );
-      if (result.connectionState != ConnectionState.done) {
-        return message(const Center(child: CircularProgressIndicator()));
-      }
-      if (result.hasError) {
-        return message(
-          const Text(
-            'Каталог не ответил. Проверьте интернет и нажмите Enter в строке поиска.',
-          ),
-        );
-      }
-      final tracks = result.data ?? const [];
-      if (tracks.isEmpty) {
-        return message(
-          const Text(
-            'Ничего не нашлось. Попробуйте другое написание или «Добавить», затем «Импорт по ссылке».',
-          ),
-        );
-      }
-      return SliverPadding(
-        padding: const EdgeInsets.symmetric(horizontal: 16),
-        sliver: SliverList.builder(
-          itemCount: tracks.length,
-          itemBuilder: (_, index) => _row(context, tracks[index]),
+  Widget build(BuildContext context) => SliverMainAxisGroup(
+    slivers: [
+      for (final MapEntry(key: name, value: results) in widget.results.entries)
+        FutureBuilder(
+          key: ValueKey(name),
+          future: results,
+          builder: (context, result) => _section(context, name, result),
         ),
-      );
-    },
+    ],
   );
+
+  Widget _section(
+    BuildContext context,
+    String name,
+    AsyncSnapshot<List<MusicTrack>> result,
+  ) {
+    final theme = Theme.of(context);
+    final waiting = result.connectionState != ConnectionState.done;
+    final tracks = waiting ? const <MusicTrack>[] : result.data ?? const [];
+    final all = _expanded.contains(name) || widget.results.length == 1;
+    final shown = all ? tracks : tracks.take(_short).toList();
+    final note = waiting
+        ? null
+        : switch (result.error) {
+            null =>
+              tracks.isEmpty ? _t('Ничего не нашлось', 'Nothing found') : null,
+            LoginRequired() => _t(
+              'Чтобы искать здесь, войдите в $name в настройках.',
+              'Sign in to $name in settings to search here.',
+            ),
+            StateError(:final message) => message,
+            _ => _t(
+              'Не ответил. Проверьте интернет и нажмите Enter в строке поиска.',
+              'No response. Check your connection and search again.',
+            ),
+          };
+    return SliverPadding(
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 8),
+      sliver: SliverList.builder(
+        itemCount: shown.length + 1,
+        itemBuilder: (_, index) => index > 0
+            ? _row(context, shown[index - 1])
+            : Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(minHeight: 36),
+                  child: Row(
+                    children: [
+                      Text(name, style: theme.textTheme.titleSmall),
+                      const SizedBox(width: 12),
+                      if (waiting)
+                        const SizedBox.square(
+                          dimension: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        ),
+                      Expanded(
+                        child: Text(
+                          note ?? '',
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: theme.colorScheme.onSurfaceVariant,
+                          ),
+                        ),
+                      ),
+                      if (shown.length < tracks.length)
+                        TextButton(
+                          onPressed: () => setState(() => _expanded.add(name)),
+                          child: Text(
+                            _t(
+                              'Показать все: ${tracks.length}',
+                              'Show all: ${tracks.length}',
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
 
   Widget _row(BuildContext context, MusicTrack found) {
     final library = widget.library;
@@ -231,8 +293,8 @@ class _OnlineResultsState extends State<OnlineResults> {
             track: found,
             active: true,
             tooltip: playing
-                ? 'Остановить прослушивание'
-                : 'Послушать «${found.title}»',
+                ? _t('Остановить прослушивание', 'Stop preview')
+                : _t('Послушать «${found.title}»', 'Preview “${found.title}”'),
             onPressed: () => _toggle(found),
             icon: _loading == found.id
                 ? const SizedBox.square(
@@ -265,7 +327,10 @@ class _OnlineResultsState extends State<OnlineResults> {
           const SizedBox(width: 8),
           if (widget.replacing case final old?)
             IconButton(
-              tooltip: 'Заменить на «${found.title}»',
+              tooltip: _t(
+                'Заменить на «${found.title}»',
+                'Replace with “${found.title}”',
+              ),
               onPressed: () async {
                 setState(_stop);
                 final done = await widget.music.replaceOnline(old.id, found);
@@ -276,8 +341,11 @@ class _OnlineResultsState extends State<OnlineResults> {
           else
             IconButton(
               tooltip: added
-                  ? 'Уже добавлен'
-                  : 'Добавить «${found.title}» в «${playlist.name}»',
+                  ? _t('Уже добавлен', 'Already added')
+                  : _t(
+                      'Добавить «${found.title}» в «${playlist.name}»',
+                      'Add “${found.title}” to “${playlist.name}”',
+                    ),
               onPressed: added ? null : () => _add(found),
               icon: Icon(added ? Icons.check : Icons.add),
             ),

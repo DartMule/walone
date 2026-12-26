@@ -60,6 +60,7 @@ class DelayedMusic extends MusicRepository {
   Future<void> commit(
     MusicLibrary next, {
     Set<String> replaced = const {},
+    Map<String, String> moved = const {},
   }) async {
     await gate?.future;
     if (fail) throw StateError('Запись недоступна');

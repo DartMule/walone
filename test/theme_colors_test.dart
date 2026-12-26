@@ -77,11 +77,8 @@ void main() {
           tester.state(find.byType(WaloneGlassHost));
       await open();
       expect(appearance().ready, isTrue);
-      expect(appearance().useSystemAccentColor, isTrue);
-      expect(find.text('Свой цвет'), findsNothing);
-      await tester.tap(find.text('Использовать системный цвет'));
-      await tester.pumpAndSettle();
-      expect(appearance().accentColor, WaloneDesign.defaultAccent);
+      expect(appearance().useSystemAccentColor, isFalse);
+      expect(appearance().accentColor, WaloneDesign.keyFace);
       await tester.tap(find.text('Светлая'));
       await tester.pumpAndSettle();
       await tester.tap(find.byTooltip('Зелёный'));
@@ -144,7 +141,7 @@ void main() {
       );
       await tester.tap(find.byTooltip('Синий'));
       await tester.pumpAndSettle();
-      expect(appearance().accentColor, WaloneDesign.defaultAccent);
+      expect(appearance().accentColor, WaloneDesign.blue);
       expect(tester.takeException(), isNull);
       await tester.pumpWidget(const SizedBox.shrink());
     },
@@ -159,7 +156,8 @@ void main() {
       channel,
       (_) async => {'accentColor': systemColor.toARGB32()},
     );
-    final store = MemoryAppearanceStore();
+    final store = MemoryAppearanceStore()
+      ..saved = {'followSystem': true, 'useSystemAccentColor': true};
     Future<void> open() async {
       await tester.pumpWidget(
         WaloneApp(
@@ -258,8 +256,6 @@ void main() {
         ),
       ),
     );
-    await tester.pumpAndSettle();
-    await tester.tap(find.text('Использовать системный цвет'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Свой цвет'));
     await tester.pumpAndSettle();

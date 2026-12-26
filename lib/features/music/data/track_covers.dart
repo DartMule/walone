@@ -5,7 +5,9 @@ import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
 
+import '../domain/import.dart';
 import '../domain/music.dart';
+import 'track_search.dart';
 
 /// Загружает JPEG по адресу или возвращает null, если обложки нет.
 typedef CoverLoader = Future<Uint8List?> Function(
@@ -31,13 +33,27 @@ class TrackCovers {
   int _running = 0;
   Future<void>? _pruning;
 
-  static ({bool spotify, String id})? source(MusicTrack track) {
-    for (final key in track.sourceIDs) {
-      final match = RegExp(
-        r'^(?:online:)?(?:spotify:([A-Za-z0-9]{22})|youtube:([\w-]{11})(?::[\d.]+:[\d.]+)?)$',
-      ).firstMatch(key);
-      if (match == null) continue;
-      return (spotify: match[1] != null, id: match[1] ?? match[2]!);
+  // Сначала сервисы, где обложка известна точно.
+  static final _sources = [
+    for (final (service, id) in [
+      ('spotify', r'[A-Za-z0-9]{22}'),
+      ('youtube', r'[\w-]{11}'),
+      ('soundcloud', r'\d+'),
+      ('vk', r'-?\d+_\d+'),
+    ])
+      (
+        service: service,
+        key: RegExp('^(?:online:)?$service:($id)(?::[\\d.]+:[\\d.]+)?\$'),
+      ),
+  ];
+
+  static ({String service, String id})? source(MusicTrack track) {
+    for (final (:service, :key) in _sources) {
+      for (final sourceID in track.sourceIDs) {
+        if (key.firstMatch(sourceID)?[1] case final id?) {
+          return (service: service, id: id);
+        }
+      }
     }
     return null;
   }
@@ -121,43 +137,56 @@ class TrackCovers {
     MusicTrack track, {
     required bool large,
   }) async {
-    final key = source(track);
+    var key = source(track);
+    if (key?.service == 'vk') key = await _twin(track);
     if (key == null) return null;
     final client = HttpClient()..connectionTimeout = const Duration(seconds: 8);
+    final youtube = key.service == 'youtube';
     try {
       var image = Uri.https(
         'i.ytimg.com',
         '/vi/${key.id}/${large ? 'maxres' : 'mq'}default.jpg',
       );
-      if (key.spotify) {
+      if (!youtube) {
+        final spotify = key.service == 'spotify';
         final json = jsonDecode(
           utf8.decode(
             await _get(
               client,
-              Uri.https('open.spotify.com', '/oembed', {
-                'url': 'https://open.spotify.com/track/${key.id}',
-              }),
+              spotify
+                  ? Uri.https('open.spotify.com', '/oembed', {
+                      'url': 'https://open.spotify.com/track/${key.id}',
+                    })
+                  : Uri.https('soundcloud.com', '/oembed', {
+                      'format': 'json',
+                      'url': 'https://api.soundcloud.com/tracks/${key.id}',
+                    }),
             ),
           ),
         );
         image = Uri.parse((json as Map)['thumbnail_url'] as String);
+        // Заглушка SoundCloud лежит на другом адресе и сюда не проходит.
         if (image.scheme != 'https' ||
-            !RegExp(r'(^|\.)(spotifycdn\.com|scdn\.co)$')
+            !RegExp(r'(^|\.)(spotifycdn\.com|scdn\.co|sndcdn\.com)$')
                 .hasMatch(image.host)) {
           throw const FormatException('Неизвестный адрес обложки');
         }
-        // Размер зашит в начале имени: 300 или 640 точек.
-        if (large) {
-          image = image.replace(
-            path: image.path.replaceFirst('00001e02', '0000b273'),
-          );
-        }
+        // Размер зашит в имени: 300 или 640 точек, у SoundCloud 300 или 500.
+        image = image.replace(
+          path: spotify
+              ? large
+                    ? image.path.replaceFirst('00001e02', '0000b273')
+                    : image.path
+              : large
+              ? image.path
+              : image.path.replaceFirst('-t500x500.', '-t300x300.'),
+        );
       }
       try {
         return await _get(client, image);
       } on HttpException {
         // Самый большой кадр есть не у каждого ролика.
-        if (key.spotify || !large) rethrow;
+        if (!youtube || !large) rethrow;
         return await _get(
           client,
           Uri.https('i.ytimg.com', '/vi/${key.id}/hq720.jpg'),
@@ -166,6 +195,30 @@ class TrackCovers {
     } finally {
       client.close(force: true);
     }
+  }
+
+  /// VK не отдаёт обложку без входа: берём её у той же песни в YouTube Music.
+  static Future<({String service, String id})?> _twin(MusicTrack track) async {
+    final song = {
+      // «[NR]» и имена пабликов есть только в VK.
+      'name': recordingTitle(track.title, track.artists),
+      'artists': track.artists,
+      'duration': track.duration,
+    };
+    final found = await TrackSearch.find(songQuery(song));
+    final match = rankedSpotifyMatches(song, [
+      for (final other in found)
+        if (source(other) case (service: 'youtube', :final id))
+          {
+            'id': id,
+            'title': other.title,
+            'artists': other.artists,
+            'duration': other.duration,
+          },
+    ]).firstOrNull;
+    return match == null
+        ? null
+        : (service: 'youtube', id: match['id'] as String);
   }
 
   static Future<Uint8List> _get(HttpClient client, Uri uri) => () async {
