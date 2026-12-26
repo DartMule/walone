@@ -82,12 +82,14 @@ class MergedCopies {
   }
 
   /// Под прежним ID теперь [recording]: копии другой песни больше не её.
+  /// Сверка строгая: новую песню из сервиса копии импорт сравнит с ней так же,
+  /// и неточная копия не дала бы узнать точный дубль.
   Future<void> retain(String id, Recording recording) async {
     final rows = _rows[id];
     if (rows == null) return;
     final before = rows.length;
     rows.removeWhere(
-      (_, copy) => !sameRecording(copy, recording, sameService: false),
+      (_, copy) => !sameRecording(copy, recording, sameService: true),
     );
     if (rows.length < before) await _save();
   }
