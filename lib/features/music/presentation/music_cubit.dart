@@ -605,6 +605,7 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
+      await repository.copies.retain(id, recordingOf(result));
       if (removed != null) {
         // Подобранная вручную запись может быть и другой песней.
         if (sameRecording(

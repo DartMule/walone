@@ -41,7 +41,8 @@ class MergedCopies {
           for (final MapEntry(:key, :value) in jsonMap(copies).entries)
             key: (
               title: value['title'] as String,
-              artists: (value['artists'] as List<dynamic>).cast<String>(),
+              // Не cast: он проверил бы имена только при первом сравнении.
+              artists: List<String>.from(value['artists'] as List),
               duration: (value['duration'] as num).toDouble(),
             ),
         },
@@ -78,6 +79,17 @@ class MergedCopies {
       _rows.remove(drop.id);
     }
     await _save();
+  }
+
+  /// Под прежним ID теперь [recording]: копии другой песни больше не её.
+  Future<void> retain(String id, Recording recording) async {
+    final rows = _rows[id];
+    if (rows == null) return;
+    final before = rows.length;
+    rows.removeWhere(
+      (_, copy) => !sameRecording(copy, recording, sameService: false),
+    );
+    if (rows.length < before) await _save();
   }
 
   /// Трек удалён из медиатеки: вернувшись, он начнёт с чистого листа.
