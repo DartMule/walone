@@ -600,6 +600,11 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
+      if (removed != null) {
+        for (final listener in onMerged) {
+          await listener([(keep: result, drop: removed)]);
+        }
+      }
       _remaining = [];
       _history = [];
       _prefetched = null;
