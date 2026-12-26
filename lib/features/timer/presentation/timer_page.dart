@@ -542,7 +542,10 @@ class _ScenePicker extends StatelessWidget {
   );
 
   Widget _tile(String id, String title) {
-    final on = atmosphere.state.mix.layers[id]?.enabled ?? false;
+    final state = atmosphere.state;
+    final chosen = state.mix.layers[id]?.enabled ?? false;
+    // Выбор переживает перезапуск, а звук нет: нажатие сначала включает его.
+    final on = chosen && state.running && !state.paused;
     return Tooltip(
       message: title,
       child: Semantics(
@@ -562,7 +565,11 @@ class _ScenePicker extends StatelessWidget {
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(12),
               border: Border.all(
-                color: on ? ink : Colors.transparent,
+                color: on
+                    ? ink
+                    : chosen
+                    ? ink.withValues(alpha: 0.35)
+                    : Colors.transparent,
                 width: 2,
               ),
             ),

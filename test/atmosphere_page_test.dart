@@ -150,6 +150,16 @@ void main() {
     await tester.runAsync(atmosphere.pause);
     await tester.pumpAndSettle();
     expect(scene().lit, isFalse);
+    // Выбранный, но молчащий звук нажатие включает, а не выключает.
+    await tap(find.byKey(const ValueKey(('scene', 'wind'))));
+    expect((scene().id, scene().lit), ('wind', true));
+    await tester.runAsync(atmosphere.stopBackground);
+    await tester.pumpAndSettle();
+    expect(scene().lit, isFalse);
+    await tap(find.byKey(const ValueKey(('scene', 'wind'))));
+    expect((scene().id, scene().lit), ('wind', true));
+    await tap(find.byKey(const ValueKey(('scene', 'wind'))));
+    expect(atmosphere.state.mix.layers['wind']!.enabled, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
     await timer.close();
     await tester.runAsync(() async {
