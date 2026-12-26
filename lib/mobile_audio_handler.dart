@@ -14,6 +14,7 @@ import 'features/timer/presentation/focus_widget_data.dart';
 import 'features/timer/presentation/sleep_timer_cubit.dart';
 import 'features/timer/presentation/timer_cubit.dart';
 
+import 'features/music/domain/music.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'playback_session.dart';
 import 'widget_favorites.dart';
@@ -144,7 +145,10 @@ class MobileAudioHandler extends BaseAudioHandler {
     final position = useMusic
         ? Duration(milliseconds: (m.position * 1000).round())
         : Duration.zero;
-    if (changed) mediaItem.add(item);
+    if (changed) {
+      mediaItem.add(item);
+      if (useMusic && !Platform.isWindows) unawaited(_showCover(track, item));
+    }
     // Пока трек загружается, полоса в шторке не должна бежать.
     final state = useMusic && m.loading
         ? AudioProcessingState.loading
@@ -172,6 +176,21 @@ class MobileAudioHandler extends BaseAudioHandler {
         speed: useMusic && !m.loading ? 1 : 0,
       ),
     );
+  }
+
+  /// Обложка для экрана блокировки, шторки и виджета: трек её не ждёт.
+  Future<void> _showCover(MusicTrack track, MediaItem item) async {
+    final covers = _session?.music.repository.covers;
+    if (covers == null) return;
+    for (final large in [true, false]) {
+      final file = await covers.request(track, large: large);
+      covers.release(track);
+      if (!identical(mediaItem.value, item)) return;
+      if (file == null) continue;
+      mediaItem.add(item.copyWith(artUri: file.uri));
+      _widgets?.update();
+      return;
+    }
   }
 
   @override

@@ -8,6 +8,13 @@ import android.appwidget.AppWidgetProvider
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
+import android.graphics.Rect
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.View
@@ -15,6 +22,7 @@ import android.widget.RemoteViews
 import io.flutter.plugin.common.BinaryMessenger
 import io.flutter.plugin.common.MethodChannel
 import androidx.core.content.edit
+import androidx.core.graphics.createBitmap
 import org.json.JSONObject
 
 class WaloneWidget : AppWidgetProvider() {
@@ -107,6 +115,21 @@ class WaloneWidget : AppWidgetProvider() {
             }
         }
 
+        // Небольшой размер: RemoteViews целиком проходит через Binder.
+        private fun cover(path: String): Bitmap? {
+            val source = (if (path.isEmpty()) null else BitmapFactory.decodeFile(path)) ?: return null
+            val side = minOf(source.width, source.height)
+            val image = createBitmap(144, 144)
+            val canvas = Canvas(image)
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            canvas.drawRoundRect(0f, 0f, 144f, 144f, 26f, 26f, paint)
+            paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+            val left = (source.width - side) / 2
+            val top = (source.height - side) / 2
+            canvas.drawBitmap(source, Rect(left, top, left + side, top + side), Rect(0, 0, 144, 144), paint)
+            return image
+        }
+
         private fun render(context: Context) {
             val manager = AppWidgetManager.getInstance(context)
             val ids = manager.getAppWidgetIds(ComponentName(context, WaloneWidget::class.java))
@@ -126,10 +149,12 @@ class WaloneWidget : AppWidgetProvider() {
                 views.setViewVisibility(id, if (visible) View.VISIBLE else View.GONE)
             views.setOnClickPendingIntent(R.id.widget_root, PendingIntent.getActivity(
                 context, 0, Intent(context, MainActivity::class.java), FLAGS))
-            val title = listOf(s.optString("title", "Walone"), s.optString("artist"))
-                .filter { it.isNotBlank() }.joinToString(" · ")
-            views.setTextViewCompoundDrawablesRelative(R.id.widget_title, R.drawable.ic_playback, 0, 0, 0)
-            views.setTextViewText(R.id.widget_title, title)
+            views.setTextViewText(R.id.widget_title, s.optString("title", "Walone"))
+            views.setTextViewText(R.id.widget_artist, s.optString("artist"))
+            show(R.id.widget_artist, s.optString("artist").isNotBlank())
+            val cover = cover(s.optString("cover"))
+            show(R.id.widget_cover, cover != null)
+            if (cover != null) views.setImageViewBitmap(R.id.widget_cover, cover)
             views.setTextViewText(R.id.widget_mode, context.getString(timer.title))
             show(R.id.widget_clock, ticking)
             show(R.id.widget_time, !ticking)
@@ -139,7 +164,7 @@ class WaloneWidget : AppWidgetProvider() {
             show(R.id.widget_previous, s.optBoolean("skip"))
             show(R.id.widget_next, s.optBoolean("skip"))
             views.setImageViewResource(R.id.widget_play,
-                if (playing) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+                if (playing) R.drawable.widget_pause else R.drawable.widget_play)
             views.setContentDescription(R.id.widget_play, context.getString(
                 if (playing) R.string.widget_pause else R.string.widget_play))
             button(R.id.widget_play, if (playing) "pause" else "play")

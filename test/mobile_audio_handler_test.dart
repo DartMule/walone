@@ -275,6 +275,38 @@ void main() {
     expect(session.sleep.state, isNotNull);
   });
 
+  test('Обложка трека попадает в системный плеер и виджет', () async {
+    expect(states.last['cover'], '');
+    final repository = session.music.repository;
+    final file = await File('${root.path}/75.wav').writeAsString('75');
+    final saved = await repository.prepareFile(file.path);
+    final track = MusicTrack(
+      id: saved.id,
+      title: saved.title,
+      filename: saved.filename,
+      duration: saved.duration,
+      sourceID: 'youtube:abcdefghijk',
+    );
+    await session.music.accept([track], playlistID: allMusicID);
+    final cover = File(
+      '${repository.covers.directory.path}/${track.id}_large.jpg',
+    );
+    await cover.create(recursive: true);
+    await session.music.play(trackID: track.id, playlistID: allMusicID);
+    await controls.mediaItem.firstWhere((item) => item?.artUri != null);
+    expect(controls.mediaItem.value!.artUri, cover.uri);
+    expect(states.last['cover'], cover.path);
+    await session.music.play(
+      trackID: session.music.state.library.tracks
+          .firstWhere((other) => other.id != track.id)
+          .id,
+      playlistID: allMusicID,
+    );
+    await controls.mediaItem.firstWhere((item) => item?.id != track.id);
+    expect(controls.mediaItem.value!.artUri, isNull);
+    expect(states.last['cover'], '');
+  });
+
   test('Виджет управляет общей сессией и не публикует каждый тик', () async {
     expect(states.last['title'], '60');
     expect(states.last['playing'], isTrue);

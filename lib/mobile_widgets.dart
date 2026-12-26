@@ -224,6 +224,7 @@ class _MobileWidgets {
         (item?.artist ?? (item == null ? track?.artist : null) ?? '').runes
             .take(80),
       ),
+      'cover': item?.artUri?.toFilePath() ?? '',
       'playing': handler.playbackState.value.playing,
       'skip': handler._trackControls != null,
       'mode': sleeping ? 'sleep' : mode.name,
