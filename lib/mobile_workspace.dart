@@ -399,16 +399,20 @@ class _LibraryState extends State<_Library> {
   /// Шапка переезжает между списками вместе с полем поиска и его фокусом.
   final _header = GlobalKey();
 
-  /// Возврат к полке закрывает и плейлист: меню не должно менять скрытый.
   void _openShelf(int shelf) {
-    final music = context.read<MusicCubit>();
     setState(() {
       _search.clear();
       _found = null;
       _shelf = shelf;
     });
-    if (!music.state.importing &&
-        music.state.library.selectedID != allMusicID) {
+    _closeHidden();
+  }
+
+  /// Пока видна полка, плейлист не выбран: иначе поиск, меню и новые файлы
+  /// попадали бы в скрытый. Выбрать его мог и закончившийся импорт.
+  void _closeHidden() {
+    final music = context.read<MusicCubit>();
+    if (_shelf > 0 && music.state.library.selectedID != allMusicID) {
       music.select(allMusicID);
     }
   }
@@ -459,6 +463,11 @@ class _LibraryState extends State<_Library> {
   Future<void> _add(BuildContext context) async {
     final music = context.read<MusicCubit>();
     if (music.state.importing) return;
+    // Плейлист могут закрыть, пока файлы выбираются и читаются.
+    final library = music.state.library;
+    final target = library.isSavedPlaylist(library.selectedID)
+        ? library.selectedID
+        : allMusicID;
     music.setImporting(true);
     try {
       final files = await openFiles(
@@ -474,13 +483,7 @@ class _LibraryState extends State<_Library> {
         if (music.isClosed) return;
         final track = await music.repository.prepareFile(file.path);
         try {
-          final library = music.state.library;
-          await music.accept(
-            [track],
-            playlistID: library.isSavedPlaylist(library.selectedID)
-                ? library.selectedID
-                : allMusicID,
-          );
+          await music.accept([track], playlistID: target);
         } catch (_) {
           await music.repository.discard([track]);
           rethrow;
@@ -603,6 +606,14 @@ class _LibraryState extends State<_Library> {
                     name,
                   );
                   if (result != null && result.isNotEmpty) {
+                    // Новый плейлист сразу открывается.
+                    if (id == null && mounted) {
+                      setState(() {
+                        _search.clear();
+                        _found = null;
+                        _shelf = 0;
+                      });
+                    }
                     await music.savePlaylist(result, id: id);
                   }
                 }
@@ -959,7 +970,11 @@ class _LibraryState extends State<_Library> {
           _openShelf(kind);
         }
       },
-      child: page,
+      child: BlocListener<MusicCubit, MusicState>(
+        listenWhen: (a, b) => a.library.selectedID != b.library.selectedID,
+        listener: (_, _) => _closeHidden(),
+        child: page,
+      ),
     );
   }
 }

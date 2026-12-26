@@ -110,7 +110,7 @@ void main() {
       if (!closed) await session.close();
     });
     // Нажатия сохраняют выбор в базу: чередуем настоящее и тестовое время.
-    Future<void> saved(bool Function() done) async {
+    Future<void> saved(bool Function() done, {bool settle = true}) async {
       for (var i = 0; i < 200 && !done(); i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
@@ -118,7 +118,7 @@ void main() {
         await tester.pump();
       }
       expect(done(), isTrue);
-      await tester.pumpAndSettle();
+      if (settle) await tester.pumpAndSettle();
     }
 
     tester.view.devicePixelRatio = 1;
@@ -332,6 +332,72 @@ void main() {
     expect(find.text('Создать плейлист'), findsOneWidget);
     expect(find.text('Удалить плейлист'), findsNothing);
     await tester.tapAt(const Offset(10, 10));
+    await tester.pumpAndSettle();
+    // Уход к полке во время импорта: плейлист не остаётся выбранным скрыто,
+    // даже если импорт выбрал его снова.
+    final list = session.music.state.library.playlists
+        .firstWhere((p) => p.name == 'Новый список')
+        .id;
+    await tester.tap(find.text('Новый список'));
+    await saved(() => session.music.state.library.selectedID == list);
+    await tester.pumpAndSettle();
+    // Индикатор импорта крутится всё время, поэтому кадры по одному.
+    session.music.setImporting(true);
+    await tester.pump();
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    await saved(
+      () => session.music.state.library.selectedID == allMusicID,
+      settle: false,
+    );
+    await tester.runAsync(
+      () => session.music.accept([
+        session.music.state.library.tracks.single,
+      ], playlistID: list),
+    );
+    session.music.setImporting(false);
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistShelf), findsOneWidget);
+    await saved(() => session.music.state.library.selectedID == allMusicID);
+    // Плейлист, созданный с вкладки «Исполнители», открывается сразу.
+    await tester.tap(find.text('Исполнители'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Создать плейлист'));
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Пустой',
+    );
+    await tester.tap(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(FilledButton),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await saved(
+      () => session.music.state.library.playlists.any(
+        (p) =>
+            p.name == 'Пустой' &&
+            p.id == session.music.state.library.selectedID,
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(PlaylistShelf), findsNothing);
+    expect(find.text('Пустой'), findsOneWidget);
+    // А с самой полки поиск идёт по всей медиатеке.
+    await tester.tap(find.text('Исполнители'));
+    await tester.pumpAndSettle();
+    await saved(() => session.music.state.library.selectedID == allMusicID);
+    await tester.enterText(find.byType(TextField), 'Sunrise');
+    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Sunrise'), findsOneWidget);
+    await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
     // Телефон боком: поле сохраняет фокус, полка сбрасывает запрос.
     tester.view.physicalSize = const Size(667, 375);
