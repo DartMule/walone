@@ -401,11 +401,17 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     final saved = list.owner ?? _account.firstMatch(list.playlistID ?? '')?[1];
     if (saved == key) return list;
     final archived = state.lists.where((l) => l.uri == uri).firstOrNull;
-    // Владелец ещё не записан, истории у списка нет.
-    if (saved == null && archived == null) return list.copyWith(owner: key);
     final current =
         archived?.copyWith(uri: list.uri, owner: key) ??
-        SyncList(uri: list.uri, name: list.name, enabled: true, owner: key);
+        (saved == null
+            // Владелец ещё не был записан: список его.
+            ? list.copyWith(owner: key)
+            : SyncList(
+                uri: list.uri,
+                name: list.name,
+                enabled: true,
+                owner: key,
+              ));
     _emit(
       state.copyWith(
         status: state.status,
