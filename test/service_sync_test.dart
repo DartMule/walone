@@ -99,6 +99,9 @@ class FakeVkLibrary extends VkLibrary {
   /// «Моя музыка» каждого аккаунта; без него отдаются общие песни ниже.
   List<Map<String, dynamic>>? mine;
 
+  /// VK не отдаёт «Мою музыку».
+  bool closed = false;
+
   @override
   Future<void> start({bool login = false}) async {}
   @override
@@ -114,6 +117,7 @@ class FakeVkLibrary extends VkLibrary {
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
     if (uri.contains('1_5')) throw ListUnavailable('нет доступа');
     await gate?.future;
+    if (closed && uri == likedURI) throw ListUnavailable('нет доступа');
     if (mine case final songs? when uri == likedURI) return songs;
     return [
       {
@@ -816,6 +820,35 @@ setTimeout(() => {
       await vk.signOut();
       await account('4', [song('4_1', 'v')]);
       expect(titles('vk:playlist:4_all'), ['v']);
+    });
+
+    test('владелец VK известен, даже если его музыку не отдали', () async {
+      web
+        ..owner = '1'
+        ..closed = true;
+      await vk.connect();
+      await vk.setEnabled(web.likedURI, false);
+      await vk.signOut();
+      await vk.close();
+      vk = VkSync(
+        importer,
+        web,
+        JsonStore(File(p.join(root.path, 'vk.json'))),
+        web,
+      );
+      await vk.initialize();
+      web
+        ..owner = '2'
+        ..closed = false
+        ..mine = [
+          {'id': '2_1', 'name': 'Песня z', 'artist': 'Автор', 'duration': 100},
+        ];
+      await vk.connect();
+      expect(titles('vk:playlist:2_all'), ['z']);
+      expect(
+        vk.state.lists.firstWhere((l) => l.uri == web.likedURI).enabled,
+        isTrue,
+      );
     });
 
     test('замена записи не отбирает песню у VK', () async {
