@@ -77,7 +77,7 @@ class FocusWidget : AppWidgetProvider() {
             views.setChronometer(R.id.focus_clock, SystemClock.elapsedRealtime() + (anchor - now), null, running)
             views.setTextViewText(R.id.focus_time, "%02d:%02d".format(seconds / 60, seconds % 60))
             views.setImageViewResource(R.id.focus_toggle,
-                if (running) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play)
+                if (running) R.drawable.widget_pause else R.drawable.widget_play)
             views.setContentDescription(R.id.focus_toggle, context.getString(
                 if (running) R.string.widget_pause else R.string.widget_start))
             fun button(id: Int, action: String) {

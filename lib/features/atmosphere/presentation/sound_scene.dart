@@ -25,7 +25,7 @@ class SoundScene extends StatelessWidget {
     // Непрозрачные тона: наложенные части рисунка не просвечивают.
     Color shade(double alpha) => Color.alphaBlend(
       scheme.onSurface.withValues(alpha: alpha),
-      scheme.surface,
+      Theme.of(context).scaffoldBackgroundColor,
     );
     return ExcludeSemantics(
       child: RepaintBoundary(
@@ -36,6 +36,65 @@ class SoundScene extends StatelessWidget {
             volume: volume,
             back: lit ? null : shade(0.07),
             ink: shade(0.3),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Та же сцена во всю ширину: фон под текстом слева, рисунок справа внизу.
+/// Выключенная сцена остаётся контуром.
+class ScenePanorama extends StatelessWidget {
+  const ScenePanorama({
+    super.key,
+    required this.id,
+    this.volume = 0.5,
+    this.lit = true,
+  });
+  final String id;
+  final double volume;
+  final bool lit;
+
+  /// Цвет текста, который читается поверх цветной сцены.
+  static Color ink(String id) => switch (id) {
+    'birds' || 'seagulls' => const Color(0xFF241F1C),
+    _ => const Color(0xFFF4EFE6),
+  };
+
+  /// Небо сцены: им же красится фон вокруг неё.
+  static Color sky(String id) => Color(switch (id) {
+    'rain' => 0xFF23415C,
+    'ocean' => 0xFF17324F,
+    // Темнее, чем на плитке: светлый текст читается.
+    'train' => 0xFF8F4A36,
+    'cafe' => 0xFF5E3929,
+    'wind' => 0xFF315A4F,
+    'birds' => 0xFFEBC76B,
+    'seagulls' => 0xFF9CC7D6,
+    'pink' => 0xFF7A3150,
+    'brown' => 0xFF4A2F20,
+    _ => 0xFF34373D,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    Color shade(double alpha) => Color.alphaBlend(
+      scheme.onSurface.withValues(alpha: alpha),
+      Theme.of(context).scaffoldBackgroundColor,
+    );
+    return ExcludeSemantics(
+      child: RepaintBoundary(
+        child: CustomPaint(
+          size: Size.infinite,
+          painter: _ScenePainter(
+            id: id,
+            volume: volume,
+            back: lit ? null : shade(0.05),
+            // Порывы и капли идут под текстом: их контур бледнее.
+            ink: shade(_ScenePainter.behindText.contains(id) ? 0.1 : 0.18),
+            panorama: true,
           ),
         ),
       ),
@@ -97,7 +156,10 @@ class _ScenePainter extends CustomPainter {
     required this.volume,
     required this.back,
     required this.ink,
+    this.panorama = false,
   });
+  final bool panorama;
+  static const behindText = {'rain', 'wind', 'white', 'pink', 'brown'};
   final String id;
   final double volume;
 
@@ -108,6 +170,7 @@ class _ScenePainter extends CustomPainter {
   @override
   bool shouldRepaint(_ScenePainter old) =>
       old.id != id ||
+      old.panorama != panorama ||
       old.volume != volume ||
       old.back != back ||
       old.ink != ink;
@@ -116,17 +179,45 @@ class _ScenePainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    // Все сцены нарисованы в квадрате 100 на 100.
-    canvas.scale(size.width / 100);
+    // Все сцены нарисованы в квадрате 100 на 100. У панорамы он растянут
+    // вправо: высота 100, ширина [wide].
+    final unit = (panorama ? size.height : size.width) / 100;
+    canvas.scale(unit);
+    final wide = size.width / unit;
+    // Предметы панорамы стоят справа внизу и уменьшаются в узком окне.
+    final part = !panorama
+        ? 1.0
+        : ((wide - 60) / 125).clamp(0.3, 0.8) *
+              switch (id) {
+                // Провода и горизонт ниже кнопок таймера.
+                'birds' => 0.6,
+                'train' => 0.74,
+                _ => 1.0,
+              };
+    final ground = 100 - 56 * part;
+    void place() {
+      canvas
+        ..translate(wide - 100 * part, 100 - 100 * part)
+        ..scale(part);
+    }
+
     // Постоянное зерно: рисунок не прыгает при перерисовке.
     final random = Random(7);
     double at(double from, double to) =>
         from + random.nextDouble() * (to - from);
     int count(int quiet, int loud) => (quiet + (loud - quiet) * volume).round();
-    Color tone(int color) => back == null ? Color(color) : ink;
+    // Капли, порывы и зерно проходят под текстом панорамы, поэтому бледнее.
+    final faint = panorama && behindText.contains(id);
+    Color tone(int color) => back != null
+        ? ink
+        : faint
+        // Громче звук — ярче рисунок, но текст поверх всё ещё читается.
+        ? Color.lerp(ScenePanorama.sky(id), Color(color), 0.16 + 0.36 * volume)!
+        : Color(color);
     void sky(int color) => canvas.drawRect(
-      const Rect.fromLTWH(0, 0, 100, 100),
-      Paint()..color = back ?? Color(color),
+      Rect.fromLTWH(0, 0, wide, 100),
+      Paint()
+        ..color = back ?? (panorama ? ScenePanorama.sky(id) : Color(color)),
     );
     Paint fill(int color) => Paint()..color = tone(color);
     Paint line(int color, double width) => Paint()
@@ -139,28 +230,47 @@ class _ScenePainter extends CustomPainter {
     switch (id) {
       case 'rain':
         sky(0xFF23415C);
-        for (var i = 0; i < count(8, 75); i++) {
-          final x = at(-5, 110), y = at(-10, 84), length = at(7, 16);
+        for (var i = 0; i < count(8, 75) * wide / 100; i++) {
+          final x = at(-5, wide + 10), y = at(-10, 84), length = at(7, 16);
           canvas.drawLine(
             Offset(x, y),
             Offset(x - length * 0.28, y + length),
             line(i.isEven ? 0xFFB9DAEE : 0xFF6F9DBD, at(0.8, 1.6)),
           );
         }
-        for (final (x, y, w) in [(26.0, 91.0, 26.0), (70.0, 94.0, 34.0)]) {
+        for (final (x, y, w) in [
+          for (var left = 0.0; left < wide; left += 100) ...[
+            (left + 26, 91.0, 26.0),
+            (left + 70, 94.0, 34.0),
+          ],
+        ]) {
           canvas.drawOval(
-            Rect.fromCenter(center: Offset(x, y), width: w, height: w / 5),
+            Rect.fromCenter(
+              center: Offset(x, y),
+              width: w * (panorama ? 0.6 : 1),
+              height: w * (panorama ? 0.12 : 0.2),
+            ),
             line(0xFFB9DAEE, 1),
           );
         }
       case 'ocean':
         sky(0xFF17324F);
-        canvas.drawCircle(const Offset(70, 25), 11, fill(0xFFF4E3B5));
+        canvas.drawCircle(
+          !panorama
+              ? const Offset(70, 25)
+              // В узком окне луна садится, чтобы не спорить с цифрами.
+              : wide < 125
+              ? Offset(wide * 0.84, 70)
+              : Offset(wide * 0.86, 30),
+          11,
+          fill(0xFFF4E3B5),
+        );
         const waves = [0xFF1F5673, 0xFF2B7A94, 0xFF46A0B0, 0xFF8CCFD1];
         for (final (i, color) in waves.indexed) {
-          final y = 48.0 + i * 14, height = 1.5 + volume * 9;
+          final y = panorama ? 74.0 + i * 7 : 48.0 + i * 14,
+              height = 1.5 + volume * 9;
           final path = Path()..moveTo(-30 + i * 7, y);
-          for (var x = -30.0 + i * 7; x < 120; x += 28) {
+          for (var x = -30.0 + i * 7; x < wide + 20; x += 28) {
             path
               ..quadraticBezierTo(x + 7, y - height, x + 14, y)
               ..quadraticBezierTo(x + 21, y + height, x + 28, y);
@@ -168,7 +278,7 @@ class _ScenePainter extends CustomPainter {
           if (back == null) {
             canvas.drawPath(
               path
-                ..lineTo(130, 110)
+                ..lineTo(wide + 30, 110)
                 ..lineTo(-30, 110)
                 ..close(),
               fill(color),
@@ -179,11 +289,14 @@ class _ScenePainter extends CustomPainter {
         }
       case 'train':
         sky(0xFFDB7F57);
+        final earth = Paint()
+          ..color = back == null ? const Color(0xFF3A2740) : back!;
+        if (panorama) {
+          canvas.drawRect(Rect.fromLTWH(0, ground, wide, 100 - ground), earth);
+          place();
+        }
         canvas.drawCircle(const Offset(50, 44), 13, fill(0xFFF8CF8E));
-        canvas.drawRect(
-          const Rect.fromLTWH(0, 44, 100, 56),
-          Paint()..color = back == null ? const Color(0xFF3A2740) : back!,
-        );
+        canvas.drawRect(const Rect.fromLTWH(0, 44, 100, 56), earth);
         final sleepers = count(5, 13);
         for (var i = 1; i <= sleepers; i++) {
           // К зрителю шпалы редеют и растут.
@@ -204,6 +317,7 @@ class _ScenePainter extends CustomPainter {
         }
       case 'cafe':
         sky(0xFF6B4230);
+        if (panorama) place();
         for (var i = 0; i < count(1, 5); i++) {
           final x = 45 + [0, -9, 9, -18, 18][i] * 1.0;
           final sway = 3 + volume * 5;
@@ -239,8 +353,10 @@ class _ScenePainter extends CustomPainter {
         );
       case 'wind':
         sky(0xFF3E6F62);
-        for (var i = 0; i < count(3, 10); i++) {
-          final y = 14.0 + (i * 37) % 78, x = at(-20, 25), length = at(38, 62);
+        for (var i = 0; i < count(3, 10) * wide / 100; i++) {
+          final y = 14.0 + (i * 37) % 78,
+              x = at(-20, wide - 75),
+              length = at(38, 62);
           final path = Path()
             ..moveTo(x, y)
             ..cubicTo(
@@ -267,14 +383,18 @@ class _ScenePainter extends CustomPainter {
         }
       case 'birds':
         sky(0xFFEBC76B);
+        if (panorama) place();
         const wires = [30.0, 54.0, 78.0];
         for (final y in wires) {
-          canvas.drawPath(
-            Path()
-              ..moveTo(-2, y - 5)
-              ..quadraticBezierTo(50, y + 5, 102, y - 5),
-            line(0xFF54472B, 0.9),
-          );
+          // Провода тянутся влево до края, провисая между столбами.
+          for (var left = 0.0; left > -wide / part; left -= 100) {
+            canvas.drawPath(
+              Path()
+                ..moveTo(left - 2, y - 5)
+                ..quadraticBezierTo(left + 50, y + 5, left + 102, y - 5),
+              line(0xFF54472B, 0.9),
+            );
+          }
         }
         const seats = [
           (62.0, 1), (30.0, 0), (72.0, 1), (18.0, 2), (46.0, 0), (84.0, 0), //
@@ -308,14 +428,17 @@ class _ScenePainter extends CustomPainter {
         }
       case 'seagulls':
         sky(0xFF9CC7D6);
+        if (panorama) place();
+        final left = panorama ? -wide / part : 0.0;
         if (back == null) {
+          // На всём экране поверх моря стоит тёмный текст.
           canvas.drawRect(
-            const Rect.fromLTWH(0, 74, 100, 26),
-            fill(0xFF2F7191),
+            Rect.fromLTRB(left, 74, 100, 100),
+            fill(panorama ? 0xFF5C9DB8 : 0xFF2F7191),
           );
         } else {
           canvas.drawLine(
-            const Offset(0, 74),
+            Offset(left, 74),
             const Offset(100, 74),
             line(0, 1.2),
           );
@@ -348,10 +471,10 @@ class _ScenePainter extends CustomPainter {
         };
         sky(color);
         final paint = fill(grain);
-        for (var i = 0; i < count(loud ~/ 6, loud); i++) {
+        for (var i = 0; i < count(loud ~/ 6, loud) * wide / 100; i++) {
           canvas.drawCircle(
-            Offset(at(0, 100), at(0, 100)),
-            at(fine, coarse),
+            Offset(at(0, wide), at(0, 100)),
+            at(fine, coarse) * (panorama ? 0.4 : 1),
             paint,
           );
         }

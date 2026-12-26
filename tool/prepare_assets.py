@@ -41,7 +41,7 @@ for name, title, detail, author in descriptions:
 (assets / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')
 licenses = assets / 'licenses'
 licenses.mkdir(exist_ok=True)
-for filename in ['SOURCES.md', 'extra-keyboards.json', 'Mechvibes-LICENSE.txt', 'KeyboardSounds-LICENSE.txt', 'Bucklespring-LICENSE.txt', 'CC0-1.0.txt', 'CC-BY-3.0.txt', 'CC-BY-4.0.txt']:
+for filename in ['SOURCES.md', 'extra-keyboards.json', 'Mechvibes-LICENSE.txt', 'KeyboardSounds-LICENSE.txt', 'Bucklespring-LICENSE.txt', 'CC0-1.0.txt', 'CC-BY-3.0.txt', 'CC-BY-4.0.txt', 'Unbounded-OFL.txt']:
     shutil.copyfile(SOURCE / filename, licenses / filename)
 # Flutter включает только явно перечисленные подпапки ресурсов.
 pubspec = APP / 'pubspec.yaml'
@@ -71,10 +71,11 @@ for phase, notes in [('work', [880, 660, 440]), ('rest', [440, 660, 880])]:
         audio.setparams((1, 2, 48000, 0, 'NONE', 'not compressed'))
         audio.writeframes(frames)
 shared = ['assets/licenses/', 'assets/atmosphere/', 'assets/timer/']
-desktop = ['assets/catalog.json', 'assets/import/'] + [f'assets/keyboards/{p["id"]}/' for p in catalog]
+desktop = ['assets/catalog.json'] + [f'assets/keyboards/{p["id"]}/' for p in catalog]
 pubspec.write_text(
     base + '  # BEGIN KEYBOARD ASSETS — генерируется tool/prepare_assets.py\n  assets:\n'
     + ''.join(f'    - {entry}\n' for entry in shared)
+    + '    - path: assets/import/\n      platforms: [macos, windows, android]\n'
     + ''.join(f'    - path: {entry}\n      platforms: [macos, windows]\n' for entry in desktop)
 )
 print(f'Подготовлено {len(catalog)} наборов, {sum(p["keyCount"] + 3 for p in catalog)} WAV; лицензии сохранены.')

@@ -99,6 +99,36 @@ void main() {
     expect(music.state.library.trackID, first);
   });
 
+  test('Загрузка онлайн-трека не снимает сервис, пауза её отменяет', () async {
+    final music = session.music;
+    final gate = Completer<void>();
+    music.repository.online.loader = (_, _, _) => gate.future;
+    final track = MusicTrack.online(
+      key: 'spotify:1',
+      title: 'Онлайн',
+      artists: ['Автор'],
+      duration: 60,
+    );
+    await music.accept([track], playlistID: allMusicID);
+    final seen = <bool>[];
+    final watch = controls.playbackState.listen((s) => seen.add(s.playing));
+    await music.play(trackID: track.id, playlistID: allMusicID);
+    await pumpEventQueue();
+    expect(music.state.loading, isTrue);
+    await controls.playbackState.firstWhere(
+      (s) => s.processingState == AudioProcessingState.loading,
+    );
+    expect(controls.playbackState.value.speed, 0);
+    expect(controls.mediaItem.value!.id, track.id);
+    expect(seen, everyElement(isTrue));
+    await controls.pause();
+    await pumpEventQueue();
+    expect(controls.playbackState.value.playing, isFalse);
+    expect(music.allowed, isFalse);
+    await watch.cancel();
+    gate.complete();
+  });
+
   test('После прерывания клавиша возвращает музыку, но не фон', () async {
     final keys = MobileAudioHandler(enableWidgets: false, desktop: true)
       ..attach(session);
@@ -244,6 +274,39 @@ void main() {
     expect(session.timer.state.stopwatch.running, isTrue);
     expect(session.sleep.state, isNotNull);
   });
+
+  test('Обложка трека попадает в системный плеер и виджет', () async {
+    expect(states.last['cover'], '');
+    final repository = session.music.repository;
+    final file = await File('${root.path}/75.wav').writeAsString('75');
+    final saved = await repository.prepareFile(file.path);
+    final track = MusicTrack(
+      id: saved.id,
+      title: saved.title,
+      filename: saved.filename,
+      duration: saved.duration,
+      sourceID: 'youtube:abcdefghijk',
+    );
+    await session.music.accept([track], playlistID: allMusicID);
+    final cover = File(
+      '${repository.covers.directory.path}/${track.id}_large.jpg',
+    );
+    await cover.create(recursive: true);
+    await session.music.play(trackID: track.id, playlistID: allMusicID);
+    await controls.mediaItem.firstWhere((item) => item?.artUri != null);
+    expect(controls.mediaItem.value!.artUri, cover.uri);
+    expect(states.last['cover'], cover.path);
+    await session.music.play(
+      trackID: session.music.state.library.tracks
+          .firstWhere((other) => other.id != track.id)
+          .id,
+      playlistID: allMusicID,
+    );
+    await controls.mediaItem.firstWhere((item) => item?.id != track.id);
+    expect(controls.mediaItem.value!.artUri, isNull);
+    expect(states.last['cover'], '');
+    // В системный плеер Windows обложка намеренно не передаётся.
+  }, skip: Platform.isWindows);
 
   test('Виджет управляет общей сессией и не публикует каждый тик', () async {
     expect(states.last['title'], '60');

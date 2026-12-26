@@ -13,6 +13,7 @@ import '../data/music_waveform.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
 import '../data/playlist_offer.dart';
+import '../domain/import.dart';
 import '../domain/music.dart';
 import '../domain/library_replica.dart';
 
@@ -426,17 +427,93 @@ class MusicCubit extends Cubit<MusicState> {
         trackID: library.trackID == null ? null : swap(library.trackID!),
       ),
       replaced: next.keys.toSet(),
+      moved: {for (final MapEntry(:key, :value) in next.entries) key: value.id},
     );
     for (final track in library.tracks) {
       if (next[track.id] case final other?) {
+        await repository.online.moveChoice(track.id, other.id);
         await repository.online.adopt(other, [track]);
       }
     }
   });
 
+  Future<List<({MusicTrack keep, MusicTrack drop})>> findDuplicates() async {
+    final pairs = duplicateTracks(
+      repository.library.tracks,
+      lost: await repository.lostFiles(),
+      copies: repository.copies.of,
+    );
+    // Подобранную вручную запись молча не выбрасываем.
+    return pairs.where((p) => !repository.online.hasChoice(p.drop)).toList();
+  }
+
   /// Кому сообщить об объединённых копиях: синхронизации сервисов.
   final onMerged =
       <Future<void> Function(List<({MusicTrack keep, MusicTrack drop})>)>[];
+
+  /// Убирает вторую копию из пары: оставшийся трек встаёт на её место во всех
+  /// плейлистах. Синхронизация и импорт узнают убранную копию по той же
+  /// [sameRecording], а скачанный файл — ещё и по ключу.
+  Future<void> mergeDuplicates(
+    List<({MusicTrack keep, MusicTrack drop})> pairs,
+  ) => _run(() async {
+    if (_importing) throw StateError('Дождитесь окончания импорта');
+    final library = repository.library;
+    // Пока открыт диалог, медиатека могла измениться: убираем только то, что
+    // и сейчас дубль той же записи, и берём нынешние названия.
+    final confirmed = {for (final (:keep, :drop) in pairs) (keep.id, drop.id)};
+    final valid = [
+      for (final pair in await findDuplicates())
+        if (confirmed.contains((pair.keep.id, pair.drop.id))) pair,
+    ];
+    if (valid.isEmpty) {
+      throw StateError('Медиатека изменилась. Откройте список дублей снова.');
+    }
+    final swaps = {for (final pair in valid) pair.drop.id: pair.keep.id};
+    final keys = <String, List<String>>{};
+    for (final pair in valid.where((p) => !p.keep.online)) {
+      (keys[pair.keep.id] ??= []).add(
+        pair.drop.sourceID!.substring('online:'.length),
+      );
+    }
+    final merged = <String, MusicTrack>{};
+    for (final (:keep, :drop) in valid) {
+      final track = merged[keep.id] ?? library.track(keep.id)!;
+      merged[keep.id] = mergedTrack(track, drop);
+    }
+    String swap(String id) => swaps[id] ?? id;
+    final stops = swaps.containsKey(library.trackID);
+    if (stops) await _reset();
+    await _commitAccepted(
+      library.copyWith(
+        tracks: [
+          for (final track in library.tracks)
+            if (!swaps.containsKey(track.id))
+              (merged[track.id] ?? track).withSources(
+                keys[track.id] ?? const [],
+              ),
+        ],
+        playlists: [
+          for (final list in library.playlists)
+            list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
+        ],
+        trackID: library.trackID == null ? null : swap(library.trackID!),
+        position: stops ? 0 : library.position,
+      ),
+      replaced: swaps.keys.toSet(),
+    );
+    for (final pair in valid) {
+      repository.online.cancel(pair.drop.id);
+      await repository.online.remove(pair.drop);
+    }
+    await repository.copies.merge(valid);
+    for (final listener in onMerged) {
+      await listener(valid);
+    }
+    _remaining = [];
+    _history = [];
+    _prefetched = null;
+  });
 
   /// Ставит найденную запись на место онлайн-трека, дубль сливается с ним.
   /// Ключ Spotify остаётся прежним, чтобы повторный импорт не вернул трек.
@@ -493,6 +570,7 @@ class MusicCubit extends Cubit<MusicState> {
         await repository.online.remove(old);
       } else {
         await repository.online.adopt(result, [found, ?removed]);
+        await repository.online.choose(result, found.sourceID!);
       }
       String swap(String other) =>
           other == id || other == removed?.id ? result.id : other;
@@ -527,7 +605,20 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
+      await repository.copies.retain(id, recordingOf(result));
       if (removed != null) {
+        // Подобранная вручную запись может быть и другой песней.
+        if (sameRecording(
+          recordingOf(result),
+          recordingOf(removed),
+          sameService: false,
+        )) {
+          await repository.copies.merge([(keep: result, drop: removed)]);
+        } else {
+          await repository.copies.keepOnly({
+            for (final track in repository.library.tracks) track.id,
+          });
+        }
         for (final listener in onMerged) {
           await listener([(keep: result, drop: removed)]);
         }
@@ -774,7 +865,7 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   // Файл той же записи встаёт на место онлайн-трека во всех плейлистах.
-  Future<MusicLibrary> _replaceOnline(
+  Future<(MusicLibrary, Map<String, String>)> _replaceOnline(
     List<MusicTrack> tracks,
     String? replacing,
   ) async {
@@ -796,13 +887,13 @@ class MusicCubit extends Cubit<MusicState> {
               ? files.singleOrNull
               : sources[track.sourceID]),
     };
-    if (swaps.isEmpty) return library;
+    if (swaps.isEmpty) return (library, const <String, String>{});
     String? swap(String? id) => swaps[id]?.id ?? id;
     _loaded = swap(_loaded);
     _remaining = [];
     _history = [];
     final known = library.tracks.map((t) => t.id).toSet();
-    return library.copyWith(
+    final next = library.copyWith(
       tracks: [
         for (final track in library.tracks)
           if (swaps[track.id] case final file?) ...[
@@ -820,11 +911,16 @@ class MusicCubit extends Cubit<MusicState> {
       ],
       trackID: swap(library.trackID),
     );
+    return (
+      next,
+      {for (final MapEntry(:key, :value) in swaps.entries) key: value.id},
+    );
   }
 
   Future<void> _commitAccepted(
     MusicLibrary next, {
     Set<String> replaced = const {},
+    Map<String, String> moved = const {},
   }) async {
     final previous = repository.library.trackID;
     // После замены онлайн-трека файлом подборка исполнителя может опустеть
@@ -841,7 +937,7 @@ class MusicCubit extends Cubit<MusicState> {
             !(playing?.trackIDs.contains(next.trackID) ?? false)) {
       next = next.copyWith(playingID: allMusicID);
     }
-    await repository.commit(next, replaced: replaced);
+    await repository.commit(next, replaced: replaced, moved: moved);
     if (_fetching == null ||
         _fetching != previous ||
         next.trackID == previous) {
@@ -872,7 +968,7 @@ class MusicCubit extends Cubit<MusicState> {
     // Фоновое обновление не меняет открытый список и очередь.
     bool background = false,
   }) => _transaction(() async {
-    final library = await _replaceOnline(tracks, replacingOnline);
+    final (library, moved) = await _replaceOnline(tracks, replacingOnline);
     final replaced = {
       if (replacingOnline != null && library.track(replacingOnline) == null)
         replacingOnline,
@@ -902,7 +998,11 @@ class MusicCubit extends Cubit<MusicState> {
     final id = playlistID ?? importPlaylistID ?? const Uuid().v4();
     if (id == allMusicID ||
         library.artists.any((a) => artistMusicID(a) == id)) {
-      await _commitAccepted(library.copyWith(tracks: all), replaced: replaced);
+      await _commitAccepted(
+        library.copyWith(tracks: all),
+        replaced: replaced,
+        moved: moved,
+      );
       return;
     }
     final existing = library.playlist(id);
@@ -951,6 +1051,7 @@ class MusicCubit extends Cubit<MusicState> {
         position: stops ? 0 : library.position,
       ),
       replaced: replaced,
+      moved: moved,
     );
     _publish();
   });

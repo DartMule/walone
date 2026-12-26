@@ -79,7 +79,7 @@ void main() {
         'Моя музыка',
         'Клавиатура',
         'Настройки',
-        'Таймеры',
+        'Фокус',
         'Статистика',
       ]) {
         final tile = find.widgetWithText(ListTile, label);
@@ -130,7 +130,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       const labels = [
-        'Таймеры',
+        'Фокус',
         'Статистика',
         'Атмосфера',
         'Моя музыка',
@@ -221,5 +221,36 @@ void main() {
       expect(color(Icons.shuffle), theme.colorScheme.primary);
       expect(color(Icons.repeat), theme.colorScheme.onSurfaceVariant);
     }
+  });
+
+  testWidgets('Клавиша показывает загрузку и остаётся нажимаемой', (
+    tester,
+  ) async {
+    var stopped = 0;
+    Widget key({required bool loading, bool still = false}) => MaterialApp(
+      home: MediaQuery(
+        data: MediaQueryData(disableAnimations: still),
+        child: Center(
+          child: PlayKey(
+            size: 44,
+            playing: true,
+            loading: loading,
+            tooltip: 'Пауза',
+            onPressed: () => stopped++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpWidget(key(loading: true));
+    await tester.pump(const Duration(milliseconds: 100));
+    expect(find.byIcon(Icons.pause_rounded), findsNothing);
+    expect(tester.hasRunningAnimations, isTrue);
+    await tester.tap(find.byTooltip('Пауза'));
+    expect(stopped, 1);
+    await tester.pumpWidget(key(loading: false));
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.pause_rounded), findsOneWidget);
+    await tester.pumpWidget(key(loading: true, still: true));
+    await tester.pumpAndSettle();
   });
 }

@@ -17,6 +17,9 @@ void main() {
         (_) async => {'reduceTransparency': false, 'increaseContrast': false},
       );
       addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      // Настройки вида выше стандартного окна теста.
+      tester.view.physicalSize = const Size(2400, 2700);
+      addTearDown(tester.view.resetPhysicalSize);
       var volume = 0.5;
       await tester.pumpWidget(
         MaterialApp(

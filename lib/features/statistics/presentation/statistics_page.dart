@@ -6,6 +6,11 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
+import '../../atmosphere/domain/atmosphere.dart';
+import '../../atmosphere/presentation/atmosphere_cubit.dart';
+import '../../atmosphere/presentation/sound_scene.dart';
+import '../../music/presentation/music_cubit.dart';
+import '../../music/presentation/playlist_shelf.dart';
 import '../data/statistics_database.dart';
 import '../domain/activity.dart';
 import 'statistics_cubit.dart';
@@ -17,6 +22,32 @@ String listeningTime(int milliseconds) {
   if (minutes < 60) return '$minutes мин';
   return '${minutes ~/ 60} ч ${minutes % 60} мин';
 }
+
+String _clock(int milliseconds) {
+  final minutes = milliseconds ~/ 60000;
+  return '${minutes ~/ 60}:${(minutes % 60).toString().padLeft(2, '0')}';
+}
+
+/// Четыре ступени вместо плавного перехода: их видно с одного взгляда.
+Color _shade(BuildContext context, int level) => Color.alphaBlend(
+  Theme.of(context).colorScheme.onSurface
+      .withValues(alpha: const [0.07, 0.22, 0.4, 0.62, 0.88][level]),
+  Theme.of(context).scaffoldBackgroundColor,
+);
+
+/// День выглядит как клавиша: грань и нижняя кромка.
+BoxDecoration _keyDecoration(Color face, double radius, {BoxBorder? border}) =>
+    BoxDecoration(
+      color: face,
+      borderRadius: BorderRadius.circular(radius),
+      border: border,
+      boxShadow: [
+        BoxShadow(
+          color: Color.lerp(face, Colors.black, 0.2)!,
+          offset: const Offset(0, 1.5),
+        ),
+      ],
+    );
 
 String _dateLabel(DateTime date) =>
     '${date.day.toString().padLeft(2, '0')}.${date.month.toString().padLeft(2, '0')}.${date.year}';
@@ -78,64 +109,71 @@ class StatisticsPage extends StatelessWidget {
 
 class _StatisticsContent extends StatelessWidget {
   const _StatisticsContent();
-  @override
-  Widget build(BuildContext context) => CustomScrollView(
-    key: const PageStorageKey('statistics-scroll'),
-    slivers: [
-      SliverPadding(
-        padding: EdgeInsets.fromLTRB(
-          WaloneDesign.pagePadding,
-          WaloneDesign.cardPadding,
-          WaloneDesign.pagePadding,
-          WaloneDesign.pagePadding + MediaQuery.paddingOf(context).bottom,
-        ),
-        sliver: const SliverMainAxisGroup(
-          slivers: [
-            SliverToBoxAdapter(
-              child: SceneBanner(
-                title: 'Ваш ритм',
-                subtitle: 'Каждый день в своём темпе. Вся история — на этом устройстве.',
-                icon: Icons.insights_rounded,
-              ),
-            ),
-            SliverToBoxAdapter(child: _CollectionNotice()),
-            SliverToBoxAdapter(child: _StatisticsErrors()),
-            SliverToBoxAdapter(child: SizedBox(height: 20)),
-            SliverToBoxAdapter(child: _TodayStatistics()),
-            SliverToBoxAdapter(child: SizedBox(height: 16)),
-            SliverToBoxAdapter(child: ActivityCalendar()),
-            SliverToBoxAdapter(child: SizedBox(height: 20)),
-            SliverToBoxAdapter(child: _PeriodPicker()),
-            SliverToBoxAdapter(child: SizedBox(height: 12)),
-            SliverToBoxAdapter(child: _PeriodStatistics()),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.only(top: 8),
-                child: Text(
-                  'При одновременном воспроизведении общее время считается один раз. '
-                  'Концентрация учитывается отдельно от прослушивания; отдых помидоро и паузы исключены.',
-                ),
-              ),
-            ),
-            _RankingSliver(kind: 'music', title: 'Любимые плейлисты'),
-            _RankingSliver(kind: 'atmosphere', title: 'Любимые атмосферы'),
-            SliverToBoxAdapter(
-              child: Padding(
-                padding: EdgeInsets.only(top: 16),
-                child: Text(
-                  'Учитываются музыка и атмосфера с ненулевой громкостью в Walone, '
-                  'в том числе в фоне. Паузы и сон исключаются из прослушивания. Нажатия считаются во всей '
-                  'системе во время прослушивания; содержимое ввода не сохраняется. '
-                  'На macOS нужен «Мониторинг ввода»; защищённые поля недоступны. '
-                  'Время концентрации следует отсчёту запущенных таймеров.',
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    ],
+  static const _musicRanking = _RankingSliver(
+    kind: 'music',
+    title: 'Плейлисты',
   );
+  static const _soundRanking = _RankingSliver(
+    kind: 'atmosphere',
+    title: 'Атмосфера',
+  );
+  @override
+  Widget build(BuildContext context) {
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+    return CustomScrollView(
+      key: const PageStorageKey('statistics-scroll'),
+      slivers: [
+        SliverPadding(
+          padding: EdgeInsets.fromLTRB(
+            WaloneDesign.pagePadding,
+            WaloneDesign.cardPadding,
+            WaloneDesign.pagePadding,
+            WaloneDesign.pagePadding + MediaQuery.paddingOf(context).bottom,
+          ),
+          sliver: SliverMainAxisGroup(
+            slivers: [
+              const SliverToBoxAdapter(child: _CollectionNotice()),
+              const SliverToBoxAdapter(child: _StatisticsErrors()),
+              const SliverToBoxAdapter(child: _TodayStatistics()),
+              const SliverToBoxAdapter(child: SizedBox(height: 36)),
+              const SliverToBoxAdapter(child: ActivityCalendar()),
+              const SliverToBoxAdapter(child: SizedBox(height: 36)),
+              const SliverToBoxAdapter(child: _PeriodPicker()),
+              const SliverToBoxAdapter(child: SizedBox(height: 16)),
+              const SliverToBoxAdapter(child: _PeriodStatistics()),
+              if (wide)
+                const SliverCrossAxisGroup(
+                  slivers: [
+                    SliverPadding(
+                      padding: EdgeInsets.only(right: 24),
+                      sliver: _musicRanking,
+                    ),
+                    SliverPadding(
+                      padding: EdgeInsets.only(left: 24),
+                      sliver: _soundRanking,
+                    ),
+                  ],
+                )
+              else ...const [_musicRanking, _soundRanking],
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 28),
+                  child: Text(
+                    'Считаются музыка и атмосфера с ненулевой громкостью, в том числе в фоне; '
+                    'звучащие вместе — один раз. Концентрация идёт отдельно, по запущенным таймерам: '
+                    'отдых и паузы не входят. Нажатия считаются во всей системе, пока что-то звучит; '
+                    'сам текст не сохраняется, защищённые поля недоступны. На macOS нужен «Мониторинг ввода». '
+                    'Вся история хранится на этом устройстве.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
 }
 
 class _CollectionNotice extends StatelessWidget {
@@ -213,71 +251,145 @@ class _TodayStatistics extends StatelessWidget {
         ),
         builder: (context, value) {
           final (today, goalMetric, goalMinutes, keyGoal, streak) = value;
+          final theme = Theme.of(context);
           final progressMs = goalMetric.progressMs(today);
-          return SectionCard(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text('Сегодня', style: Theme.of(context).textTheme.titleLarge),
+          final progress = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Сегодня', style: theme.textTheme.titleMedium),
+              const SizedBox(height: 4),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _clock(progressMs),
+                  style: const TextStyle(
+                    fontFamily: WaloneDesign.digits,
+                    fontSize: 60,
+                    height: 1.15,
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+              _Goal(
+                title: goalMetric.title,
+                label: '${listeningTime(progressMs)} / $goalMinutes мин',
+                progress: progressMs / (goalMinutes * 60000),
+              ),
+              if (keyGoal != null) ...[
                 const SizedBox(height: 16),
                 _Goal(
-                  title: goalMetric.title,
-                  label: '${listeningTime(progressMs)} / $goalMinutes мин',
-                  progress: progressMs / (goalMinutes * 60000),
-                ),
-                if (keyGoal != null) ...[
-                  const SizedBox(height: 16),
-                  _Goal(
-                    title: 'Нажатия клавиш',
-                    label: '${today?.keyPresses ?? 0} / $keyGoal',
-                    progress: (today?.keyPresses ?? 0) / keyGoal,
-                  ),
-                ],
-                const SizedBox(height: 16),
-                Wrap(
-                  spacing: 24,
-                  runSpacing: 12,
-                  children: [
-                    _Metric(
-                      'Текущая серия',
-                      '${streak.current} дн.',
-                      Icons.local_fire_department_outlined,
-                    ),
-                    _Metric(
-                      'Лучшая серия',
-                      '${streak.best} дн.',
-                      Icons.emoji_events_outlined,
-                    ),
-                    _Metric(
-                      'Нажатия сегодня',
-                      '${today?.keyPresses ?? 0}',
-                      Icons.keyboard_outlined,
-                    ),
-                    _Metric(
-                      'Концентрация',
-                      listeningTime(today?.focusMs ?? 0),
-                      Icons.psychology_outlined,
-                    ),
-                    _Metric(
-                      'Помидоро',
-                      listeningTime(today?.pomodoroMs ?? 0),
-                      Icons.timelapse_rounded,
-                    ),
-                    _Metric(
-                      'Секундомер',
-                      listeningTime(today?.stopwatchMs ?? 0),
-                      Icons.timer_outlined,
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  progressMs >= goalMinutes * 60000
-                      ? 'Цель «${goalMetric.title}» выполнена — серия продолжена.'
-                      : 'Серию поддерживает цель «${goalMetric.title}». Сегодня ещё можно успеть.',
+                  title: 'Нажатия клавиш',
+                  label: '${today?.keyPresses ?? 0} / $keyGoal',
+                  progress: (today?.keyPresses ?? 0) / keyGoal,
                 ),
               ],
-            ),
+              const SizedBox(height: 12),
+              Text(
+                'Дней подряд с целью: ${streak.current} · лучшая серия: ${streak.best}',
+                style: theme.textTheme.bodySmall,
+              ),
+            ],
+          );
+          return LayoutBuilder(
+            builder: (context, box) => box.maxWidth < 680
+                ? Column(
+                    children: [
+                      progress,
+                      const SizedBox(height: 28),
+                      const _WeekBars(),
+                    ],
+                  )
+                : Row(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    children: [
+                      Expanded(flex: 2, child: progress),
+                      const SizedBox(width: 48),
+                      const Expanded(flex: 3, child: _WeekBars()),
+                    ],
+                  ),
+          );
+        },
+      );
+}
+
+/// Последние семь дней по метрике цели; тёмные столбцы — цель выполнена.
+class _WeekBars extends StatelessWidget {
+  const _WeekBars();
+  static const _weekdays = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+
+  @override
+  Widget build(BuildContext context) =>
+      BlocSelector<
+        StatisticsCubit,
+        StatisticsState,
+        (List<ActivityDay>, DateTime, DailyGoalMetric, int)
+      >(
+        selector: (s) => (
+          s.days,
+          localDay(s.now),
+          s.preferences?.goalMetric ?? DailyGoalMetric.listening,
+          s.preferences?.dailyGoalMinutes ?? 30,
+        ),
+        builder: (context, value) {
+          final (_, now, metric, goal) = value;
+          final byKey = context.read<StatisticsCubit>().state.daysByKey;
+          final small = Theme.of(context).textTheme.bodySmall;
+          final days = [
+            for (var back = 6; back >= 0; back--)
+              DateTime(now.year, now.month, now.day - back),
+          ];
+          final spent = [
+            for (final day in days) metric.progressMs(byKey[dayKey(day)]),
+          ];
+          final top = math.max(goal * 60000, spent.reduce(math.max));
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              for (final (i, ms) in spent.indexed)
+                Expanded(
+                  child: Semantics(
+                    label:
+                        '${_weekdays[days[i].weekday - 1]}, ${listeningTime(ms)}',
+                    child: ExcludeSemantics(
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 5),
+                        child: Column(
+                          children: [
+                            Text(ms < 60000 ? '' : _clock(ms), style: small),
+                            const SizedBox(height: 6),
+                            Container(
+                              height: math.max(6, 120 * ms / top),
+                              decoration: _keyDecoration(
+                                _shade(
+                                  context,
+                                  ms <= 0
+                                      ? 0
+                                      : ms < goal * 60000
+                                      ? 1
+                                      : 4,
+                                ),
+                                6,
+                              ),
+                            ),
+                            const SizedBox(height: 8),
+                            Text(
+                              _weekdays[days[i].weekday - 1],
+                              style: i == 6
+                                  ? small?.copyWith(
+                                      fontWeight: FontWeight.w700,
+                                      color: Theme.of(context)
+                                          .colorScheme
+                                          .onSurface,
+                                    )
+                                  : small,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           );
         },
       );
@@ -345,44 +457,42 @@ class _PeriodStatistics extends StatelessWidget {
             pomodoro += day.pomodoroMs;
             stopwatch += day.stopwatchMs;
           }
-          return SectionCard(
-            child: Wrap(
-              spacing: 32,
-              runSpacing: 20,
-              children: [
-                _Metric(
-                  'Общее время',
-                  listeningTime(listening),
-                  Icons.headphones_rounded,
-                ),
-                _Metric(
-                  'Музыка',
-                  listeningTime(music),
-                  Icons.music_note_outlined,
-                ),
-                _Metric(
-                  'Атмосфера',
-                  listeningTime(atmosphere),
-                  Icons.waves_rounded,
-                ),
-                _Metric('Нажатия', '$keys', Icons.keyboard_outlined),
-                _Metric(
-                  'Концентрация',
-                  listeningTime(focus),
-                  Icons.psychology_outlined,
-                ),
-                _Metric(
-                  'Помидоро',
-                  listeningTime(pomodoro),
-                  Icons.timelapse_rounded,
-                ),
-                _Metric(
-                  'Секундомер',
-                  listeningTime(stopwatch),
-                  Icons.timer_outlined,
-                ),
-              ],
-            ),
+          return Wrap(
+            spacing: 32,
+            runSpacing: 20,
+            children: [
+              _Metric(
+                'Общее время',
+                listeningTime(listening),
+                Icons.headphones_rounded,
+              ),
+              _Metric(
+                'Музыка',
+                listeningTime(music),
+                Icons.music_note_outlined,
+              ),
+              _Metric(
+                'Атмосфера',
+                listeningTime(atmosphere),
+                Icons.waves_rounded,
+              ),
+              _Metric('Нажатия', '$keys', Icons.keyboard_outlined),
+              _Metric(
+                'Концентрация',
+                listeningTime(focus),
+                Icons.psychology_outlined,
+              ),
+              _Metric(
+                'Помидоро',
+                listeningTime(pomodoro),
+                Icons.timelapse_rounded,
+              ),
+              _Metric(
+                'Секундомер',
+                listeningTime(stopwatch),
+                Icons.timer_outlined,
+              ),
+            ],
           );
         },
       );
@@ -393,66 +503,126 @@ class _RankingSliver extends StatelessWidget {
   final String kind;
   final String title;
   @override
-  Widget build(
-    BuildContext context,
-  ) => BlocSelector<StatisticsCubit, StatisticsState, List<ListeningRank>>(
-    selector: (s) => s.rankings,
-    builder: (context, ranks) {
-      final entries = ranks.where((r) => r.kind == kind).toList();
-      return SliverMainAxisGroup(
-        slivers: [
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.only(top: 20, bottom: 12),
-              child: Text(
-                title,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-            ),
-          ),
-          if (entries.isEmpty)
-            const SliverToBoxAdapter(
-              child: SectionCard(
-                child: Text(
-                  'Здесь появятся ваши предпочтения после прослушивания.',
+  Widget build(BuildContext context) =>
+      BlocSelector<StatisticsCubit, StatisticsState, List<ListeningRank>>(
+        selector: (s) => s.rankings,
+        builder: (context, ranks) {
+          final entries = ranks.where((r) => r.kind == kind).toList();
+          return SliverMainAxisGroup(
+            slivers: [
+              SliverToBoxAdapter(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 20, bottom: 12),
+                  child: Text(
+                    title,
+                    style: Theme.of(context).textTheme.titleMedium,
+                  ),
                 ),
               ),
+              if (entries.isEmpty)
+                SliverToBoxAdapter(
+                  child: Text(
+                    'Появится после прослушивания.',
+                    style: Theme.of(context).textTheme.bodySmall,
+                  ),
+                ),
+              SliverList.builder(
+                itemCount: entries.length,
+                itemBuilder: (context, i) => _RankRow(
+                  key: ValueKey((kind, entries[i].id)),
+                  rank: entries[i],
+                  share:
+                      entries[i].milliseconds /
+                      math.max(1, entries.first.milliseconds),
+                ),
+              ),
+            ],
+          );
+        },
+      );
+}
+
+class _RankRow extends StatelessWidget {
+  const _RankRow({super.key, required this.rank, required this.share});
+  final ListeningRank rank;
+
+  /// Доля от первого места.
+  final double share;
+
+  @override
+  Widget build(BuildContext context) {
+    final music = context.read<MusicCubit?>();
+    // Рейтинг хранит сочетание звуков: рисуем самый громкий из них.
+    final loudest = context
+        .read<AtmosphereCubit?>()
+        ?.state
+        .presets
+        .where((preset) => preset.id == rank.id)
+        .firstOrNull
+        ?.mix
+        .layers
+        .entries
+        .where((layer) => layer.value.enabled)
+        .fold<MapEntry<String, SoundLayer>?>(
+          null,
+          (best, layer) =>
+              best == null || layer.value.volume > best.value.volume
+              ? layer
+              : best,
+        );
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 14),
+      child: Row(
+        children: [
+          if (rank.kind == 'atmosphere')
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SoundScene(id: loudest?.key ?? rank.id, size: 44),
+            )
+          else if (music != null)
+            PlaylistCover(
+              covers: music.repository.covers,
+              tracks: music.state.library.tracksIn(rank.id),
+              size: 44,
             ),
-          SliverList.builder(
-            itemCount: entries.length,
-            itemBuilder: (context, i) => Padding(
-              padding: const EdgeInsets.only(bottom: 8),
-              child: SectionCard(
-                key: ValueKey((kind, entries[i].id)),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
                   children: [
-                    Wrap(
-                      spacing: 12,
-                      children: [
-                        Text('${i + 1}. ${entries[i].name}'),
-                        Text(listeningTime(entries[i].milliseconds)),
-                      ],
+                    Expanded(
+                      child: Text(
+                        rank.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
                     ),
-                    const SizedBox(height: 5),
-                    LinearProgressIndicator(
-                      value:
-                          entries[i].milliseconds /
-                          math.max(1, entries.first.milliseconds),
-                      minHeight: 4,
-                      color: const Color(0xFF369B68),
-                      semanticsLabel:
-                          '${entries[i].name}, ${listeningTime(entries[i].milliseconds)}',
+                    const SizedBox(width: 12),
+                    Text(
+                      listeningTime(rank.milliseconds),
+                      style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
                 ),
-              ),
+                const SizedBox(height: 5),
+                LinearProgressIndicator(
+                  value: share,
+                  minHeight: 4,
+                  borderRadius: BorderRadius.circular(2),
+                  color: _shade(context, 3),
+                  backgroundColor: _shade(context, 0),
+                  semanticsLabel:
+                      '${rank.name}, ${listeningTime(rank.milliseconds)}',
+                ),
+              ],
             ),
           ),
         ],
-      );
-    },
-  );
+      ),
+    );
+  }
 }
 
 class _Goal extends StatelessWidget {
@@ -490,7 +660,8 @@ class _Goal extends StatelessWidget {
         value: progress.clamp(0, 1),
         minHeight: 8,
         borderRadius: BorderRadius.circular(8),
-        color: const Color(0xFF369B68),
+        color: _shade(context, 4),
+        backgroundColor: _shade(context, 0),
         semanticsLabel: title,
       ),
     ],
@@ -522,13 +693,6 @@ class _Metric extends StatelessWidget {
     ),
   );
 }
-
-const _greens = [
-  Color(0xFF1D4B36),
-  Color(0xFF276F45),
-  Color(0xFF32985B),
-  Color(0xFF48BE72),
-];
 
 class _CalendarSelectionCubit extends Cubit<String?> {
   _CalendarSelectionCubit() : super(null);
@@ -580,120 +744,124 @@ class _CalendarBody extends StatelessWidget {
       ) {
         weeks.add(week);
       }
-      final empty = Theme.of(context).colorScheme.onSurface
-          .withValues(alpha: 0.08);
-      return SectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Календарь активности',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            const SizedBox(height: 8),
-            const _CalendarMetricPicker(),
-            const SizedBox(height: 12),
-            RepaintBoundary(
-              child: SingleChildScrollView(
-                key: const PageStorageKey('activity-calendar-scroll'),
-                scrollDirection: Axis.horizontal,
-                reverse: true,
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 22, right: 6),
-                      child: Column(
-                        children: [
-                          for (final label in [
-                            'Пн',
-                            '',
-                            'Ср',
-                            '',
-                            'Пт',
-                            '',
-                            '',
-                          ])
-                            SizedBox(
-                              height: 18,
-                              child: Text(
-                                label,
-                                style: const TextStyle(
-                                  fontSize: 10,
-                                  height: 1.3,
-                                ),
-                              ),
-                            ),
-                        ],
-                      ),
-                    ),
-                    for (var i = 0; i < weeks.length; i++)
-                      SizedBox(
-                        width: 18,
+      return LayoutBuilder(
+        builder: (context, box) {
+          // Год занимает всю ширину; в узком окне прокручивается.
+          final step = ((box.maxWidth - 28) / weeks.length).clamp(18.0, 24.0);
+          final cell = step - 4;
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                'Календарь активности',
+                style: Theme.of(context).textTheme.titleLarge,
+              ),
+              const SizedBox(height: 8),
+              const _CalendarMetricPicker(),
+              const SizedBox(height: 12),
+              RepaintBoundary(
+                child: SingleChildScrollView(
+                  key: const PageStorageKey('activity-calendar-scroll'),
+                  scrollDirection: Axis.horizontal,
+                  reverse: true,
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 22, right: 6),
                         child: Column(
                           children: [
-                            SizedBox(
-                              height: 22,
-                              child: OverflowBox(
-                                alignment: Alignment.centerLeft,
-                                minWidth: 0,
-                                maxWidth: 50,
+                            for (final label in [
+                              'Пн',
+                              '',
+                              'Ср',
+                              '',
+                              'Пт',
+                              '',
+                              '',
+                            ])
+                              SizedBox(
+                                height: step,
                                 child: Text(
-                                  i == 0 || weeks[i].month != weeks[i - 1].month
-                                      ? _months[weeks[i].month - 1]
-                                      : '',
-                                  style: const TextStyle(fontSize: 10),
-                                ),
-                              ),
-                            ),
-                            for (var d = 0; d < 7; d++)
-                              Padding(
-                                padding: const EdgeInsets.only(bottom: 4),
-                                child: Builder(
-                                  builder: (_) {
-                                    final date = DateTime(
-                                      weeks[i].year,
-                                      weeks[i].month,
-                                      weeks[i].day + d,
-                                    );
-                                    return date.isBefore(start) ||
-                                            date.isAfter(now)
-                                        ? const SizedBox(width: 14, height: 14)
-                                        : _CalendarCell(date: date);
-                                  },
+                                  label,
+                                  style: const TextStyle(
+                                    fontSize: 10,
+                                    height: 1.3,
+                                  ),
                                 ),
                               ),
                           ],
                         ),
                       ),
-                  ],
+                      for (var i = 0; i < weeks.length; i++)
+                        SizedBox(
+                          width: step,
+                          child: Column(
+                            children: [
+                              SizedBox(
+                                height: 22,
+                                child: OverflowBox(
+                                  alignment: Alignment.centerLeft,
+                                  minWidth: 0,
+                                  maxWidth: 50,
+                                  child: Text(
+                                    i == 0 ||
+                                            weeks[i].month != weeks[i - 1].month
+                                        ? _months[weeks[i].month - 1]
+                                        : '',
+                                    style: const TextStyle(fontSize: 10),
+                                  ),
+                                ),
+                              ),
+                              for (var d = 0; d < 7; d++)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Builder(
+                                    builder: (_) {
+                                      final date = DateTime(
+                                        weeks[i].year,
+                                        weeks[i].month,
+                                        weeks[i].day + d,
+                                      );
+                                      return date.isBefore(start) ||
+                                              date.isAfter(now)
+                                          ? SizedBox.square(dimension: cell)
+                                          : _CalendarCell(
+                                              date: date,
+                                              size: cell,
+                                            );
+                                    },
+                                  ),
+                                ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
               ),
-            ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 6,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                const Text('Меньше'),
-                for (final color in [empty, ..._greens])
-                  Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: color,
-                      borderRadius: BorderRadius.circular(3),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 6,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  const Text('Меньше'),
+                  for (var level = 0; level < 5; level++)
+                    Container(
+                      width: 14,
+                      height: 14,
+                      decoration: _keyDecoration(_shade(context, level), 4),
                     ),
-                  ),
-                const Text('Больше'),
-              ],
-            ),
-            const SizedBox(height: 8),
-            const _CalendarCaption(),
-            const SizedBox(height: 16),
-            const _CalendarDetails(),
-          ],
-        ),
+                  const Text('Больше'),
+                ],
+              ),
+              const SizedBox(height: 8),
+              const _CalendarCaption(),
+              const SizedBox(height: 16),
+              const _CalendarDetails(),
+            ],
+          );
+        },
       );
     },
   );
@@ -741,8 +909,9 @@ class _CalendarCaption extends StatelessWidget {
 }
 
 class _CalendarCell extends StatelessWidget {
-  const _CalendarCell({required this.date});
+  const _CalendarCell({required this.date, required this.size});
   final DateTime date;
+  final double size;
   @override
   Widget build(BuildContext context) =>
       BlocSelector<
@@ -767,11 +936,8 @@ class _CalendarCell extends StatelessWidget {
             CalendarMetric.focus => (day?.focusGoalMinutes ?? 60) * 60000,
           };
           final level = amount <= 0
-              ? -1
-              : ((amount / target * 4).ceil() - 1).clamp(0, 3);
-          final color = level < 0
-              ? Theme.of(context).colorScheme.onSurface.withValues(alpha: 0.08)
-              : _greens[level];
+              ? 0
+              : (amount / target * 4).ceil().clamp(1, 4);
           final label =
               '${_dateLabel(date)}: ${listeningTime(day?.listeningMs ?? 0)}, '
               '${day?.keyPresses ?? 0} нажатий, концентрация ${listeningTime(day?.focusMs ?? 0)}';
@@ -792,15 +958,15 @@ class _CalendarCell extends StatelessWidget {
                   ),
                   borderRadius: BorderRadius.circular(3),
                   child: Container(
-                    width: 14,
-                    height: 14,
-                    decoration: BoxDecoration(
-                      color: color,
-                      borderRadius: BorderRadius.circular(3),
+                    width: size,
+                    height: size,
+                    decoration: _keyDecoration(
+                      _shade(context, level),
+                      4,
                       border: selected
                           ? Border.all(
-                              color: Theme.of(context).colorScheme.onSurface,
-                              width: 1.5,
+                              color: Theme.of(context).colorScheme.outline,
+                              width: 2,
                             )
                           : null,
                     ),

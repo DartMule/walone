@@ -43,6 +43,7 @@ class _Repository extends MusicRepository {
   Future<void> commit(
     MusicLibrary next, {
     Set<String> replaced = const {},
+    Map<String, String> moved = const {},
   }) async => library = next;
 }
 

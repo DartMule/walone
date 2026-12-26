@@ -4,12 +4,12 @@ import 'dart:math';
 import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
-import '../data/track_search.dart';
 import '../domain/import.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
@@ -18,6 +18,7 @@ import 'music_dialogs.dart';
 import 'now_playing.dart';
 import 'online_results.dart';
 import 'track_cover.dart';
+import '../../timer/presentation/sleep_timer_button.dart';
 import 'playlist_exchange.dart';
 import 'playlist_shelf.dart';
 
@@ -37,8 +38,10 @@ String _summary(List<MusicTrack> tracks) {
 enum _Tab { tracks, playlists, artists }
 
 class MusicPage extends StatefulWidget {
-  const MusicPage({super.key, this.search = TrackSearch.find});
-  final Future<List<MusicTrack>> Function(String) search;
+  const MusicPage({super.key, this.search});
+
+  /// Поиск в интернете по сервисам; без него работает [ImportCubit.search].
+  final Map<String, Future<List<MusicTrack>>> Function(String)? search;
 
   @override
   State<MusicPage> createState() => MusicPageState();
@@ -47,12 +50,14 @@ class MusicPage extends StatefulWidget {
 class MusicPageState extends State<MusicPage> {
   final _scroll = ScrollController();
   final _currentTrack = GlobalKey();
+  final _list = GlobalKey();
+  List<MusicTrack> _shown = const [];
   // Сохраняет фокус поиска, когда шапка закрепляется или открепляется.
   final _header = GlobalKey();
   int _revealRequest = 0;
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
-  Future<List<MusicTrack>>? _found;
+  Map<String, Future<List<MusicTrack>>>? _found;
   final _selected = <String>{};
   String _query = '';
   MusicTrack? _replacing;
@@ -170,7 +175,10 @@ class MusicPageState extends State<MusicPage> {
   void _searchOnline() {
     final query = _query.trim();
     if (query.isEmpty) return;
-    final found = widget.search(query)..ignore();
+    final found = (widget.search ?? context.read<ImportCubit>().search)(query);
+    for (final results in found.values) {
+      results.ignore();
+    }
     setState(() {
       _found = found;
       _selecting = false;
@@ -193,36 +201,33 @@ class MusicPageState extends State<MusicPage> {
         _clearSearch();
       });
     }
-    var reset = _currentTrack.currentContext == null;
+    var jumped = false;
     void reveal(Duration _) {
       if (!mounted || request != _revealRequest || !_scroll.hasClients) return;
       if (cubit.state.library.trackID != library.trackID ||
           cubit.state.library.selectedID != library.playingID) {
         return;
       }
-      if (reset) {
-        _scroll.jumpTo(0);
-        reset = false;
-      } else {
-        final target = _currentTrack.currentContext;
-        if (target != null) {
-          Scrollable.ensureVisible(
-            target,
-            alignment: 0.1,
-            duration: const Duration(milliseconds: 250),
-          );
-          return;
-        }
-        // ponytail: проход по экранам поддерживает строки любой высоты.
-        // Для огромных плейлистов заменить на список с прокруткой по индексу.
-        final position = _scroll.position;
-        final next = (position.pixels + position.viewportDimension).clamp(
-          0.0,
-          position.maxScrollExtent,
+      final target = _currentTrack.currentContext;
+      if (target != null) {
+        Scrollable.ensureVisible(
+          target,
+          alignment: 0.1,
+          duration: Duration(milliseconds: jumped ? 0 : 250),
         );
-        if (next <= position.pixels) return;
-        _scroll.jumpTo(next);
+        return;
       }
+      // Строки одной высоты: место трека известно без построения остальных.
+      final list = _list.currentContext?.findRenderObject();
+      final index = _shown.indexWhere((t) => t.id == library.trackID);
+      if (jumped || index < 0 || list is! RenderSliver) return;
+      jumped = true;
+      final position = _scroll.position;
+      final top =
+          list.constraints.precedingScrollExtent +
+          list.geometry!.scrollExtent / _shown.length * index -
+          position.viewportDimension * 0.1;
+      _scroll.jumpTo(top.clamp(0.0, position.maxScrollExtent));
       WidgetsBinding.instance.addPostFrameCallback(reveal);
       WidgetsBinding.instance.scheduleFrame();
     }
@@ -420,6 +425,14 @@ class MusicPageState extends State<MusicPage> {
         await cubit.artistPlaylist(artist!);
       case 'exchange':
         await showPlaylistExchange(context, cubit, russian: true);
+      case 'merge':
+        final pairs = await cubit.findDuplicates();
+        if (!mounted) return;
+        final confirmed = await showDialog<bool>(
+          context: context,
+          builder: (_) => DuplicatesDialog(pairs: pairs),
+        );
+        if (confirmed == true) await cubit.mergeDuplicates(pairs);
       case 'export':
         final location = await getSaveLocation(
           suggestedName: 'Walone-music.zip',
@@ -526,6 +539,12 @@ class MusicPageState extends State<MusicPage> {
               icon: Icons.playlist_add,
             ),
           DesktopMenuItem(
+            value: 'merge',
+            label: 'Объединить дубли…',
+            icon: Icons.merge_rounded,
+            enabled: library.tracks.length > 1,
+          ),
+          DesktopMenuItem(
             value: 'exchange',
             label: 'Обмен плейлистами',
             icon: Icons.ios_share,
@@ -575,6 +594,7 @@ class MusicPageState extends State<MusicPage> {
                 (t) => '${t.title} ${t.artist}'.toLowerCase().contains(query),
               )
               .toList();
+    _shown = tracks;
     final online = _found != null;
     final reorderable = savedPlaylist && query.isEmpty && !_selecting;
     final here = library.playingID == playlist.id && state.active;
@@ -746,7 +766,7 @@ class MusicPageState extends State<MusicPage> {
                   if (online || _replacing != null)
                     Text(
                       _replacing == null
-                          ? 'Названия из YouTube Music, звук найдётся при запуске на SoundCloud или YouTube.'
+                          ? 'Треки из SoundCloud и VK играют выбранной записью, для YouTube Music звук ищется по порядку из настроек.'
                           : 'Выберите запись вместо «${_replacing!.title}». Она займёт его место во всех плейлистах.',
                       style: muted,
                     )
@@ -856,7 +876,7 @@ class MusicPageState extends State<MusicPage> {
                   )
                 else if (online)
                   OnlineResults(
-                    results: _found,
+                    results: _found!,
                     music: cubit,
                     library: library,
                     playlist: playlist,
@@ -878,6 +898,7 @@ class MusicPageState extends State<MusicPage> {
                   SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
                     sliver: SliverReorderableList(
+                      key: _list,
                       itemCount: tracks.length,
                       // Без общей высоты резкая прокрутка строит все строки по пути.
                       prototypeItem: const ListTile(
@@ -1242,30 +1263,21 @@ class _MusicControls extends StatelessWidget {
     final cubit = context.read<MusicCubit>();
     final library = state.library;
     final track = library.track(library.trackID);
-    final scheme = Theme.of(context).colorScheme;
     final previous = IconButton(
       tooltip: 'Предыдущий трек',
       onPressed: track == null ? null : cubit.previous,
       icon: const Icon(Icons.skip_previous),
     );
-    final play = IconButton(
+    final play = PlayKey(
+      size: compact ? 36 : 44,
+      playing: state.active,
+      loading: state.loading,
       tooltip: state.active ? 'Пауза музыки' : 'Воспроизвести музыку',
       onPressed: library.tracks.isEmpty
           ? null
           : state.active
           ? cubit.pause
           : cubit.play,
-      style: IconButton.styleFrom(
-        backgroundColor: compact
-            ? scheme.onSurface.withValues(alpha: 0.10)
-            : scheme.onSurface,
-        foregroundColor: compact ? scheme.onSurface : scheme.surface,
-        fixedSize: compact ? null : const Size.square(40),
-      ),
-      icon: Icon(
-        state.active ? Icons.pause_rounded : Icons.play_arrow_rounded,
-        size: compact ? 20 : 24,
-      ),
     );
     final next = IconButton(
       tooltip: 'Следующий трек',
@@ -1391,7 +1403,15 @@ class _MusicVolume extends StatelessWidget {
 }
 
 class MusicPlayerBar extends StatelessWidget {
-  const MusicPlayerBar({super.key, this.compact = false, this.onOpenLibrary});
+  const MusicPlayerBar({
+    super.key,
+    this.compact = false,
+    this.onOpenLibrary,
+    this.trailing,
+  });
+
+  /// Кнопка громкостей у нижнего края окна.
+  final Widget? trailing;
   final bool compact;
   final VoidCallback? onOpenLibrary;
   @override
@@ -1401,7 +1421,10 @@ class MusicPlayerBar extends StatelessWidget {
       final cubit = context.read<MusicCubit>();
       final library = state.library;
       final track = library.track(library.trackID);
-      if (library.tracks.isEmpty && !compact) return const SizedBox.shrink();
+      // Без треков плеер нужен только ради кнопки громкостей.
+      if (library.tracks.isEmpty && !compact && trailing == null) {
+        return const SizedBox.shrink();
+      }
       final controls = _MusicControls(state: state, compact: compact);
       final title = _trackName(context, track);
       if (compact) {
@@ -1498,37 +1521,74 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         );
       }
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Row(
-          children: [
-            _openCover(context, track, 72),
-            const SizedBox(width: 16),
-            Expanded(
+      final scheme = Theme.of(context).colorScheme;
+      final name = Row(
+        children: [
+          _openCover(context, track, 52),
+          const SizedBox(width: 12),
+          Expanded(
+            child: InkWell(
+              onTap: onOpenLibrary,
+              borderRadius: BorderRadius.circular(WaloneDesign.controlRadius),
+              child: title,
+            ),
+          ),
+        ],
+      );
+      final end = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [?trailing, const SleepTimerButton(russian: true)],
+      );
+      return Material(
+        color: scheme.surface,
+        shape: Border(
+          top: BorderSide(color: scheme.outlineVariant, width: 0.5),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth >= 960) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(width: 250, child: name),
+                    const SizedBox(width: 24),
+                    controls,
+                    const SizedBox(width: 16),
+                    Expanded(child: _MusicSeek(track: track)),
+                    const SizedBox(width: 24),
+                    end,
+                  ],
+                ),
+              );
+            }
+            // Узкое окно: перемотка уходит во вторую строку.
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: onOpenLibrary,
-                          borderRadius: BorderRadius.circular(
-                            WaloneDesign.controlRadius,
-                          ),
-                          child: _trackName(context, track),
-                        ),
-                      ),
+                      Expanded(child: name),
                       const SizedBox(width: 8),
                       controls,
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  _MusicSeek(track: track),
+                  Row(
+                    children: [
+                      Expanded(child: _MusicSeek(track: track)),
+                      const SizedBox(width: 8),
+                      end,
+                    ],
+                  ),
                 ],
               ),
-            ),
-          ],
+            );
+          },
         ),
       );
     },

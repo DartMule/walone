@@ -128,6 +128,39 @@ void main() {
     expect(find.text('Песня 2'), findsOneWidget);
   });
 
+  testWidgets('Играющий трек открывается сразу и в огромном списке', (
+    tester,
+  ) async {
+    final page = GlobalKey<MusicPageState>();
+    await start(tester, MusicPage(key: page));
+    final tracks = [
+      for (var i = 0; i < 3000; i++)
+        MusicTrack.online(
+          key: 'itunes:many$i',
+          title: 'Номер $i',
+          artists: ['Автор'],
+          duration: 100,
+        ),
+    ];
+    await tester.runAsync(() async {
+      music.repository.online.loader = (_, target, _) =>
+          target.writeAsString('100');
+      await music.accept(tracks, playlistID: allMusicID);
+      await music.play(trackID: tracks[2500].id, playlistID: allMusicID);
+    });
+    for (var i = 0; i < 5; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.text('Номер 2500'), findsNothing);
+    await tester.runAsync(() => page.currentState!.revealCurrentTrack());
+    // Один кадр на прыжок и один на точное место.
+    for (var i = 0; i < 4; i++) {
+      await tester.pump();
+    }
+    expect(find.text('Номер 2500').hitTestable(), findsOneWidget);
+    await tester.runAsync(music.pause);
+  });
+
   testWidgets('С витрины файлы не попадают в закрытый плейлист', (
     tester,
   ) async {

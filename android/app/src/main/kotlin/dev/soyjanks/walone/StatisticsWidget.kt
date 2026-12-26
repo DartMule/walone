@@ -12,6 +12,8 @@ import androidx.core.graphics.createBitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.view.View
 import android.widget.RemoteViews
 import java.time.LocalDate
@@ -76,6 +78,7 @@ class StatisticsWidget : AppWidgetProvider() {
         }
 
         // A single bitmap keeps the RemoteViews payload independent of screen density.
+        // Only alpha matters: the layout tints it with the theme's text colour.
         private fun calendar(today: LocalDate, cells: String, shift: Int): Bitmap {
             val image = createBitmap(420, 288)
             val canvas = Canvas(image)
@@ -89,14 +92,17 @@ class StatisticsWidget : AppWidgetProvider() {
                 val y = (i / 7) * 72f
                 val level = cells.getOrNull(i + shift)
                 paint.color = when (level) {
-                    '2' -> 0xFF87F0CC.toInt()
-                    '1' -> 0x5587F0CC
-                    else -> 0x17FFFFFF
+                    '2' -> 0xE0FFFFFF.toInt()
+                    '1' -> 0x48FFFFFF
+                    else -> 0x14FFFFFF
                 }
                 canvas.drawRoundRect(x + 4, y + 5, x + 56, y + 67, 12f, 12f, paint)
-                paint.color = if (level == '2') 0xFF101A26.toInt() else Color.WHITE
+                paint.color = Color.WHITE
+                // Digits are cut out of a full key.
+                if (level == '2') paint.xfermode = PorterDuffXfermode(PorterDuff.Mode.CLEAR)
                 val day = today.minusDays(27L - i).dayOfMonth
                 canvas.drawText(day.toString(), x + 30, y + 36 - (paint.ascent() + paint.descent()) / 2, paint)
+                paint.xfermode = null
                 if (i == 27) {
                     paint.style = Paint.Style.STROKE
                     paint.strokeWidth = 3f

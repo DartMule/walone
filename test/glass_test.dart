@@ -41,7 +41,7 @@ void main() {
         find.byType(WaloneGlassHost),
       );
       expect(appearance.compactPlayer, saved?['compactPlayer'] ?? true);
-      expect(appearance.useSystemAccentColor, isTrue);
+      expect(appearance.useSystemAccentColor, isFalse);
       await tester.pumpWidget(const SizedBox.shrink());
     });
   }
@@ -124,7 +124,7 @@ void main() {
               return MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(disableAnimations: reduceMotion),
-                child: const AppearanceSettings(),
+                child: const SingleChildScrollView(child: AppearanceSettings()),
               );
             },
           ),

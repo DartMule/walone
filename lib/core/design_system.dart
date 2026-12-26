@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' show pi, sin;
 
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
@@ -13,9 +14,19 @@ abstract final class WaloneDesign {
   static const pagePadding = 24.0;
   static const cardPadding = 16.0;
   static const motion = Duration(milliseconds: 200);
-  static const defaultAccent = Color(0xFF007AFF);
+  static const blue = Color(0xFF007AFF);
+
+  /// Только цифры и двоеточие.
+  static const digits = 'Unbounded';
+
+  /// Цвета клавиши и волны с иконки приложения.
+  static const keyFace = Color(0xFFEBE6DA);
+  static const keyEdge = Color(0xFFBDB6A6);
+  static const keyInk = Color(0xFF3A3330);
+  static const defaultAccent = keyFace;
   static const accentColors = {
-    'Синий': defaultAccent,
+    'Как иконка': keyFace,
+    'Синий': blue,
     'Бирюзовый': Color(0xFF009BA5),
     'Зелёный': Color(0xFF38A45C),
     'Жёлтый': Color(0xFFE3B341),
@@ -30,6 +41,9 @@ abstract final class WaloneDesign {
     Color accentColor = defaultAccent,
   }) {
     final dark = brightness == Brightness.dark;
+    final warm = accentColor == keyFace;
+    // Рядом с кремовым нейтральный серый выглядит синеватым.
+    Color neutral(int cool, int cream) => Color(warm ? cream : cool);
     final font = Platform.isMacOS
         ? '.AppleSystemUIFont'
         : Platform.isWindows
@@ -39,7 +53,7 @@ abstract final class WaloneDesign {
       seedColor: accentColor,
       brightness: brightness,
     );
-    if (accentColor == defaultAccent) {
+    if (accentColor == blue) {
       accents = accents.copyWith(
         primary: dark ? const Color(0xFF64B5FF) : const Color(0xFF0066CC),
         onPrimary: dark ? const Color(0xFF001D36) : Colors.white,
@@ -51,27 +65,47 @@ abstract final class WaloneDesign {
             : const Color(0xFF004080),
       );
     }
+    if (warm) {
+      accents = accents.copyWith(
+        primary: dark ? keyFace : keyInk,
+        onPrimary: dark ? keyInk : const Color(0xFFFDFBF5),
+        primaryContainer: Color(dark ? 0xFF463F37 : 0xFFE4DDCD),
+        onPrimaryContainer: Color(dark ? 0xFFF5EFE2 : 0xFF2C2623),
+        secondary: dark ? keyEdge : const Color(0xFF5F564E),
+        onSecondary: dark ? keyInk : Colors.white,
+        secondaryContainer: Color(dark ? 0xFF463F37 : 0xFFE4DDCD),
+        onSecondaryContainer: Color(dark ? 0xFFF5EFE2 : 0xFF2C2623),
+      );
+    }
     final scheme = accents.copyWith(
-      surface: dark ? const Color(0xFF242426) : Colors.white,
-      surfaceContainerLowest: dark ? const Color(0xFF1C1C1E) : Colors.white,
+      surface: dark ? neutral(0xFF242426, 0xFF262220) : Colors.white,
+      surfaceContainerLowest: dark
+          ? neutral(0xFF1C1C1E, 0xFF1B1816)
+          : Colors.white,
       surfaceContainerLow: dark
-          ? const Color(0xFF222224)
-          : const Color(0xFFF5F5F7),
+          ? neutral(0xFF222224, 0xFF221E1C)
+          : neutral(0xFFF5F5F7, 0xFFF4F0E6),
       surfaceContainer: dark
-          ? const Color(0xFF2C2C2E)
-          : const Color(0xFFEEEEF0),
+          ? neutral(0xFF2C2C2E, 0xFF2F2A27)
+          : neutral(0xFFEEEEF0, 0xFFECE7DB),
       surfaceContainerHigh: dark
-          ? const Color(0xFF343436)
-          : const Color(0xFFE8E8ED),
+          ? neutral(0xFF343436, 0xFF38322E)
+          : neutral(0xFFE8E8ED, 0xFFE6E0D2),
       surfaceContainerHighest: dark
-          ? const Color(0xFF3A3A3C)
-          : const Color(0xFFE2E2E7),
-      onSurface: dark ? const Color(0xFFF2F2F7) : const Color(0xFF1D1D1F),
+          ? neutral(0xFF3A3A3C, 0xFF403934)
+          : neutral(0xFFE2E2E7, 0xFFDFD8C9),
+      onSurface: dark
+          ? neutral(0xFFF2F2F7, 0xFFF4EFE6)
+          : neutral(0xFF1D1D1F, 0xFF241F1C),
       onSurfaceVariant: dark
-          ? const Color(0xFFAEAEB2)
-          : const Color(0xFF636366),
-      outline: dark ? const Color(0xFF8E8E93) : const Color(0xFF76767B),
-      outlineVariant: dark ? const Color(0xFF48484A) : const Color(0xFFD1D1D6),
+          ? neutral(0xFFAEAEB2, 0xFFC2B9AD)
+          : neutral(0xFF636366, 0xFF5F564E),
+      outline: dark
+          ? neutral(0xFF8E8E93, 0xFF978D81)
+          : neutral(0xFF76767B, 0xFF7C7268),
+      outlineVariant: dark
+          ? neutral(0xFF48484A, 0xFF4E463F)
+          : neutral(0xFFD1D1D6, 0xFFD3CBBB),
       error: dark ? const Color(0xFFFF6961) : const Color(0xFFBA1A1A),
       surfaceTint: Colors.transparent,
     );
@@ -84,6 +118,17 @@ abstract final class WaloneDesign {
       colorScheme: scheme,
       fontFamily: font,
       visualDensity: VisualDensity.compact,
+      adaptations: const [_SwitchColors()],
+      switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? scheme.primary : null,
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? scheme.onPrimary : null,
+        ),
+      ),
     );
     final text = base.textTheme
         .copyWith(
@@ -132,8 +177,8 @@ abstract final class WaloneDesign {
     return base.copyWith(
       textTheme: text,
       scaffoldBackgroundColor: dark
-          ? const Color(0xFF1C1C1E)
-          : const Color(0xFFF5F5F7),
+          ? neutral(0xFF1C1C1E, 0xFF1B1816)
+          : neutral(0xFFF5F5F7, 0xFFF4F0E6),
       cupertinoOverrideTheme: CupertinoThemeData(
         brightness: brightness,
         primaryColor: scheme.primary,
@@ -218,7 +263,7 @@ abstract final class WaloneDesign {
           side: const WidgetStatePropertyAll(BorderSide.none),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? scheme.surface
+                ? (dark ? scheme.primaryContainer : scheme.surface)
                 : scheme.surfaceContainer,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
@@ -298,7 +343,7 @@ abstract final class WaloneDesign {
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: scheme.surface.withValues(alpha: 0.98),
+        color: scheme.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 10,
         shadowColor: Colors.black.withValues(alpha: dark ? 0.30 : 0.16),
@@ -322,4 +367,151 @@ abstract final class WaloneDesign {
       ),
     );
   }
+}
+
+/// Без этого Switch.adaptive на macOS и iOS остаётся системно-зелёным.
+class _SwitchColors extends Adaptation<SwitchThemeData> {
+  const _SwitchColors();
+  @override
+  SwitchThemeData adapt(ThemeData theme, SwitchThemeData defaultValue) =>
+      defaultValue;
+}
+
+/// Клавиша с иконки приложения.
+class KeyCap extends StatelessWidget {
+  const KeyCap({super.key, required this.size, required this.child});
+  final double size;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final radius = BorderRadius.circular(size * 0.27);
+    return SizedBox.square(
+      dimension: size,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: WaloneDesign.keyEdge,
+          borderRadius: radius,
+        ),
+        child: Padding(
+          padding: EdgeInsets.only(bottom: size * 0.08),
+          child: DecoratedBox(
+            decoration: BoxDecoration(
+              color: WaloneDesign.keyFace,
+              borderRadius: radius,
+              // На светлом фоне грань клавиши иначе сливается с ним.
+              border: Theme.of(context).brightness == Brightness.light
+                  ? Border.all(color: WaloneDesign.keyEdge)
+                  : null,
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Главная кнопка плеера: одна и та же на компьютере и телефоне.
+class PlayKey extends StatelessWidget {
+  const PlayKey({
+    super.key,
+    required this.size,
+    required this.playing,
+    required this.tooltip,
+    required this.onPressed,
+    this.loading = false,
+  });
+  final double size;
+  final bool playing;
+
+  /// Трек ещё загружается: вместо паузы бежит волна с иконки.
+  final bool loading;
+  final String tooltip;
+  final VoidCallback? onPressed;
+
+  @override
+  Widget build(BuildContext context) => KeyCap(
+    size: size,
+    child: IconButton(
+      onPressed: onPressed,
+      tooltip: tooltip,
+      padding: EdgeInsets.zero,
+      style: IconButton.styleFrom(
+        backgroundColor: Colors.transparent,
+        disabledBackgroundColor: Colors.transparent,
+        foregroundColor: WaloneDesign.keyInk,
+        disabledForegroundColor: WaloneDesign.keyInk.withValues(alpha: 0.38),
+        minimumSize: Size.zero,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(size * 0.27),
+        ),
+        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+      ),
+      icon: loading
+          ? _LoadingWave(size: size * 0.5)
+          : Icon(
+              playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+              size: size * 0.55,
+            ),
+    ),
+  );
+}
+
+class _LoadingWave extends StatefulWidget {
+  const _LoadingWave({required this.size});
+  final double size;
+
+  @override
+  State<_LoadingWave> createState() => _LoadingWaveState();
+}
+
+class _LoadingWaveState extends State<_LoadingWave>
+    with SingleTickerProviderStateMixin {
+  late final _wave = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  );
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (MediaQuery.disableAnimationsOf(context)) {
+      _wave.stop();
+    } else if (!_wave.isAnimating) {
+      _wave.repeat();
+    }
+  }
+
+  @override
+  void dispose() {
+    _wave.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: SizedBox.square(
+      dimension: widget.size,
+      child: AnimatedBuilder(
+        animation: _wave,
+        builder: (context, _) => Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            for (var i = 0; i < 5; i++)
+              Container(
+                width: widget.size * 0.13,
+                height:
+                    widget.size *
+                    (0.55 + 0.4 * sin(2 * pi * (_wave.value - i / 5))),
+                decoration: BoxDecoration(
+                  color: WaloneDesign.keyInk,
+                  borderRadius: BorderRadius.circular(widget.size),
+                ),
+              ),
+          ],
+        ),
+      ),
+    ),
+  );
 }

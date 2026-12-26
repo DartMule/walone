@@ -106,109 +106,111 @@ class _OutputTitleState extends State<_OutputTitle> {
   );
 }
 
+/// Обложка во всю ширину, под ней фон в её цвете; без обложки — сцена.
 class _NowPlaying extends StatelessWidget {
   const _NowPlaying();
   @override
   Widget build(BuildContext context) {
     final library = context.select((MusicCubit c) => c.state.library);
     final track = library.track(library.trackID);
-    final theme = Theme.of(context);
-    final title = context.text('Плеер', 'Now playing');
-    return Scaffold(
-      appBar: AppBar(
-        leading: IconButton(
-          tooltip: context.text('Свернуть', 'Minimize'),
-          icon: const Icon(Icons.keyboard_arrow_down),
-          onPressed: () => Navigator.pop(context),
-        ),
-        title: Platform.isIOS ? _OutputTitle(title) : Text(title),
-        actions: [
-          if (Platform.isIOS) const _AirPlayButton(),
-          SleepTimerButton(russian: context.russian),
-        ],
-      ),
-      body: SafeArea(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 920),
-            child: LayoutBuilder(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Theme(
+        data: NowPlaying.theme(),
+        child: Scaffold(
+          body: CoverBackdrop(
+            track: track,
+            builder: (context, art, back) => LayoutBuilder(
               builder: (context, box) {
-                if (track == null) {
-                  return Center(
-                    child: Text(
-                      context.text('Трек недоступен', 'Track unavailable'),
-                    ),
-                  );
-                }
                 final wide = box.maxWidth >= 700;
-                final art = Center(
-                  child: ConstrainedBox(
-                    constraints: BoxConstraints(
-                      maxWidth: (box.maxHeight * (wide ? 0.75 : 0.36)).clamp(
-                        120,
-                        380,
-                      ),
-                    ),
-                    child: AspectRatio(
-                      aspectRatio: 1,
-                      child: _TrackTile(track: track),
-                    ),
-                  ),
-                );
-                final content = ListView(
-                  padding: const EdgeInsets.fromLTRB(20, 12, 20, 24),
+                final content = track == null
+                    ? Center(
+                        child: Text(
+                          context.text('Трек недоступен', 'Track unavailable'),
+                        ),
+                      )
+                    : _controls(context, track, wide);
+                return Stack(
                   children: [
-                    if (!wide) ...[art, const SizedBox(height: 24)],
-                    Text(
-                      track.title,
-                      style: theme.textTheme.headlineSmall,
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    if (track.artist.isNotEmpty)
-                      Text(
-                        track.artist,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          color: theme.colorScheme.onSurfaceVariant,
-                        ),
-                      ),
-                    _Progress(
-                      key: ValueKey(track.id),
-                      duration: track.duration,
-                    ),
-                    const _Transport(),
-                    const SizedBox(height: 16),
-                    Card(
-                      child: ExpansionTile(
-                        leading: const Icon(Icons.tune),
-                        title: Text(context.text('Микшер', 'Mixer')),
-                        childrenPadding: const EdgeInsets.fromLTRB(
-                          16,
-                          0,
-                          16,
-                          12,
-                        ),
-                        children: const [_Mixer()],
+                    Positioned.fill(
+                      child: Flex(
+                        direction: wide ? Axis.horizontal : Axis.vertical,
+                        children: [
+                          if (wide)
+                            Expanded(
+                              child: SizedBox(
+                                height: box.maxHeight,
+                                child: art,
+                              ),
+                            )
+                          else
+                            SizedBox(
+                              width: box.maxWidth,
+                              height: min(box.maxWidth, box.maxHeight * 0.46),
+                              child: art,
+                            ),
+                          Expanded(
+                            child: SafeArea(top: wide, child: content),
+                          ),
+                        ],
                       ),
                     ),
-                    Card(
-                      child: ListTile(
-                        leading: const Icon(Icons.queue_music),
-                        title: Text(context.text('Очередь', 'Queue')),
-                        trailing: const Icon(Icons.chevron_right),
-                        onTap: () => _showQueue(context),
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      child: SafeArea(
+                        bottom: false,
+                        child: Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 8,
+                          ),
+                          child: Row(
+                            children: [
+                              _chip(
+                                back,
+                                IconButton(
+                                  tooltip: context.text('Свернуть', 'Minimize'),
+                                  icon: const Icon(Icons.keyboard_arrow_down),
+                                  onPressed: () => Navigator.pop(context),
+                                ),
+                              ),
+                              const Spacer(),
+                              if (Platform.isIOS)
+                                Flexible(
+                                  child: _chip(
+                                    back,
+                                    Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Flexible(
+                                          child: Padding(
+                                            padding: const EdgeInsets.only(
+                                              left: 12,
+                                            ),
+                                            child: _OutputTitle(
+                                              context.text('Звук', 'Output'),
+                                            ),
+                                          ),
+                                        ),
+                                        const _AirPlayButton(),
+                                      ],
+                                    ),
+                                  ),
+                                ),
+                              const SizedBox(width: 8),
+                              _chip(
+                                back,
+                                SleepTimerButton(russian: context.russian),
+                              ),
+                            ],
+                          ),
+                        ),
                       ),
                     ),
                   ],
                 );
-                return wide
-                    ? Row(
-                        children: [
-                          Expanded(child: art),
-                          Expanded(child: content),
-                        ],
-                      )
-                    : content;
               },
             ),
           ),
@@ -216,52 +218,117 @@ class _NowPlaying extends StatelessWidget {
       ),
     );
   }
-}
 
-// У локальных треков пока нет встроенной обложки в модели медиатеки.
-class _TrackTile extends StatelessWidget {
-  const _TrackTile({required this.track});
-  final MusicTrack track;
-  @override
-  Widget build(BuildContext context) {
-    final hue = track.id.codeUnits
-        .fold<int>(0, (n, c) => (n * 31 + c) % 360)
-        .toDouble();
-    Color tint(double offset, double light) =>
-        HSLColor.fromAHSL(1, (hue + offset) % 360, 0.54, light).toColor();
-    return DecoratedBox(
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [tint(48, 0.68), tint(0, 0.39), tint(-26, 0.18)],
-        ),
-      ),
-      child: Center(
-        child: FractionallySizedBox(
-          widthFactor: 0.54,
-          heightFactor: 0.48,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              for (final height in [0.33, 0.67, 1.0, 0.67, 0.33])
-                Flexible(
-                  child: FractionallySizedBox(
-                    widthFactor: 0.6,
-                    heightFactor: height,
-                    child: DecoratedBox(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(50),
+  /// Подложка, чтобы кнопка читалась на любой обложке.
+  Widget _chip(Color back, Widget child) => Material(
+    color: back.withValues(alpha: 0.8),
+    borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
+    clipBehavior: Clip.antiAlias,
+    child: child,
+  );
+
+  Widget _controls(BuildContext context, MusicTrack track, bool wide) {
+    final theme = Theme.of(context);
+    return ListView(
+      // На планшете сверху справа стоят кнопки таймера сна и вывода звука.
+      padding: EdgeInsets.fromLTRB(20, wide ? 72 : 20, 20, 16),
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    track.title,
+                    style: theme.textTheme.headlineSmall?.copyWith(
+                      fontWeight: FontWeight.w700,
+                    ),
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  if (track.artist.isNotEmpty)
+                    Text(
+                      track.artist,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodyLarge?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
-                  ),
-                ),
-            ],
+                ],
+              ),
+            ),
+            IconButton(
+              tooltip: context.text('Очередь', 'Queue'),
+              onPressed: () => _showQueue(context),
+              icon: const Icon(Icons.queue_music),
+            ),
+          ],
+        ),
+        const SizedBox(height: 8),
+        _Progress(key: ValueKey(track.id), duration: track.duration),
+        const SizedBox(height: 8),
+        const _Transport(),
+        const SizedBox(height: 16),
+        const _Mixer(),
+      ],
+    );
+  }
+}
+
+/// Громкость музыки и каждого включённого звука.
+class _Mixer extends StatelessWidget {
+  const _Mixer();
+  @override
+  Widget build(BuildContext context) {
+    final atmosphere = context.watch<AtmosphereCubit>();
+    final music = context.read<MusicCubit>();
+    final volume = context.select((MusicCubit c) => c.state.library.volume);
+    final titles = context.russian ? ambientTitles : ambientTitlesEn;
+    Widget row(
+      Widget icon,
+      String label,
+      double value,
+      ValueChanged<double> onChanged,
+    ) => Row(
+      children: [
+        SizedBox.square(dimension: 32, child: icon),
+        const SizedBox(width: 12),
+        SizedBox(
+          width: 88,
+          child: Text(label, maxLines: 1, overflow: TextOverflow.ellipsis),
+        ),
+        Expanded(
+          child: Slider(
+            value: value,
+            semanticFormatterCallback: (v) => '$label, ${(v * 100).round()}%',
+            onChanged: onChanged,
           ),
         ),
-      ),
+      ],
+    );
+    return Column(
+      children: [
+        row(
+          const Icon(Icons.music_note_rounded),
+          context.text('Музыка', 'Music'),
+          volume,
+          (v) => music.configure(volume: v),
+        ),
+        for (final MapEntry(key: id, value: title) in titles.entries)
+          if (atmosphere.state.mix.layers[id] case final layer?
+              when layer.enabled)
+            row(
+              ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SoundScene(id: id, size: 32, volume: layer.volume),
+              ),
+              title,
+              layer.volume,
+              (v) => atmosphere.setLayer(id, volume: v),
+            ),
+      ],
     );
   }
 }
@@ -310,9 +377,10 @@ class _Transport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit>();
-    final (playing, shuffle, repeat) = context.select(
+    final (playing, loading, shuffle, repeat) = context.select(
       (MusicCubit c) => (
-        c.state.playing,
+        c.state.active,
+        c.state.loading,
         c.state.library.shuffle,
         c.state.library.repeatMode,
       ),
@@ -339,17 +407,14 @@ class _Transport extends StatelessWidget {
           onPressed: music.previous,
           icon: const Icon(Icons.skip_previous_rounded),
         ),
-        IconButton.filled(
+        PlayKey(
+          size: 76,
+          playing: playing,
+          loading: loading,
           tooltip: playing
               ? context.text('Пауза', 'Pause')
               : context.text('Воспроизвести', 'Play'),
-          style: IconButton.styleFrom(
-            shape: const CircleBorder(),
-            minimumSize: const Size.square(64),
-          ),
-          iconSize: 36,
           onPressed: playing ? music.pause : music.play,
-          icon: Icon(playing ? Icons.pause_rounded : Icons.play_arrow_rounded),
         ),
         IconButton(
           tooltip: context.text('Далее', 'Next'),

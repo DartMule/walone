@@ -7,6 +7,7 @@ import 'package:flutter_md/flutter_md.dart';
 
 import '../../../core/widgets.dart';
 import '../domain/keyboard.dart';
+import 'keyboard_art.dart';
 import 'keyboard_cubit.dart';
 
 class KeyboardPage extends StatefulWidget {
@@ -87,7 +88,7 @@ class _KeyboardPageState extends State<KeyboardPage>
     ),
     body: Center(
       child: ConstrainedBox(
-        constraints: const BoxConstraints(maxWidth: 1000),
+        constraints: const BoxConstraints(maxWidth: 1160),
         child: Padding(
           padding: const EdgeInsets.fromLTRB(
             WaloneDesign.pagePadding,
@@ -124,12 +125,6 @@ class _KeyboardPageState extends State<KeyboardPage>
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        const SceneBanner(
-                          title: 'Звук вашей клавиатуры',
-                          subtitle: 'Выберите клавиатуру и печатайте в любом приложении.',
-                          icon: Icons.keyboard_outlined,
-                        ),
-                        const SizedBox(height: 16),
                         KeyboardControls(state: state),
                         const SizedBox(height: 16),
                         SegmentedButton<bool>(
@@ -204,17 +199,24 @@ class _KeyboardPageState extends State<KeyboardPage>
                       ),
                     )
                   else
-                    SliverList.builder(
+                    SliverGrid.builder(
+                      gridDelegate: SliverGridDelegateWithMaxCrossAxisExtent(
+                        maxCrossAxisExtent: 230,
+                        mainAxisSpacing: 16,
+                        crossAxisSpacing: 16,
+                        // Рисунок и три строки подписи; в истории ещё дата.
+                        mainAxisExtent:
+                            104 +
+                            MediaQuery.textScalerOf(context)
+                                .scale(_history ? 76 : 58),
+                      ),
                       itemCount: packs.length,
-                      itemBuilder: (_, index) => Padding(
-                        padding: const EdgeInsets.only(bottom: 8),
-                        child: KeyboardPackTile(
-                          pack: packs[index],
-                          selected: state.selected?.id == packs[index].id,
-                          busy: state.busy,
-                          previewing: state.previewID == packs[index].id,
-                          lastUsed: _history ? history[packs[index].id] : null,
-                        ),
+                      itemBuilder: (_, index) => KeyboardPackTile(
+                        pack: packs[index],
+                        selected: state.selected?.id == packs[index].id,
+                        busy: state.busy,
+                        previewing: state.previewID == packs[index].id,
+                        lastUsed: _history ? history[packs[index].id] : null,
                       ),
                     ),
                   SliverToBoxAdapter(
@@ -248,116 +250,124 @@ class KeyboardControls extends StatelessWidget {
         : status.listening
         ? 'Глобальные нажатия подключены'
         : 'Глобальные нажатия не подключены';
-    return GlassPanel(
-      radius: WaloneDesign.cardRadius,
-      child: Padding(
-        padding: const EdgeInsets.all(WaloneDesign.cardPadding),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (state.selected == null)
-              OutlinedButton(
-                onPressed: state.busy ? null : cubit.initialize,
-                child: const Text('Повторить загрузку'),
-              ),
-            SwitchListTile.adaptive(
-              activeTrackColor: Theme.of(context).colorScheme.primary,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: 16,
-                vertical: 8,
-              ),
-              shape: const RoundedRectangleBorder(
-                borderRadius: BorderRadius.all(Radius.circular(20)),
-              ),
-              title: const Text('Озвучивать нажатия'),
-              subtitle: Text(state.selected?.title ?? 'Набор не выбран'),
-              value: status.enabled,
-              onChanged: state.busy || state.selected == null
-                  ? null
-                  : (value) => cubit.configure(enabled: value),
-            ),
-            Text(message),
-            if (!status.hasPermission)
-              TextButton(
-                onPressed: state.busy ? null : cubit.requestPermission,
-                child: const Text('Разрешить…'),
-              ),
-            const SizedBox(height: 8),
-            Wrap(
-              spacing: 16,
-              runSpacing: 8,
-              crossAxisAlignment: WrapCrossAlignment.center,
-              children: [
-                OutlinedButton.icon(
-                  key: const ValueKey('preview-selected'),
-                  onPressed: state.busy || state.selected == null
-                      ? null
-                      : cubit.preview,
-                  icon: Icon(
-                    state.previewID == state.selected?.id
-                        ? Icons.stop
-                        : Icons.play_arrow,
-                  ),
-                  label: Text(
-                    state.previewID == state.selected?.id
-                        ? 'Остановить'
-                        : 'Послушать',
-                  ),
-                ),
-              ],
-            ),
-            KeyboardVolume(value: state.volume, busy: state.busy),
-            ExpansionTile(
-              key: const PageStorageKey('keyboard-tryout'),
-              maintainState: true,
-              tilePadding: const EdgeInsets.symmetric(horizontal: 16),
-              childrenPadding: const EdgeInsets.only(bottom: 12),
-              shape: const Border(),
-              collapsedShape: const Border(),
-              title: const Text('Проверить звучание'),
-              leading: const Icon(Icons.keyboard_outlined, size: 20),
-              children: [
-                const SizedBox(height: 8),
-                Wrap(
-                  spacing: 8,
+    final theme = Theme.of(context);
+    final selected = state.selected;
+    final ready = !state.busy && selected != null;
+    final board = KeyboardBoard(
+      look: keyboardLook(selected?.id),
+      onKey: ready ? (group) => cubit.preview(group: group) : null,
+    );
+    final controls = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          selected?.title ?? 'Набор не выбран',
+          style: theme.textTheme.headlineSmall,
+        ),
+        if (selected != null) ...[
+          const SizedBox(height: 4),
+          Text(selected.detail),
+          Text('Запись: ${selected.author}', style: theme.textTheme.bodySmall),
+        ] else
+          OutlinedButton(
+            onPressed: state.busy ? null : cubit.initialize,
+            child: const Text('Повторить загрузку'),
+          ),
+        const SizedBox(height: 12),
+        SwitchListTile.adaptive(
+          activeTrackColor: theme.colorScheme.primary,
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Озвучивать нажатия'),
+          subtitle: Text(message),
+          value: status.enabled,
+          onChanged: ready ? (value) => cubit.configure(enabled: value) : null,
+        ),
+        if (!status.hasPermission)
+          TextButton(
+            onPressed: state.busy ? null : cubit.requestPermission,
+            child: const Text('Разрешить…'),
+          ),
+        KeyboardVolume(value: state.volume, busy: state.busy),
+        const SizedBox(height: 8),
+        OutlinedButton.icon(
+          key: const ValueKey('preview-selected'),
+          onPressed: ready ? cubit.preview : null,
+          icon: Icon(
+            state.previewID == selected?.id ? Icons.stop : Icons.play_arrow,
+          ),
+          label: Text(
+            state.previewID == selected?.id ? 'Остановить' : 'Послушать',
+          ),
+        ),
+      ],
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        LayoutBuilder(
+          builder: (context, box) => box.maxWidth < 760
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [board, const SizedBox(height: 16), controls],
+                )
+              : Row(
                   children: [
-                    for (final entry in [
-                      'Буква',
-                      'Пробел',
-                      'Enter',
-                      '⌫',
-                    ].asMap().entries)
-                      OutlinedButton(
-                        onPressed: state.busy || state.selected == null
-                            ? null
-                            : () => cubit.preview(group: entry.key),
-                        child: Text(entry.value),
-                      ),
+                    Expanded(flex: 5, child: board),
+                    const SizedBox(width: 32),
+                    Expanded(flex: 3, child: controls),
                   ],
                 ),
-                const SizedBox(height: 12),
-                const TextField(
-                  key: ValueKey('keyboard-typing'),
-                  decoration: InputDecoration(
-                    labelText: 'Попробуйте печатать',
-                    hintText: 'Напишите здесь пару слов…',
+        ),
+        const SizedBox(height: 8),
+        ExpansionTile(
+          key: const PageStorageKey('keyboard-tryout'),
+          maintainState: true,
+          tilePadding: const EdgeInsets.symmetric(horizontal: 16),
+          childrenPadding: const EdgeInsets.only(bottom: 12),
+          shape: const Border(),
+          collapsedShape: const Border(),
+          title: const Text('Проверить звучание'),
+          leading: const Icon(Icons.keyboard_outlined, size: 20),
+          children: [
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              children: [
+                for (final entry in [
+                  'Буква',
+                  'Пробел',
+                  'Enter',
+                  '⌫',
+                ].asMap().entries)
+                  OutlinedButton(
+                    onPressed: state.busy || state.selected == null
+                        ? null
+                        : () => cubit.preview(group: entry.key),
+                    child: Text(entry.value),
                   ),
-                ),
-                const Text(
-                  'Символы и текст не сохраняются. Удержание клавиши не повторяет звук.',
-                ),
               ],
             ),
-            if (error != null) ...[
-              const SizedBox(height: 8),
-              Text(
-                error,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
+            const SizedBox(height: 12),
+            const TextField(
+              key: ValueKey('keyboard-typing'),
+              decoration: InputDecoration(
+                labelText: 'Попробуйте печатать',
+                hintText: 'Напишите здесь пару слов…',
               ),
-            ],
+            ),
+            const Text(
+              'Символы и текст не сохраняются. Удержание клавиши не повторяет звук.',
+            ),
           ],
         ),
-      ),
+        if (error != null) ...[
+          const SizedBox(height: 8),
+          Text(
+            error,
+            style: TextStyle(color: Theme.of(context).colorScheme.error),
+          ),
+        ],
+      ],
     );
   }
 }
@@ -401,68 +411,86 @@ class KeyboardPackTile extends StatelessWidget {
   final DateTime? lastUsed;
 
   @override
-  Widget build(BuildContext context) => GlassPanel(
-    radius: WaloneDesign.cardRadius,
-    selected: selected,
-    child: Padding(
-      padding: const EdgeInsets.all(WaloneDesign.cardPadding),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          if (lastUsed != null)
-            Text(
-              '${MaterialLocalizations.of(context).formatMediumDate(lastUsed!.toLocal())} · ${MaterialLocalizations.of(context).formatTimeOfDay(TimeOfDay.fromDateTime(lastUsed!.toLocal()), alwaysUse24HourFormat: true)}',
-              style: Theme.of(context).textTheme.bodySmall,
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final local = MaterialLocalizations.of(context);
+    final used = lastUsed?.toLocal();
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Semantics(
+          button: true,
+          selected: selected,
+          label: '${selected ? 'Выбрано' : 'Выбрать'} ${pack.title}',
+          child: InkWell(
+            key: ValueKey('choose-${pack.id}'),
+            borderRadius: BorderRadius.circular(15),
+            onTap: busy || selected
+                ? null
+                : () => context.read<KeyboardCubit>().choose(pack),
+            child: Container(
+              padding: const EdgeInsets.all(3),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(15),
+                border: Border.all(
+                  width: 2,
+                  color: selected
+                      ? theme.colorScheme.primary
+                      : Colors.transparent,
+                ),
+              ),
+              child: KeyboardSample(look: keyboardLook(pack.id)),
             ),
-          Row(
-            children: [
-              const Icon(Icons.keyboard_outlined),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text(
-                  pack.title,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              if (selected) const Icon(Icons.check_circle_outline),
-            ],
           ),
-          const SizedBox(height: 8),
-          Text(pack.detail),
-          Text('Запись: ${pack.author}'),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 12,
-            children: [
-              OutlinedButton.icon(
-                key: ValueKey('preview-${pack.id}'),
-                onPressed: busy
-                    ? null
-                    : () => context.read<KeyboardCubit>().preview(pack: pack),
-                icon: Icon(previewing ? Icons.stop : Icons.play_arrow),
-                label: Text(
-                  previewing ? 'Остановить' : 'Послушать',
-                  semanticsLabel:
-                      '${previewing ? 'Остановить' : 'Послушать'} ${pack.title}',
+        ),
+        const SizedBox(height: 4),
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Tooltip(
+                message:
+                    '${pack.title}\n${pack.detail}\nЗапись: ${pack.author}',
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      pack.title,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleSmall,
+                    ),
+                    Text(
+                      pack.detail,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall,
+                    ),
+                    if (used != null)
+                      Text(
+                        '${local.formatShortMonthDay(used)}, ${local.formatTimeOfDay(TimeOfDay.fromDateTime(used), alwaysUse24HourFormat: true)}',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.bodySmall,
+                      ),
+                  ],
                 ),
               ),
-              TextButton(
-                key: ValueKey('choose-${pack.id}'),
-                onPressed: busy || selected
-                    ? null
-                    : () => context.read<KeyboardCubit>().choose(pack),
-                child: Text(
-                  selected ? 'Выбрано' : 'Выбрать',
-                  semanticsLabel:
-                      '${selected ? 'Выбрано' : 'Выбрать'} ${pack.title}',
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    ),
-  );
+            ),
+            IconButton(
+              key: ValueKey('preview-${pack.id}'),
+              tooltip:
+                  '${previewing ? 'Остановить' : 'Послушать'} ${pack.title}',
+              onPressed: busy
+                  ? null
+                  : () => context.read<KeyboardCubit>().preview(pack: pack),
+              icon: Icon(previewing ? Icons.stop : Icons.play_arrow),
+            ),
+          ],
+        ),
+      ],
+    );
+  }
 }
 
 class KeyboardLicensesDialog extends StatefulWidget {
