@@ -176,6 +176,8 @@ void main() {
         await music.initialize();
         await keyboard.initialize();
         await atmosphere.initialize();
+        // Ползунок звука есть только у включённого.
+        await atmosphere.setLayer('rain', enabled: true);
       });
       await tester.pumpWidget(
         MultiBlocProvider(
