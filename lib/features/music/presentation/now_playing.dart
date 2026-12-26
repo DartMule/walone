@@ -193,10 +193,17 @@ class _PlayerState extends State<_Player> {
           ? ScenePanorama(key: ValueKey(scene), id: scene)
           : ExcludeSemantics(
               key: ValueKey(_cover!.path),
-              child: Image.file(
-                _cover!,
-                fit: BoxFit.cover,
-                filterQuality: FilterQuality.medium,
+              // У картинок с YouTube бывает светлая кромка в пару точек:
+              // увеличение уводит её за край.
+              child: ClipRect(
+                child: Transform.scale(
+                  scale: 1.03,
+                  child: Image.file(
+                    _cover!,
+                    fit: BoxFit.cover,
+                    filterQuality: FilterQuality.medium,
+                  ),
+                ),
               ),
             ),
     );

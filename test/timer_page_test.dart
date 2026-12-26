@@ -53,7 +53,7 @@ void main() {
     await timer.close();
   });
 
-  testWidgets('Сцена в цвете только пока таймер идёт, лишних кадров нет', (
+  testWidgets('Без звука сцена в цвете, пока таймер идёт, лишних кадров нет', (
     tester,
   ) async {
     final timer = TimerCubit(now: () => DateTime(2026));

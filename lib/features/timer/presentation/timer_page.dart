@@ -10,8 +10,8 @@ import '../../atmosphere/presentation/sound_scene.dart';
 import 'timer_cubit.dart';
 import 'timer_readout.dart';
 
-/// «Фокус»: время поверх сцены из «Атмосферы». Таймер идёт — сцена в цвете,
-/// до старта и на паузе остаётся контур.
+/// «Фокус»: время поверх сцены из «Атмосферы». Она в цвете, пока звучит фон
+/// или идёт таймер; в тишине остаётся контур.
 class TimerPage extends StatefulWidget {
   const TimerPage({super.key});
 
@@ -38,13 +38,18 @@ class _TimerPageState extends State<TimerPage> {
   Widget build(BuildContext context) {
     final atmosphere = context.watch<AtmosphereCubit?>();
     final scene = _scene(atmosphere?.state);
-    final volume = atmosphere?.state.mix.layers[scene]?.volume ?? 0.5;
+    final layer = atmosphere?.state.mix.layers[scene];
+    final volume = layer?.volume ?? 0.5;
+    final sounding =
+        (layer?.enabled ?? false) &&
+        atmosphere!.state.running &&
+        !atmosphere.state.paused;
     final still = MediaQuery.disableAnimationsOf(context);
     return BlocBuilder<TimerCubit, TimerState>(
       buildWhen: (previous, next) => _shown(previous) != _shown(next),
       builder: (context, state) {
         final theme = Theme.of(context);
-        final lit = state.current.running;
+        final lit = sounding || state.current.running;
         final ink = lit
             ? ScenePanorama.ink(scene)
             : theme.colorScheme.onSurface;

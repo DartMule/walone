@@ -92,7 +92,8 @@ class ScenePanorama extends StatelessWidget {
             id: id,
             volume: volume,
             back: lit ? null : shade(0.05),
-            ink: shade(0.18),
+            // Порывы и капли идут под текстом: их контур бледнее.
+            ink: shade(_ScenePainter.behindText.contains(id) ? 0.1 : 0.18),
             panorama: true,
           ),
         ),
@@ -158,6 +159,7 @@ class _ScenePainter extends CustomPainter {
     this.panorama = false,
   });
   final bool panorama;
+  static const behindText = {'rain', 'wind', 'white', 'pink', 'brown'};
   final String id;
   final double volume;
 
@@ -205,9 +207,7 @@ class _ScenePainter extends CustomPainter {
         from + random.nextDouble() * (to - from);
     int count(int quiet, int loud) => (quiet + (loud - quiet) * volume).round();
     // Капли, порывы и зерно проходят под текстом панорамы, поэтому бледнее.
-    final faint =
-        panorama &&
-        const {'rain', 'wind', 'white', 'pink', 'brown'}.contains(id);
+    final faint = panorama && behindText.contains(id);
     Color tone(int color) => back != null
         ? ink
         : faint

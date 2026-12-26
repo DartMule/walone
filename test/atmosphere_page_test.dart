@@ -12,6 +12,8 @@ import 'package:walone/features/atmosphere/presentation/atmosphere_page.dart';
 import 'package:walone/features/atmosphere/presentation/sound_scene.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/features/timer/presentation/timer_cubit.dart';
+import 'package:walone/features/timer/presentation/timer_page.dart';
 
 import 'media_fakes.dart';
 
@@ -128,7 +130,28 @@ void main() {
     expect(find.text('Обновить «Ливень»'), findsNothing);
     expect(tester.takeException(), isNull);
 
+    // В «Фокусе» сцена звучащего звука в цвете и без таймера.
+    final timer = TimerCubit();
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: atmosphere),
+          BlocProvider.value(value: timer),
+        ],
+        child: const MaterialApp(home: Material(child: TimerPage())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    ScenePanorama scene() => tester.widget(find.byType(ScenePanorama));
+    expect(timer.state.current.running, isFalse);
+    expect((scene().id, scene().lit), ('rain', true));
+    await tap(find.byKey(const ValueKey(('scene', 'wind'))));
+    expect((scene().id, scene().lit), ('wind', true));
+    await tester.runAsync(atmosphere.pause);
+    await tester.pumpAndSettle();
+    expect(scene().lit, isFalse);
     await tester.pumpWidget(const SizedBox.shrink());
+    await timer.close();
     await tester.runAsync(() async {
       await atmosphere.close();
       await music.close();
