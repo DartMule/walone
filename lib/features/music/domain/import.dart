@@ -459,7 +459,11 @@ Set<String> _recordingNotes(String title) => {
 
 bool _notesClash(String a, String b) {
   final first = _recordingNotes(a), second = _recordingNotes(b);
-  return first.isNotEmpty && second.isNotEmpty && !first.any(second.contains);
+  return ['from ', 'feat '].any((kind) {
+    final x = first.where((note) => note.startsWith(kind));
+    final y = second.where((note) => note.startsWith(kind));
+    return x.isNotEmpty && y.isNotEmpty && !x.any(y.contains);
+  });
 }
 
 typedef Recording = ({String title, List<String> artists, double duration});

@@ -93,6 +93,10 @@ void main() {
     expect(same('Песня', 'Песня', gap: 3), isFalse);
     expect(same('Тема (from "А")', 'Тема (from "Б")'), isFalse);
     expect(same('Песня (feat. Один)', 'Песня (feat. Два)'), isFalse);
+    // Общий гость не доказывает общий источник, и наоборот.
+    expect(same('Тема (from A) (feat. X)', 'Тема (from B) (feat. X)'), isFalse);
+    expect(same('Тема (from A) (feat. X)', 'Тема (from A) (feat. Y)'), isFalse);
+    expect(same('Тема (from A) (feat. X)', 'Тема (feat. X)'), isTrue);
     expect(same('Песня feat. Один', 'Песня [ft. Один]'), isTrue);
     expect(same('Песня - from "А"', 'Песня'), isTrue);
     expect(same('Песня', 'Песня', gap: 2, sameService: true), isFalse);
@@ -244,6 +248,45 @@ void main() {
       expect(library().tracks.single.id, id);
       expect(library().tracks.single.sourceIDs, ['vk:1_1']);
       expect(await File(music.repository.pathFor(file)).exists(), isTrue);
+    });
+
+    test('Копии из одной партии приходят одним треком', () async {
+      final added = await importer.addSynced(
+        [song('a', 'Песня'), song('b', 'Другая'), song('c', 'Песня [NR]')],
+        service: 'Spotify',
+        playlistID: 'online:tracks',
+        name: 'Любимые',
+        onTop: false,
+        check: () {},
+      );
+      expect(added, 2);
+      expect(library().tracksIn('online:tracks').map((track) => track.title), [
+        'Песня',
+        'Другая',
+      ]);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('Устаревший список пар не убирает изменившуюся запись', () async {
+      final keep = online('vk:1_1', 'Песня');
+      final drop = online('spotify:a', 'Песня [NR]');
+      await music.accept([keep, drop]);
+      final pairs = await music.findDuplicates();
+      expect(pairs, hasLength(1));
+      // Пока открыт диалог, обмен с другим устройством заменил запись.
+      await music.repository.commit(
+        library().copyWith(
+          tracks: [
+            for (final track in library().tracks)
+              track.id == drop.id
+                  ? track.copyWith(title: 'Совсем другая песня')
+                  : track,
+          ],
+        ),
+      );
+      await music.mergeDuplicates(pairs);
+      expect(library().tracks, hasLength(2));
+      expect(music.state.error, contains('изменил'));
     });
 
     test('Синхронизация и CSV не возвращают убранную копию', () async {

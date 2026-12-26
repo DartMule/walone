@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -94,6 +95,9 @@ class FakeVkLibrary extends VkLibrary {
   Uri? address = Uri.parse('https://example.com/a.mp3');
   int shuts = 0;
 
+  /// «Моя музыка» каждого аккаунта; без него отдаются общие песни ниже.
+  List<Map<String, dynamic>>? mine;
+
   @override
   Future<void> start({bool login = false}) async {}
   @override
@@ -109,6 +113,7 @@ class FakeVkLibrary extends VkLibrary {
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
     if (uri.contains('1_5')) throw ListUnavailable('нет доступа');
     await gate?.future;
+    if (mine case final songs? when uri == likedURI) return songs;
     return [
       {
         'id': '1_10',
@@ -131,6 +136,14 @@ class FakeVkLibrary extends VkLibrary {
     return address;
   }
 }
+
+final _node = () {
+  try {
+    return Process.runSync('node', ['--version']).exitCode == 0;
+  } on ProcessException {
+    return false;
+  }
+}();
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -401,6 +414,28 @@ void main() {
     expect(page.starts, 1);
   });
 
+  test('Запоздалый ответ страницы не попадает в следующий запрос', () async {
+    String later(String value, int ms) =>
+        "new Promise(done => setTimeout(() => done('$value'), $ms))";
+    final script =
+        '''
+globalThis.window = globalThis;
+const poll = () => eval(${jsonEncode(WebLibrary.poll)});
+${WebLibrary.request(later('A', 60))}
+setTimeout(() => {
+  ${WebLibrary.request(later('B', 120))}
+  setTimeout(() => console.log(poll()), 60);
+  setTimeout(() => console.log(poll()), 200);
+}, 10);
+''';
+    final result = await Process.run('node', ['-e', script]);
+    expect(result.stderr, isEmpty);
+    expect((result.stdout as String).trim().split('\n'), [
+      'null',
+      '{"value":"B"}',
+    ]);
+  }, skip: _node ? false : 'Нужен Node.js');
+
   test('VK: успешный ответ страницы без reason читается', () async {
     const uri = 'vk:playlist:_all';
     const track = {'id': '1_2', 'name': 'Песня', 'artist': 'А', 'duration': 9};
@@ -525,6 +560,88 @@ void main() {
       expect(vk.tracks, isEmpty, reason: 'Песню держит Spotify');
       await vk.removeAll();
       expect(titles('online:tracks'), before);
+    });
+
+    test('у каждого аккаунта VK своя «Моя музыка»', () async {
+      Map<String, dynamic> song(String id, String name) => {
+        'id': id,
+        'name': 'Песня $name',
+        'artist': 'Автор',
+        'duration': 100,
+      };
+      Future<void> account(String owner, List<Map<String, dynamic>> songs) {
+        web
+          ..owner = owner
+          ..mine = songs;
+        return vk.connect();
+      }
+
+      final first = [song('1_1', 'x'), song('1_2', 'y')];
+      await account('1', first);
+      await music.removeTracks({
+        library().tracks.firstWhere((t) => t.title == 'Песня x').id,
+      });
+      await vk.signOut();
+      await account('2', [song('2_1', 'z')]);
+      expect(vk.state.error, isNull);
+      expect(titles('vk:playlist:1_all'), ['y']);
+      expect(titles('vk:playlist:2_all'), ['z']);
+      expect(all(), 'vk:playlist:2_all');
+      expect(vk.playlists, {'vk:playlist:1_all', 'vk:playlist:2_all'});
+
+      // Первый вернулся: его удалённая песня остаётся удалённой.
+      await vk.signOut();
+      await account('1', [song('1_3', 'w'), ...first]);
+      expect(all(), 'vk:playlist:1_all');
+      expect(titles('vk:playlist:1_all'), ['w', 'y']);
+      expect(titles('vk:playlist:2_all'), ['z']);
+
+      await vk.removeAll();
+      expect(library().tracks, isEmpty);
+      expect(library().playlists, isEmpty);
+    });
+
+    test('замена записи не отбирает песню у VK', () async {
+      await sync.connect();
+      await vk.connect();
+      expect(titles(all()), ['a', 'VK']);
+      final old = library().tracks.firstWhere((t) => t.title == 'Песня b');
+      final found = library().tracks.firstWhere((t) => t.title == 'Только VK');
+      expect(await music.replaceOnline(old.id, found), isTrue);
+      expect(titles(all()), ['a', 'VK']);
+      await sync.removeAll();
+      await vk.sync();
+      expect(titles(all()), ['a', 'VK']);
+    });
+
+    testWidgets('во время удаления нет кнопки «Отменить»', (tester) async {
+      await tester.runAsync(sync.connect);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(
+            value: sync,
+            child: const SingleChildScrollView(
+              child: LibrarySyncSettings<SpotifySync>(),
+            ),
+          ),
+        ),
+      );
+      final steps = <LibrarySyncState>[];
+      final watch = sync.stream.listen(steps.add);
+      await tester.runAsync(sync.removeAll);
+      await tester.runAsync(watch.cancel);
+      final step = steps.firstWhere((state) => state.busy);
+      expect(sync.state.busy, isFalse);
+      sync.emit(step);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Удаляем треки'), findsOneWidget);
+      expect(find.text('Отменить'), findsNothing);
+      sync.emit(const LibrarySyncState(busy: true));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Отменить'), findsOneWidget);
+      expect(library().tracks, isEmpty);
     });
 
     test('связь сервисов сохраняется после перезапуска', () async {

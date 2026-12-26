@@ -1108,9 +1108,11 @@ class ImportCubit extends Cubit<ImportState> {
   final claims = <String, Map<String, String> Function()>{};
 
   /// Ищет в медиатеке песню сервиса [source]: по ключу, затем по данным.
+  /// Копии внутри одной партии находятся по [batch], куда её складывают.
   Future<MusicTrack? Function(Map<String, dynamic>)> songFinder(
-    String source,
-  ) async {
+    String source, {
+    List<MusicTrack> batch = const [],
+  }) async {
     final known = <String, MusicTrack>{};
     for (final track in music.repository.library.tracks) {
       if (track.sourceIDs.isEmpty) continue;
@@ -1123,11 +1125,11 @@ class ImportCubit extends Cubit<ImportState> {
     }
     // Одна запись не должна занимать две строки медиатеки, даже с припиской.
     final titles = <String, List<MusicTrack>>{};
-    for (final track in known.values.toSet()) {
-      titles
-          .putIfAbsent(recordingTitle(track.title, track.artists), () => [])
-          .add(track);
-    }
+    void index(MusicTrack track) => titles
+        .putIfAbsent(recordingTitle(track.title, track.artists), () => [])
+        .add(track);
+    known.values.toSet().forEach(index);
+    var indexed = 0;
     MusicTrack? same(Map<String, dynamic> song) {
       final title = '${song['name']}', artists = metadataArtistNames(song);
       final duration = (song['duration'] as num).toDouble();
@@ -1143,6 +1145,9 @@ class ImportCubit extends Cubit<ImportState> {
     }
 
     return (Map<String, dynamic> song) {
+      while (indexed < batch.length) {
+        index(batch[indexed++]);
+      }
       final key = '$source:${song['song_id']}';
       // Уже скачанный файл лучше онлайн-копии той же записи.
       return known[key] ?? known['online:$key'] ?? same(song);
@@ -1160,8 +1165,8 @@ class ImportCubit extends Cubit<ImportState> {
     bool background = false,
     void Function()? check,
   }) async {
-    final find = await songFinder(source);
     final tracks = <MusicTrack>[];
+    final find = await songFinder(source, batch: tracks);
     for (final song in songs) {
       _worker?.check();
       tracks.add(

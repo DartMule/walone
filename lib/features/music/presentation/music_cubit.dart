@@ -457,14 +457,18 @@ class MusicCubit extends Cubit<MusicState> {
   ) => _run(() async {
     if (_importing) throw StateError('Дождитесь окончания импорта');
     final library = repository.library;
-    // Пока открыт диалог, медиатека могла измениться.
+    // Пока открыт диалог, медиатека могла измениться: убираем только то, что
+    // и сейчас дубль той же записи.
+    final current = {
+      for (final (:keep, :drop) in await findDuplicates()) (keep.id, drop.id),
+    };
     final valid = [
       for (final pair in pairs)
-        if (library.track(pair.keep.id) != null &&
-            (library.track(pair.drop.id)?.online ?? false))
-          pair,
+        if (current.contains((pair.keep.id, pair.drop.id))) pair,
     ];
-    if (valid.isEmpty) return;
+    if (valid.isEmpty) {
+      throw StateError('Медиатека изменилась. Откройте список дублей снова.');
+    }
     final swaps = {for (final pair in valid) pair.drop.id: pair.keep.id};
     final keys = <String, List<String>>{};
     for (final pair in valid.where((p) => !p.keep.online)) {
@@ -600,6 +604,11 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
+      if (removed != null) {
+        for (final listener in onMerged) {
+          await listener([(keep: result, drop: removed)]);
+        }
+      }
       _remaining = [];
       _history = [];
       _prefetched = null;
