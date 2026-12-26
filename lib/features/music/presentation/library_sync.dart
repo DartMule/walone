@@ -72,6 +72,7 @@ class LibrarySyncState {
   const LibrarySyncState({
     this.connected = false,
     this.busy = false,
+    this.removing = false,
     this.lists = const [],
     this.checked,
     this.status = '',
@@ -79,6 +80,9 @@ class LibrarySyncState {
   });
   final bool connected;
   final bool busy;
+
+  /// Идёт удаление: прервать его уже нельзя.
+  final bool removing;
   final List<SyncList> lists;
   final DateTime? checked;
   final String status;
@@ -87,6 +91,7 @@ class LibrarySyncState {
   LibrarySyncState copyWith({
     bool? connected,
     bool? busy,
+    bool removing = false,
     List<SyncList>? lists,
     DateTime? checked,
     String status = '',
@@ -94,6 +99,7 @@ class LibrarySyncState {
   }) => LibrarySyncState(
     connected: connected ?? this.connected,
     busy: busy ?? this.busy,
+    removing: removing,
     lists: lists ?? this.lists,
     checked: checked ?? this.checked,
     status: status,
@@ -106,6 +112,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   LibrarySync(this.importer, this.session, this.store)
     : super(const LibrarySyncState()) {
     importer.claims[session.service] = _claims;
+    importer.music.onMerged.add(_merged);
   }
   final ImportCubit importer;
   final WebLibrary session;
@@ -299,6 +306,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     };
     _check();
     final key = session.playlistKey(list.uri);
+    list = _forAccount(list, key);
     var target =
         list.playlistID ?? importer.syncPlaylistID(service, list.name, key);
     // Два плейлиста с одним именем не должны слиться в один.
@@ -351,6 +359,45 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     );
   }
 
+  static final _account = RegExp(r'^vk:playlist:(-?\d+_all)$');
+
+  /// «Моя музыка» аккаунта, в который сейчас не вошли.
+  static bool isArchived(SyncList list) => _account.hasMatch(list.uri);
+
+  /// У «Моей музыки» VK общий адрес на все аккаунты, а история и плейлист
+  /// свои у каждого: прежний список откладывается до возвращения владельца.
+  SyncList _forAccount(SyncList list, String key) {
+    final saved = _account.firstMatch(list.playlistID ?? '')?[1];
+    if (list.uri != session.likedURI ||
+        saved == null ||
+        saved == key ||
+        // Страница не сообщила, чья это музыка.
+        key.startsWith('_')) {
+      return list;
+    }
+    final uri = 'vk:playlist:$key';
+    final current =
+        state.lists
+            .where((l) => l.uri == uri)
+            .firstOrNull
+            ?.copyWith(uri: list.uri, enabled: true) ??
+        SyncList(uri: list.uri, name: list.name, enabled: true);
+    _emit(
+      state.copyWith(
+        status: state.status,
+        lists: [
+          for (final other in state.lists)
+            if (other.uri == list.uri) ...[
+              current,
+              list.copyWith(uri: 'vk:playlist:$saved', enabled: false),
+            ] else if (other.uri != uri)
+              other,
+        ],
+      ),
+    );
+    return current;
+  }
+
   List<String>? _tracksIn(String? playlistID) =>
       importer.music.repository.library.playlist(playlistID)?.trackIDs;
 
@@ -362,6 +409,39 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
             if (members.contains(track))
               track: '${session.service.toLowerCase()}:$id',
   };
+
+  /// Копию сервиса заменил другой трек: список держит теперь его, иначе
+  /// «Удалить треки» второго сервиса забрало бы песню у обоих.
+  Future<void> _merged(List<({MusicTrack keep, MusicTrack drop})> pairs) async {
+    if (isClosed) return;
+    final prefix = 'online:${session.service.toLowerCase()}:';
+    final keep = {for (final pair in pairs) pair.drop.id: pair.keep.id};
+    final own = {
+      for (final pair in pairs)
+        if (pair.keep.online &&
+            !pair.keep.sourceID!.startsWith(prefix) &&
+            pair.drop.sourceID!.startsWith(prefix))
+          pair.drop.sourceID!.substring(prefix.length): pair.keep.id,
+    };
+    emit(
+      state.copyWith(
+        status: state.status,
+        error: state.error,
+        lists: [
+          for (final list in state.lists)
+            list.copyWith(
+              shared: {
+                for (final MapEntry(:key, :value) in list.shared.entries)
+                  key: keep[value] ?? value,
+                for (final MapEntry(:key, :value) in own.entries)
+                  if (list.seen.contains(key)) key: value,
+              },
+            ),
+        ],
+      ),
+    );
+    await _guard(_save);
+  }
 
   Future<void> setEnabled(String uri, bool enabled) async {
     if (state.busy) return;
@@ -436,7 +516,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     if (state.busy) return;
     final music = importer.music;
     final count = tracks.length;
-    _emit(state.copyWith(busy: true, status: 'Удаляем треки…'));
+    _emit(state.copyWith(busy: true, removing: true, status: 'Удаляем треки…'));
     final own = _own;
     await music.rekeyOnline({
       for (final MapEntry(key: id, value: key) in _wanted.entries)
@@ -496,6 +576,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
 
   @override
   Future<void> close() async {
+    importer.music.onMerged.remove(_merged);
     _timer?.cancel();
     cancel();
     await _task;
@@ -588,20 +669,21 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
                     primary: false,
                     children: [
                       for (final list in state.lists)
-                        CheckboxListTile(
-                          dense: true,
-                          contentPadding: EdgeInsets.zero,
-                          controlAffinity: ListTileControlAffinity.leading,
-                          title: Text(
-                            list.name,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                        if (!LibrarySync.isArchived(list))
+                          CheckboxListTile(
+                            dense: true,
+                            contentPadding: EdgeInsets.zero,
+                            controlAffinity: ListTileControlAffinity.leading,
+                            title: Text(
+                              list.name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            value: list.enabled,
+                            onChanged: state.busy
+                                ? null
+                                : (value) => sync.setEnabled(list.uri, value!),
                           ),
-                          value: list.enabled,
-                          onChanged: state.busy
-                              ? null
-                              : (value) => sync.setEnabled(list.uri, value!),
-                        ),
                     ],
                   ),
                 ),
@@ -611,12 +693,13 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
             Wrap(
               spacing: 8,
               children: [
-                if (state.busy)
-                  TextButton(
-                    onPressed: sync.cancel,
-                    child: const Text('Отменить'),
-                  )
-                else if (state.connected) ...[
+                if (state.busy) ...[
+                  if (!state.removing)
+                    TextButton(
+                      onPressed: sync.cancel,
+                      child: const Text('Отменить'),
+                    ),
+                ] else if (state.connected) ...[
                   TextButton(
                     onPressed: sync.sync,
                     child: const Text('Обновить'),

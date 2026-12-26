@@ -93,6 +93,9 @@ class FakeVkLibrary extends VkLibrary {
   Uri? address = Uri.parse('https://example.com/a.mp3');
   int shuts = 0;
 
+  /// «Моя музыка» каждого аккаунта; без него отдаются общие песни ниже.
+  List<Map<String, dynamic>>? mine;
+
   @override
   Future<void> start({bool login = false}) async {}
   @override
@@ -108,6 +111,7 @@ class FakeVkLibrary extends VkLibrary {
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
     if (uri.contains('1_5')) throw ListUnavailable('нет доступа');
     await gate?.future;
+    if (mine case final songs? when uri == likedURI) return songs;
     return [
       {
         'id': '1_10',
@@ -502,6 +506,88 @@ void main() {
       expect(titles(mine), ['a']);
       expect(library().tracks, hasLength(2));
       await sync.removeAll();
+      expect(library().tracks, isEmpty);
+    });
+
+    test('у каждого аккаунта VK своя «Моя музыка»', () async {
+      Map<String, dynamic> song(String id, String name) => {
+        'id': id,
+        'name': 'Песня $name',
+        'artist': 'Автор',
+        'duration': 100,
+      };
+      Future<void> account(String owner, List<Map<String, dynamic>> songs) {
+        web
+          ..owner = owner
+          ..mine = songs;
+        return vk.connect();
+      }
+
+      final first = [song('1_1', 'x'), song('1_2', 'y')];
+      await account('1', first);
+      await music.removeTracks({
+        library().tracks.firstWhere((t) => t.title == 'Песня x').id,
+      });
+      await vk.signOut();
+      await account('2', [song('2_1', 'z')]);
+      expect(vk.state.error, isNull);
+      expect(titles('vk:playlist:1_all'), ['y']);
+      expect(titles('vk:playlist:2_all'), ['z']);
+      expect(all(), 'vk:playlist:2_all');
+      expect(vk.playlists, {'vk:playlist:1_all', 'vk:playlist:2_all'});
+
+      // Первый вернулся: его удалённая песня остаётся удалённой.
+      await vk.signOut();
+      await account('1', [song('1_3', 'w'), ...first]);
+      expect(all(), 'vk:playlist:1_all');
+      expect(titles('vk:playlist:1_all'), ['w', 'y']);
+      expect(titles('vk:playlist:2_all'), ['z']);
+
+      await vk.removeAll();
+      expect(library().tracks, isEmpty);
+      expect(library().playlists, isEmpty);
+    });
+
+    test('замена записи не отбирает песню у VK', () async {
+      await sync.connect();
+      await vk.connect();
+      expect(titles(all()), ['a', 'VK']);
+      final old = library().tracks.firstWhere((t) => t.title == 'Песня b');
+      final found = library().tracks.firstWhere((t) => t.title == 'Только VK');
+      expect(await music.replaceOnline(old.id, found), isTrue);
+      expect(titles(all()), ['a', 'VK']);
+      await sync.removeAll();
+      await vk.sync();
+      expect(titles(all()), ['a', 'VK']);
+    });
+
+    testWidgets('во время удаления нет кнопки «Отменить»', (tester) async {
+      await tester.runAsync(sync.connect);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: BlocProvider.value(
+            value: sync,
+            child: const SingleChildScrollView(
+              child: LibrarySyncSettings<SpotifySync>(),
+            ),
+          ),
+        ),
+      );
+      final steps = <LibrarySyncState>[];
+      final watch = sync.stream.listen(steps.add);
+      await tester.runAsync(sync.removeAll);
+      await tester.runAsync(watch.cancel);
+      final step = steps.firstWhere((state) => state.busy);
+      expect(sync.state.busy, isFalse);
+      sync.emit(step);
+      await tester.pump();
+      await tester.pump();
+      expect(find.textContaining('Удаляем треки'), findsOneWidget);
+      expect(find.text('Отменить'), findsNothing);
+      sync.emit(const LibrarySyncState(busy: true));
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('Отменить'), findsOneWidget);
       expect(library().tracks, isEmpty);
     });
 

@@ -434,6 +434,10 @@ class MusicCubit extends Cubit<MusicState> {
     }
   });
 
+  /// Кому сообщить об объединённых копиях: синхронизации сервисов.
+  final onMerged =
+      <Future<void> Function(List<({MusicTrack keep, MusicTrack drop})>)>[];
+
   /// Ставит найденную запись на место онлайн-трека, дубль сливается с ним.
   /// Ключ Spotify остаётся прежним, чтобы повторный импорт не вернул трек.
   /// Запись каталога уступает место целиком: её ключ означает другой звук.
@@ -523,6 +527,11 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
+      if (removed != null) {
+        for (final listener in onMerged) {
+          await listener([(keep: result, drop: removed)]);
+        }
+      }
       _remaining = [];
       _history = [];
       _prefetched = null;
