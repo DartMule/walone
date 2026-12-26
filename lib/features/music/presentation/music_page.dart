@@ -18,6 +18,7 @@ import 'music_dialogs.dart';
 import 'now_playing.dart';
 import 'online_results.dart';
 import 'track_cover.dart';
+import '../../timer/presentation/sleep_timer_button.dart';
 import 'playlist_exchange.dart';
 import 'playlist_shelf.dart';
 
@@ -1402,7 +1403,15 @@ class _MusicVolume extends StatelessWidget {
 }
 
 class MusicPlayerBar extends StatelessWidget {
-  const MusicPlayerBar({super.key, this.compact = false, this.onOpenLibrary});
+  const MusicPlayerBar({
+    super.key,
+    this.compact = false,
+    this.onOpenLibrary,
+    this.trailing,
+  });
+
+  /// Кнопка громкостей у нижнего края окна.
+  final Widget? trailing;
   final bool compact;
   final VoidCallback? onOpenLibrary;
   @override
@@ -1412,7 +1421,10 @@ class MusicPlayerBar extends StatelessWidget {
       final cubit = context.read<MusicCubit>();
       final library = state.library;
       final track = library.track(library.trackID);
-      if (library.tracks.isEmpty && !compact) return const SizedBox.shrink();
+      // Без треков плеер нужен только ради кнопки громкостей.
+      if (library.tracks.isEmpty && !compact && trailing == null) {
+        return const SizedBox.shrink();
+      }
       final controls = _MusicControls(state: state, compact: compact);
       final title = _trackName(context, track);
       if (compact) {
@@ -1509,37 +1521,74 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         );
       }
-      return Padding(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-        child: Row(
-          children: [
-            _openCover(context, track, 72),
-            const SizedBox(width: 16),
-            Expanded(
+      final scheme = Theme.of(context).colorScheme;
+      final name = Row(
+        children: [
+          _openCover(context, track, 52),
+          const SizedBox(width: 12),
+          Expanded(
+            child: InkWell(
+              onTap: onOpenLibrary,
+              borderRadius: BorderRadius.circular(WaloneDesign.controlRadius),
+              child: title,
+            ),
+          ),
+        ],
+      );
+      final end = Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [?trailing, const SleepTimerButton(russian: true)],
+      );
+      return Material(
+        color: scheme.surface,
+        shape: Border(
+          top: BorderSide(color: scheme.outlineVariant, width: 0.5),
+        ),
+        child: LayoutBuilder(
+          builder: (context, box) {
+            if (box.maxWidth >= 960) {
+              return Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 12,
+                ),
+                child: Row(
+                  children: [
+                    SizedBox(width: 250, child: name),
+                    const SizedBox(width: 24),
+                    controls,
+                    const SizedBox(width: 16),
+                    Expanded(child: _MusicSeek(track: track)),
+                    const SizedBox(width: 24),
+                    end,
+                  ],
+                ),
+              );
+            }
+            // Узкое окно: перемотка уходит во вторую строку.
+            return Padding(
+              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
                   Row(
                     children: [
-                      Expanded(
-                        child: InkWell(
-                          onTap: onOpenLibrary,
-                          borderRadius: BorderRadius.circular(
-                            WaloneDesign.controlRadius,
-                          ),
-                          child: _trackName(context, track),
-                        ),
-                      ),
+                      Expanded(child: name),
                       const SizedBox(width: 8),
                       controls,
                     ],
                   ),
-                  const SizedBox(height: 4),
-                  _MusicSeek(track: track),
+                  Row(
+                    children: [
+                      Expanded(child: _MusicSeek(track: track)),
+                      const SizedBox(width: 8),
+                      end,
+                    ],
+                  ),
                 ],
               ),
-            ),
-          ],
+            );
+          },
         ),
       );
     },

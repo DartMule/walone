@@ -93,7 +93,7 @@ class _OnlineSourcesSettingsState extends State<OnlineSourcesSettings> {
         vk
             ? _t('Вход выполнен', 'Signed in')
             : mobile == null
-            ? 'Нужен вход: карточка «VK» выше'
+            ? 'Нужен вход: раздел «Аккаунты»'
             : _t('Нужен вход', 'Sign-in required'),
       AudioSource.youtube =>
         mobile != null

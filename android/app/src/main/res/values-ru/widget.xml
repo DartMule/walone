@@ -12,7 +12,7 @@
     <string name="timer_tile">Таймер Walone</string>
     <string name="timer_channel">Управление таймером</string>
     <string name="widget_favorites">Walone · Избранное</string>
-    <string name="widget_favorites_hint">Откройте Walone → Дом → Избранное для виджета</string>
+    <string name="widget_favorites_hint">Откройте Walone → профиль → Избранное для виджета</string>
     <string name="widget_statistics">Walone · Статистика</string>
     <string name="stats_hint">Откройте Walone для обновления статистики</string>
     <string name="stats_listening">Музыка и фон</string>

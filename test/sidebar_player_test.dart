@@ -11,6 +11,7 @@ import 'package:walone/features/keyboard/presentation/keyboard_cubit.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/features/timer/presentation/sleep_timer_cubit.dart';
 import 'package:walone/workspace.dart';
 
 import 'media_fakes.dart';
@@ -60,6 +61,7 @@ void main() {
       );
       await atmosphere.initialize();
     });
+    final sleep = SleepTimerCubit(music, atmosphere);
     final opened = <int>[];
     Future<double> show(double height) async {
       tester.view.physicalSize = Size(224, height);
@@ -69,6 +71,7 @@ void main() {
             BlocProvider.value(value: music),
             BlocProvider.value(value: keyboard),
             BlocProvider.value(value: atmosphere),
+            BlocProvider.value(value: sleep),
           ],
           child: MaterialApp(
             theme: WaloneDesign.theme(Brightness.dark),
@@ -118,8 +121,18 @@ void main() {
     );
     expect(opened, [2]);
 
+    // Таймер сна доступен и в свёрнутом плеере.
+    await tester.ensureVisible(find.byTooltip('Таймер сна'));
+    await tester.tap(find.byTooltip('Таймер сна'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Запустить'));
+    await tester.pumpAndSettle();
+    expect(sleep.state, isNotNull);
+    expect(tester.takeException(), isNull);
+
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
+      await sleep.close();
       await atmosphere.close();
       await keyboard.close();
       await music.close();

@@ -1411,20 +1411,18 @@ void main() {
       )!;
       appearance.setCompactPlayer(false);
       await settle();
-      expect(
-        tester.widget<GlassHost>(find.byType(GlassHost)).maxCaptures,
-        isNull,
-      );
+      // Под плеером ничего не проходит, снимки окна для стекла не нужны.
+      expect(tester.widget<GlassHost>(find.byType(GlassHost)).maxCaptures, 0);
       expect(find.byType(MusicPage, skipOffstage: false), findsNothing);
       expect(find.byType(KeyboardPage, skipOffstage: false), findsNothing);
       expect(find.byType(SettingsPage, skipOffstage: false), findsNothing);
       expect(
         GlassBackdrop.maybeOf(tester.element(find.byType(AtmospherePage))),
-        isNull,
+        isNotNull,
       );
       void expectSharedGlass(double opacity, GlassTier tier) {
         final surfaces = find.byType(FrostedPanel, skipOffstage: false);
-        expect(surfaces.evaluate().length, greaterThanOrEqualTo(2));
+        expect(surfaces.evaluate(), isNotEmpty);
         for (final element in surfaces.evaluate()) {
           final panel = find.byWidget(element.widget, skipOffstage: false);
           final material = tester.widget<Material>(
@@ -1493,12 +1491,32 @@ void main() {
       tester.platformDispatcher.platformBrightnessTestValue = Brightness.light;
       await settle();
       expectSharedGlass(0.15, GlassTier.full);
-      final expandedPlayer = find
-          .ancestor(
-            of: find.byType(MusicPlayerBar),
-            matching: find.byType(FrostedPanel),
-          )
-          .first;
+      final expandedPlayer = find.byKey(const ValueKey('sound-panel'));
+      Future<void> openSound() async {
+        if (expandedPlayer.evaluate().isEmpty) {
+          await tester.tap(find.byTooltip('Громкость звуков'));
+          await settle();
+        }
+        expect(expandedPlayer, findsOneWidget);
+      }
+
+      // С клавиатуры: Enter открывает панель, Escape закрывает.
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byTooltip('Громкость звуков'),
+            matching: find.text('Звук'),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle();
+      expect(expandedPlayer, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(expandedPlayer, findsNothing);
+      await openSound();
       Finder expandedSlider(String label) => find.descendant(
         of: expandedPlayer,
         matching: find.byWidgetPredicate(
@@ -1524,13 +1542,16 @@ void main() {
         find.descendant(of: expandedPlayer, matching: find.text('Клавиатура')),
       );
       await settle();
-      expect(find.text('Звук вашей клавиатуры'), findsOneWidget);
+      expect(find.byType(KeyboardPage), findsOneWidget);
       await tester.runAsync(() async {
         final selected = music.stream.firstWhere(
           (state) => state.library.selectedID == state.library.playingID,
         );
         await tester.tap(
-          find.descendant(of: expandedPlayer, matching: find.text('original')),
+          find.descendant(
+            of: find.byType(MusicPlayerBar),
+            matching: find.text('original'),
+          ),
         );
         await selected.timeout(const Duration(seconds: 5));
         await Future<void>.delayed(Duration.zero);
@@ -1542,6 +1563,9 @@ void main() {
         findsOneWidget,
       );
       expect(repository.library.selectedID, repository.library.playingID);
+      // Нажатие мимо закрыло панель.
+      expect(expandedPlayer, findsNothing);
+      await openSound();
       await tester.tap(
         find.descendant(of: expandedPlayer, matching: find.text('Атмосфера')),
       );
@@ -1628,7 +1652,7 @@ void main() {
           .position;
       for (
         var step = 0;
-        step < 10 &&
+        step < 30 &&
             find.text('Запускать при входе в систему').evaluate().isEmpty;
         step++
       ) {
@@ -1707,6 +1731,7 @@ void main() {
         expect(music.state.playing, isTrue);
         expect(tester.takeException(), isNull);
       }
+      await openSound();
       await tester.tap(find.byTooltip('Убрать плеер в левое меню'));
       await settle();
       expect(find.byType(CompactPlayer), findsOneWidget);
@@ -1749,7 +1774,7 @@ void main() {
         ),
       );
       await settle();
-      expect(find.text('Звук вашей клавиатуры'), findsOneWidget);
+      expect(find.byType(KeyboardPage), findsOneWidget);
       expect(music.state.playing, isTrue);
       await tester.tap(
         find.descendant(
@@ -1794,6 +1819,52 @@ void main() {
           expect(tester.getTopLeft(compactSlider(entry.key)), entry.value);
         }
       }
+      // У каждого раздела настроек своя прокрутка.
+      Future<void> openPage(String section) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(WorkspaceSidebar),
+            matching: find.widgetWithText(ListTile, section),
+          ),
+        );
+        await settle();
+      }
+
+      final viewport = tester.view.physicalSize;
+      tester.view.physicalSize = Size(viewport.width, 560);
+      await openPage('Настройки');
+      final sections = find.byKey(const PageStorageKey('settings-sections'));
+      final titles = tester
+          .widgetList<Text>(
+            find.descendant(of: sections, matching: find.byType(Text)),
+          )
+          .map((text) => text.data!)
+          .toList();
+      var scrolled = 0.0;
+      for (final title in titles) {
+        await tester.tap(
+          find.descendant(of: sections, matching: find.text(title)),
+        );
+        await settle();
+        final scroll = tester
+            .state<ScrollableState>(
+              find
+                  .descendant(
+                    of: find.byKey(PageStorageKey(title)),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position;
+        expect(scroll.pixels, 0, reason: title);
+        scroll.jumpTo(scroll.maxScrollExtent);
+        scrolled += scroll.pixels;
+        await settle();
+      }
+      expect(scrolled, greaterThan(0));
+      tester.view.physicalSize = viewport;
+      await settle();
+      await openPage('Атмосфера');
       final position = compactSlider('Позиция');
       await tester.runAsync(() async {
         final moved = music.stream.firstWhere((state) => state.position > 0);
@@ -1883,10 +1954,11 @@ void main() {
       await tester.tap(find.byTooltip('Развернуть плеер'));
       await settle();
       expect(find.byType(CompactPlayer), findsNothing);
-      expect(find.byTooltip('Убрать плеер в левое меню'), findsOneWidget);
+      expect(find.byTooltip('Громкость звуков'), findsOneWidget);
       expect(music.state.playing, isTrue);
       tester.view.physicalSize = const Size(560, 680);
       await settle();
+      await openSound();
       await tester.runAsync(() async {
         final paused = atmosphere.stream.firstWhere((state) => state.paused);
         await tester.tap(find.text('Пауза всех звуков'));
@@ -1906,17 +1978,13 @@ void main() {
       expect(find.byType(NavigationBar), findsOneWidget);
       expect(tester.takeException(), isNull);
       final content = find.byKey(const ValueKey('workspace-content'));
-      final player = find
-          .ancestor(
-            of: find.byType(MusicPlayerBar),
-            matching: find.byType(FrostedPanel),
-          )
-          .first;
+      final player = find.byType(MusicPlayerBar);
       final page = find.byType(AtmospherePage);
       expect(tester.getBottomRight(page).dy, tester.getBottomRight(content).dy);
+      // Плеер под страницей и ничего на ней не закрывает.
       expect(
         tester.getTopLeft(player).dy,
-        lessThan(tester.getBottomRight(page).dy),
+        greaterThanOrEqualTo(tester.getBottomRight(page).dy),
       );
       final footer = find.text(
         'Звуки работают без интернета. Набор запоминает и клавиатуру с её громкостью.',
@@ -1938,6 +2006,7 @@ void main() {
       final master = atmosphere.state.master;
       expect(find.byTooltip('Случайный порядок'), findsOneWidget);
       expect(find.byTooltip('Повтор выключен'), findsOneWidget);
+      await openSound();
       expect(
         find.byWidgetPredicate(
           (widget) =>
@@ -1958,7 +2027,7 @@ void main() {
       await tester.tap(
         find.descendant(
           of: find.byType(NavigationBar),
-          matching: find.text('Таймеры'),
+          matching: find.text('Фокус'),
         ),
       );
       await settle();

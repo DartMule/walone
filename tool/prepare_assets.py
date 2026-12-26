@@ -41,7 +41,7 @@ for name, title, detail, author in descriptions:
 (assets / 'catalog.json').write_text(json.dumps(catalog, ensure_ascii=False, indent=2) + '\n')
 licenses = assets / 'licenses'
 licenses.mkdir(exist_ok=True)
-for filename in ['SOURCES.md', 'extra-keyboards.json', 'Mechvibes-LICENSE.txt', 'KeyboardSounds-LICENSE.txt', 'Bucklespring-LICENSE.txt', 'CC0-1.0.txt', 'CC-BY-3.0.txt', 'CC-BY-4.0.txt']:
+for filename in ['SOURCES.md', 'extra-keyboards.json', 'Mechvibes-LICENSE.txt', 'KeyboardSounds-LICENSE.txt', 'Bucklespring-LICENSE.txt', 'CC0-1.0.txt', 'CC-BY-3.0.txt', 'CC-BY-4.0.txt', 'Unbounded-OFL.txt']:
     shutil.copyfile(SOURCE / filename, licenses / filename)
 # Flutter включает только явно перечисленные подпапки ресурсов.
 pubspec = APP / 'pubspec.yaml'

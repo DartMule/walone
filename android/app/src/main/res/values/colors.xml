@@ -1,0 +1,9 @@
+<resources>
+    <color name="icon_background">#DDD5C5</color>
+    <color name="widget_back">#F4F0E6</color>
+    <color name="widget_text">#241F1C</color>
+    <color name="widget_muted">#5F564E</color>
+    <color name="widget_button">#E2DBCB</color>
+    <color name="widget_key">#FFFDF7</color>
+    <color name="widget_key_ink">#3A3330</color>
+</resources>

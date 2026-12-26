@@ -13,6 +13,19 @@ const ambientTitles = <String, String>{
   'brown': 'Коричневый шум',
 };
 
+const ambientTitlesEn = <String, String>{
+  'rain': 'Rain',
+  'ocean': 'Ocean',
+  'train': 'Train',
+  'cafe': 'Café',
+  'wind': 'Wind',
+  'birds': 'Birds',
+  'seagulls': 'Seagulls',
+  'white': 'White noise',
+  'pink': 'Pink noise',
+  'brown': 'Brown noise',
+};
+
 class SoundLayer {
   const SoundLayer({this.enabled = false, this.volume = 0.35});
   final bool enabled;

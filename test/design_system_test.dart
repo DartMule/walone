@@ -79,7 +79,7 @@ void main() {
         'Моя музыка',
         'Клавиатура',
         'Настройки',
-        'Таймеры',
+        'Фокус',
         'Статистика',
       ]) {
         final tile = find.widgetWithText(ListTile, label);
@@ -130,7 +130,7 @@ void main() {
       );
       await tester.pumpAndSettle();
       const labels = [
-        'Таймеры',
+        'Фокус',
         'Статистика',
         'Атмосфера',
         'Моя музыка',

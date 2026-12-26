@@ -16,6 +16,9 @@ abstract final class WaloneDesign {
   static const motion = Duration(milliseconds: 200);
   static const blue = Color(0xFF007AFF);
 
+  /// Только цифры и двоеточие.
+  static const digits = 'Unbounded';
+
   /// Цвета клавиши и волны с иконки приложения.
   static const keyFace = Color(0xFFEBE6DA);
   static const keyEdge = Color(0xFFBDB6A6);
@@ -115,6 +118,17 @@ abstract final class WaloneDesign {
       colorScheme: scheme,
       fontFamily: font,
       visualDensity: VisualDensity.compact,
+      adaptations: const [_SwitchColors()],
+      switchTheme: SwitchThemeData(
+        trackColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? scheme.primary : null,
+        ),
+        thumbColor: WidgetStateProperty.resolveWith(
+          (states) =>
+              states.contains(WidgetState.selected) ? scheme.onPrimary : null,
+        ),
+      ),
     );
     final text = base.textTheme
         .copyWith(
@@ -249,7 +263,7 @@ abstract final class WaloneDesign {
           side: const WidgetStatePropertyAll(BorderSide.none),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? scheme.surface
+                ? (dark ? scheme.primaryContainer : scheme.surface)
                 : scheme.surfaceContainer,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
@@ -329,7 +343,7 @@ abstract final class WaloneDesign {
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: scheme.surface.withValues(alpha: 0.98),
+        color: scheme.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 10,
         shadowColor: Colors.black.withValues(alpha: dark ? 0.30 : 0.16),
@@ -353,6 +367,14 @@ abstract final class WaloneDesign {
       ),
     );
   }
+}
+
+/// Без этого Switch.adaptive на macOS и iOS остаётся системно-зелёным.
+class _SwitchColors extends Adaptation<SwitchThemeData> {
+  const _SwitchColors();
+  @override
+  SwitchThemeData adapt(ThemeData theme, SwitchThemeData defaultValue) =>
+      defaultValue;
 }
 
 /// Клавиша с иконки приложения.

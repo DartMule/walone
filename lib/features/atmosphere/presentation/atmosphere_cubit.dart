@@ -238,7 +238,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     }
   }
 
-  /// [start] включает и выключенный фон, чтобы звук сразу был слышен.
+  /// [start] включает выключенный фон и снимает паузу: звук сразу слышен.
   Future<void> setLayer(
     String id, {
     bool? enabled,
@@ -258,7 +258,7 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     _publish();
     return _run(() async {
       // В очереди: более ранний toggleBackground не отменит включение.
-      if (start && !_running) {
+      if (start && (!_running || _paused)) {
         _running = true;
         _paused = false;
         _until = null;

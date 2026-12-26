@@ -1,9 +1,11 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/core/widgets.dart';
 import 'package:walone/features/timer/presentation/timer_readout.dart';
-import 'package:walone/workspace.dart';
+import 'package:walone/features/atmosphere/domain/atmosphere.dart';
+import 'package:walone/features/atmosphere/presentation/sound_scene.dart';
 import 'package:walone/features/timer/presentation/timer_cubit.dart';
 import 'package:walone/features/timer/presentation/timer_page.dart';
 
@@ -12,7 +14,7 @@ Finder readout(String value) => find.byWidgetPredicate(
 );
 
 void main() {
-  testWidgets('Таймеры в узком окне: настройки, пауза и смена режима', (
+  testWidgets('Фокус в узком окне: настройки, пауза и смена режима', (
     tester,
   ) async {
     tester.view.physicalSize = const Size(560, 680);
@@ -37,266 +39,110 @@ void main() {
     await tester.tap(find.byTooltip('Запустить'));
     now = now.add(const Duration(seconds: 3));
     await tester.pump(const Duration(seconds: 3));
-    expect(readout('00:25:57'), findsOneWidget);
+    expect(readout('25:57'), findsOneWidget);
     await tester.tap(find.byTooltip('Пауза'));
     await tester.pump();
-    expect(find.text('На паузе'), findsOneWidget);
+    expect(find.text('На паузе: работа, 1 из 2'), findsOneWidget);
     await tester.tap(find.text('Секундомер').first);
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Запустить'));
     now = now.add(const Duration(seconds: 65));
     await tester.pump(const Duration(seconds: 1));
-    expect(readout('00:01:05'), findsOneWidget);
+    expect(readout('01:05'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await timer.close();
   });
 
-  testWidgets(
-    'Движение останавливается на паузе, вне вкладки и при уменьшении движения',
-    (tester) async {
-      var now = DateTime(2026);
-      var reduced = false;
-      var visible = true;
-      late StateSetter update;
-      final timer = TimerCubit(now: () => now);
-      await tester.pumpWidget(
-        BlocProvider.value(
-          value: timer,
-          child: MaterialApp(
-            builder: (_, child) => WaloneGlassHost(child: child!),
-            home: StatefulBuilder(
-              builder: (context, setState) {
-                update = setState;
-                return MediaQuery(
-                  data: MediaQuery.of(context)
-                      .copyWith(disableAnimations: reduced),
-                  child: TickerMode(enabled: visible, child: const TimerPage()),
-                );
-              },
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      double scale() => tester
-          .widget<Transform>(find.byKey(const ValueKey('timer-breath')))
-          .transform
-          .entry(0, 0);
-      timer.toggle();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 16));
-      final initial = scale();
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(scale(), greaterThan(initial));
-      expect(find.byKey(const ValueKey('timer-orbit')), findsOneWidget);
-
-      now = now.add(const Duration(seconds: 1));
-      timer.tick();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 100));
-      final middle = tester
-          .widget<CircularProgressIndicator>(
-            find.byType(CircularProgressIndicator),
-          )
-          .value!;
-      expect(middle, greaterThan(0));
-      expect(middle, lessThan(1 / 1500));
-      timer.toggle();
-      await tester.pumpAndSettle();
-      final paused = scale();
-      await tester.pump(const Duration(seconds: 1));
-      expect(scale(), paused);
-
-      timer.toggle();
-      await tester.pump();
-      timer.skip();
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 300));
-      expect(find.text('Отдых'), findsOneWidget);
-      expect(tester.takeException(), isNull);
-      update(() => reduced = true);
-      await tester.pumpAndSettle();
-      expect(scale(), 1);
-      expect(find.byKey(const ValueKey('timer-orbit')), findsNothing);
-      expect(
-        tester
-            .widgetList<AnimatedSwitcher>(find.byType(AnimatedSwitcher))
-            .every((switcher) => switcher.duration == Duration.zero),
-        isTrue,
-      );
-      await tester.pump(const Duration(seconds: 1));
-      expect(scale(), 1);
-      expect(tester.binding.hasScheduledFrame, isFalse);
-      expect(timer.state.pomodoro.running, isTrue);
-
-      update(() {
-        reduced = false;
-        visible = false;
-      });
-      await tester.pumpAndSettle();
-      expect(scale(), 1);
-      expect(tester.binding.hasScheduledFrame, isFalse);
-      update(() => visible = true);
-      await tester.pump();
-      await tester.pump(const Duration(milliseconds: 16));
-      await tester.pump(const Duration(milliseconds: 600));
-      expect(scale(), greaterThan(1));
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await timer.close();
-    },
-  );
-
-  for (final brightness in Brightness.values) {
-    testWidgets('Цвет этапа совпадает у времени и кольца: ${brightness.name}', (
-      tester,
-    ) async {
-      final timer = TimerCubit(now: () => DateTime(2026));
-      const orange = Color(0xFFFF9F0A);
-      final green = brightness == Brightness.dark
-          ? const Color(0xFF66BB6A)
-          : const Color(0xFF2E7D32);
-      final scheme = ColorScheme.fromSeed(
-        seedColor: orange,
-        brightness: brightness,
-      ).copyWith(primary: orange);
-      await tester.pumpWidget(
-        BlocProvider.value(
-          value: timer,
-          child: MaterialApp(
-            theme: ThemeData(colorScheme: scheme),
-            builder: (_, child) => WaloneGlassHost(child: child!),
-            home: const MediaQuery(
-              data: MediaQueryData(disableAnimations: true),
-              child: TimerPage(),
-            ),
-          ),
-        ),
-      );
-      await tester.pumpAndSettle();
-      void expectColors(String time, Color color) {
-        expect(tester.widget<TimerReadout>(readout(time)).style.color, color);
-        expect(
-          tester
-              .widget<CircularProgressIndicator>(
-                find.byType(CircularProgressIndicator),
-              )
-              .color,
-          color,
-        );
-      }
-
-      expectColors('00:25:00', orange);
-      timer.toggle();
-      timer.skip();
-      await tester.pumpAndSettle();
-      expectColors('00:05:00', green);
-      expect(tester.widget<Text>(find.text('Отдых')).style?.color, green);
-      timer.toggle();
-      await tester.pumpAndSettle();
-      expectColors('00:05:00', green);
-      timer.selectMode(TimerMode.stopwatch);
-      await tester.pumpAndSettle();
-      expect(
-        tester.widget<TimerReadout>(readout('00:00:00')).style.color,
-        scheme.onSurface,
-      );
-      timer.selectMode(TimerMode.pomodoro);
-      timer.skip();
-      await tester.pumpAndSettle();
-      expectColors('00:25:00', orange);
-      expect(tester.takeException(), isNull);
-      await tester.pumpWidget(const SizedBox.shrink());
-      await timer.close();
-    });
-  }
-
-  testWidgets('Цвет плавно и синхронно меняется у кольца, времени и шапки', (
+  testWidgets('Без звука сцена в цвете, пока таймер идёт, лишних кадров нет', (
     tester,
   ) async {
     final timer = TimerCubit(now: () => DateTime(2026));
-    const orange = Color(0xFFFF9F0A);
-    const green = Color(0xFF2E7D32);
-    var reduced = false;
-    late StateSetter update;
     await tester.pumpWidget(
       BlocProvider.value(
         value: timer,
-        child: MaterialApp(
-          theme: ThemeData(
-            colorScheme: ColorScheme.fromSeed(seedColor: orange)
-                .copyWith(primary: orange),
-          ),
-          builder: (context, child) => StatefulBuilder(
-            builder: (context, setState) {
-              update = setState;
-              return MediaQuery(
-                data: MediaQuery.of(context)
-                    .copyWith(disableAnimations: reduced),
-                child: WaloneGlassHost(child: child!),
-              );
-            },
-          ),
-          home: Scaffold(
-            body: Row(
-              children: [
-                WorkspaceSidebar(selected: 0, timer: timer, onSelected: (_) {}),
-                const Expanded(child: TimerPage()),
-              ],
-            ),
-          ),
-        ),
+        child: const MaterialApp(home: TimerPage()),
       ),
     );
     await tester.pumpAndSettle();
+    bool lit() => tester.widget<ScenePanorama>(find.byType(ScenePanorama)).lit;
+    expect(lit(), isFalse);
+    expect(find.byTooltip('Увеличить: Работа, мин'), findsOneWidget);
     timer.toggle();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    await tester.pump(const Duration(milliseconds: 600));
-    Color ringColor() => tester
-        .widget<CircularProgressIndicator>(
-          find.byType(CircularProgressIndicator),
-        )
-        .color!;
-    void expectSynchronized(String time, Color color) {
-      expect(ringColor(), color);
-      final clocks = tester.widgetList<TimerReadout>(readout(time)).toList();
-      expect(clocks, hasLength(2));
-      for (final clock in clocks) {
-        expect(clock.style.color, color);
-      }
-    }
-
-    expectSynchronized('00:25:00', orange);
-    timer.skip();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    await tester.pump(const Duration(milliseconds: 300));
-    final middle = ringColor();
-    expect(middle, isNot(orange));
-    expect(middle, isNot(green));
-    expectSynchronized('00:05:00', middle);
-    await tester.pump(const Duration(milliseconds: 300));
-    expectSynchronized('00:05:00', green);
-
-    timer.skip();
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 16));
-    await tester.pump(const Duration(milliseconds: 300));
-    expect(ringColor(), isNot(green));
-    expect(ringColor(), isNot(orange));
-    expectSynchronized('00:25:00', ringColor());
-    // Уменьшение движения завершает уже начатый цветовой переход сразу.
-    update(() => reduced = true);
     await tester.pumpAndSettle();
-    expectSynchronized('00:25:00', orange);
-    timer.skip();
-    await tester.pumpAndSettle();
-    expectSynchronized('00:05:00', green);
+    expect(lit(), isTrue);
+    // Длительность этапов на ходу не меняется, поэтому настроек нет.
+    expect(find.byTooltip('Увеличить: Работа, мин'), findsNothing);
+    expect(find.text('Работа, 1 из 2'), findsOneWidget);
     expect(tester.binding.hasScheduledFrame, isFalse);
+    timer.skip();
+    await tester.pumpAndSettle();
+    expect(find.text('Отдых, 1 из 2'), findsOneWidget);
+    timer.toggle();
+    await tester.pumpAndSettle();
+    expect(lit(), isFalse);
+    expect(find.text('На паузе: отдых, 1 из 2'), findsOneWidget);
     expect(tester.takeException(), isNull);
     await tester.pumpWidget(const SizedBox.shrink());
     await timer.close();
+  });
+
+  testWidgets('Значки строки состояния светлеют вместе со сценой', (
+    tester,
+  ) async {
+    final timer = TimerCubit(now: () => DateTime(2026));
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: timer,
+        child: const MaterialApp(home: TimerPage(header: SizedBox())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Brightness? icons() => SystemChrome.latestStyle?.statusBarIconBrightness;
+    expect(icons(), Brightness.dark);
+    timer.toggle();
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.light);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await timer.close();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
+
+  testWidgets('Полоса этапов: пройденные полны, будущие пусты', (tester) async {
+    var now = DateTime(2026);
+    final timer = TimerCubit(now: () => now);
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: timer,
+        child: const MaterialApp(home: TimerPage()),
+      ),
+    );
+    timer.toggle();
+    now = now.add(const Duration(minutes: 27, seconds: 30));
+    timer.tick();
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widgetList<LinearProgressIndicator>(
+            find.byType(LinearProgressIndicator),
+          )
+          .map((bar) => bar.value),
+      [1, 0.5, 0, 0],
+    );
+    await tester.pumpWidget(const SizedBox.shrink());
+    await timer.close();
+  });
+
+  test('Текст читается на небе каждой сцены', () {
+    for (final id in ambientTitles.keys) {
+      final light = [
+        ScenePanorama.ink(id).computeLuminance(),
+        ScenePanorama.sky(id).computeLuminance(),
+      ]..sort();
+      expect(
+        (light[1] + 0.05) / (light[0] + 0.05),
+        greaterThan(4.5),
+        reason: id,
+      );
+    }
   });
 }

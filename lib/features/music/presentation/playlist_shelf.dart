@@ -74,7 +74,9 @@ class PlaylistShelf extends StatelessWidget {
     required this.artists,
     required this.query,
     required this.onOpen,
+    this.russian = true,
   });
+  final bool russian;
   final MusicCubit music;
   final MusicState state;
   final bool artists;
@@ -124,7 +126,9 @@ class PlaylistShelf extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.all(24),
           child: Text(
-            !empty
+            !russian
+                ? (empty ? 'Nothing here yet.' : 'Nothing found.')
+                : !empty
                 ? 'Ничего не нашлось. Попробуйте другую часть названия.'
                 : artists
                 ? 'Исполнители появятся вместе с треками. Нажмите «Добавить».'
@@ -200,7 +204,9 @@ class PlaylistShelf extends StatelessWidget {
                           ],
                         ),
                         Text(
-                          trackCount(item.tracks.length),
+                          russian
+                              ? trackCount(item.tracks.length)
+                              : 'Tracks: ${item.tracks.length}',
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: theme.textTheme.bodySmall?.copyWith(

@@ -1,0 +1,10 @@
+<!-- Клавиша с обводкой: помещается в безопасный круг 66 dp любой маски. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp" android:height="108dp"
+    android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#FFB9B1A1" android:pathData="M40,28H68A12,12 0,0 1,80 40V68A12,12 0,0 1,68 80H40A12,12 0,0 1,28 68V40A12,12 0,0 1,40 28Z" />
+    <path android:fillColor="#FFF8F4EA" android:pathData="M40,28H68A12,12 0,0 1,80 40V63A12,12 0,0 1,68 75H40A12,12 0,0 1,28 63V40A12,12 0,0 1,40 28Z" />
+    <path android:strokeColor="#FF3A3330" android:strokeWidth="2.4" android:pathData="M40,28H68A12,12 0,0 1,80 40V68A12,12 0,0 1,68 80H40A12,12 0,0 1,28 68V40A12,12 0,0 1,40 28Z" />
+    <path android:strokeColor="#FF3A3330" android:strokeWidth="4.2" android:strokeLineCap="round"
+        android:pathData="M40.8,49.1v4.8 M47.4,45v13 M54,40.6v21.8 M60.6,45v13 M67.2,49.1v4.8" />
+</vector>

@@ -1,0 +1,5 @@
+<!-- Клавиша с иконки: кромка снизу, грань сверху. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item><shape><solid android:color="#BDB6A6" /><corners android:radius="13dp" /></shape></item>
+    <item android:bottom="4dp"><shape><solid android:color="@color/widget_key" /><corners android:radius="13dp" /></shape></item>
+</layer-list>

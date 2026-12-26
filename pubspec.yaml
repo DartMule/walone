@@ -49,6 +49,11 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    # Только цифры и двоеточие начертания Light: крупное время таймера.
+    - family: Unbounded
+      fonts:
+        - asset: assets/fonts/Unbounded-Digits.ttf
   # BEGIN KEYBOARD ASSETS — генерируется tool/prepare_assets.py
   assets:
     - assets/licenses/

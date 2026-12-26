@@ -165,3 +165,11 @@ key solely from a typing recording.
 `atmosphere/sources.json`. Подготовка: `tool/audio/prepare-atmosphere.py`. Тексты CC BY 3.0, CC BY 4.0
 и CC0 находятся рядом с этим документом. Сгенерированные записи шумов
 переданы авторами Walone в общественное достояние по CC0 1.0.
+
+## Шрифт цифр таймера
+
+`assets/fonts/Unbounded-Digits.ttf` — цифры и двоеточие начертания Light из
+[Unbounded](https://github.com/googlefonts/unbounded), Copyright 2022 The
+Unbounded Project Authors, SIL Open Font License 1.1 (`Unbounded-OFL.txt`).
+Получено из файла Google Fonts: `fonttools varLib.instancer wght=300`, затем
+`pyftsubset --text=0123456789:`.

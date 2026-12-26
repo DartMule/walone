@@ -2,7 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 
-import '../../../core/widgets.dart' show timeLabel;
+import '../../../core/widgets.dart' show SectionCard, timeLabel;
 import '../../music/domain/music.dart';
 import '../../profile/data/profile_store.dart';
 import '../data/pair_invite.dart';
@@ -463,6 +463,231 @@ class StatisticsPanel extends StatelessWidget {
     ),
   };
 
+  Widget _heading(BuildContext context, String title) => Padding(
+    padding: const EdgeInsets.only(top: 20, bottom: 4),
+    child: Text(title, style: Theme.of(context).textTheme.titleMedium),
+  );
+
+  /// Карточка устройства: обмен сверху, адреса и ID спрятаны вниз.
+  Widget _device(BuildContext context, DeviceLink link) {
+    final theme = Theme.of(context);
+    final stats = sync.allowed(link);
+    final host = sync.player != null;
+    final searching = stats || link.music || link.remote && !host;
+    final endpoint = sync.endpoint(link);
+    final muted = theme.textTheme.bodyMedium?.copyWith(
+      color: theme.colorScheme.onSurfaceVariant,
+    );
+    final ready = !sync.busy && endpoint != null;
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Row(
+            children: [
+              const Icon(Icons.devices, size: 32),
+              const SizedBox(width: 16),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(link.peer.name, style: theme.textTheme.titleLarge),
+                    Text(
+                      endpoint != null
+                          ? sync.automatic(link)
+                                ? t('В сети', 'Online')
+                                : t('Адрес задан вручную', 'Manual address')
+                          : searching
+                          ? t(
+                              'Ищем устройство в сети Wi-Fi…',
+                              'Searching for the device on Wi-Fi…',
+                            )
+                          : t('Обмен выключен', 'Sharing is off'),
+                      style: muted,
+                    ),
+                  ],
+                ),
+              ),
+              PopupMenuButton<bool>(
+                enabled: !sync.busy,
+                tooltip: t('Управление доступом', 'Manage access'),
+                onSelected: (revoke) => remove(link.peer, revoke),
+                itemBuilder: (_) => [
+                  PopupMenuItem(
+                    value: false,
+                    child: Text(
+                      t('Забыть на этом устройстве', 'Forget locally'),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: true,
+                    child: Text(t('Отозвать доступ', 'Revoke access')),
+                  ),
+                ],
+              ),
+            ],
+          ),
+          if (link.music || stats) ...[
+            const SizedBox(height: 16),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                if (link.music)
+                  FilledButton.icon(
+                    icon: const Icon(Icons.library_music_outlined),
+                    label: Text(t('Синхронизировать музыку', 'Sync music')),
+                    onPressed: ready
+                        ? () => sync.synchronize(link, library: true)
+                        : null,
+                  ),
+                if (stats)
+                  FilledButton.tonalIcon(
+                    icon: const Icon(Icons.sync),
+                    label: Text(
+                      t('Синхронизировать статистику', 'Sync statistics'),
+                    ),
+                    onPressed: ready ? () => sync.synchronize(link) : null,
+                  ),
+              ],
+            ),
+          ],
+          if (link.music) _playback(context, link),
+          _heading(context, t('Обмен', 'Sharing')),
+          if (!link.music && !stats)
+            Text(
+              t(
+                'Включите нужные данные на обоих устройствах. Запустите синхронизацию на одном из них.',
+                'Enable the same data on both devices, then start sync on either one.',
+              ),
+              style: muted,
+            ),
+          if (sync.music != null)
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(t('Обмен музыкой', 'Share music')),
+              subtitle: link.lastMusicMs == null
+                  ? null
+                  : Text(_last(link.lastMusicMs!)),
+              value: link.music,
+              onChanged: sync.busy
+                  ? null
+                  : (_) => _configure(context, link, library: true),
+            ),
+          if (link.music)
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: Text(
+                t('Отправлять позицию трека', 'Share playback position'),
+              ),
+              value: link.sharePosition,
+              onChanged: sync.busy
+                  ? null
+                  : (value) => _positionAction(context, link, share: value),
+            ),
+          SwitchListTile.adaptive(
+            contentPadding: EdgeInsets.zero,
+            title: Text(t('Обмен статистикой', 'Share statistics')),
+            subtitle: link.lastSyncMs == null
+                ? null
+                : Text(_last(link.lastSyncMs!)),
+            value: stats,
+            onChanged: sync.busy ? null : (_) => _configure(context, link),
+          ),
+          if (stats || link.music) _auto(context, link),
+          _heading(context, t('Пульт', 'Remote')),
+          _remote(context, link),
+          if (link.remote && host) _catalog(context, link),
+          if (link.remote && !host)
+            FilledButton.tonalIcon(
+              icon: const Icon(Icons.settings_remote),
+              label: Text(t('Открыть пульт', 'Open remote')),
+              onPressed: endpoint == null
+                  ? null
+                  : () => Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => RemotePage(
+                          sync: sync,
+                          link: link,
+                          russian: russian,
+                        ),
+                      ),
+                    ),
+            ),
+          const SizedBox(height: 8),
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: EdgeInsets.zero,
+            expandedCrossAxisAlignment: CrossAxisAlignment.start,
+            shape: const Border(),
+            title: Text(t('Подключение', 'Connection')),
+            children: [
+              if (searching)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: Text(
+                    endpoint ??
+                        t('Указать адрес вручную', 'Enter address manually'),
+                  ),
+                  subtitle: endpoint == null
+                      ? Text(
+                          t(
+                            'Откройте Walone на втором устройстве или введите его IPv4.',
+                            'Open Walone on the other device or enter its IPv4 address.',
+                          ),
+                        )
+                      : null,
+                  trailing: const Icon(Icons.edit_outlined),
+                  enabled: !sync.busy,
+                  onTap: () => _configure(
+                    context,
+                    link,
+                    editing: true,
+                    library: link.music,
+                  ),
+                ),
+              Text(
+                "ID ${link.peer.deviceId.substring(0, 12)}… · ${owner.id == link.peer.id ? t('Мой профиль', 'My profile') : t('Другой профиль', 'Different profile')}",
+                style: muted,
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _catalog(BuildContext context, DeviceLink link) =>
+      SwitchListTile.adaptive(
+        contentPadding: EdgeInsets.zero,
+        title: Text(
+          t('Каталог и пресеты на пульте', 'Remote catalog and presets'),
+        ),
+        subtitle: Text(
+          t(
+            'Просмотр очереди и медиатеки, выбор музыки, создание, изменение и удаление пресетов атмосферы.',
+            'Browse the queue and library, play tracks, create, edit and delete atmosphere presets.',
+          ),
+        ),
+        value: link.catalog,
+        onChanged: (enabled) async {
+          try {
+            await sync.permitCatalog(link, enabled);
+          } catch (_) {
+            if (context.mounted) {
+              ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(
+                  content: Text(
+                    t('Не удалось изменить доступ', 'Could not update access'),
+                  ),
+                ),
+              );
+            }
+          }
+        },
+      );
+
   @override
   Widget build(BuildContext context) => ListenableBuilder(
     listenable: sync,
@@ -532,175 +757,10 @@ class StatisticsPanel extends StatelessWidget {
             ),
         ],
         for (final link in sync.links) ...[
-          ListTile(
-            contentPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.devices),
-            title: Text(link.peer.name),
-            subtitle: Text(
-              "${link.peer.deviceId.substring(0, 12)}… · ${owner.id == link.peer.id ? t('Мой профиль', 'My profile') : t('Другой профиль', 'Different profile')}",
-            ),
-            trailing: PopupMenuButton<bool>(
-              enabled: !sync.busy,
-              tooltip: t('Управление доступом', 'Manage access'),
-              onSelected: (revoke) => remove(link.peer, revoke),
-              itemBuilder: (_) => [
-                PopupMenuItem(
-                  value: false,
-                  child: Text(t('Забыть на этом устройстве', 'Forget locally')),
-                ),
-                PopupMenuItem(
-                  value: true,
-                  child: Text(t('Отозвать доступ', 'Revoke access')),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            t(
-              'Включите нужные данные на обоих устройствах. Запустите синхронизацию на одном из них.',
-              'Enable the same data on both devices, then start sync on either one.',
-            ),
-            style: Theme.of(context).textTheme.bodyMedium,
-          ),
-          SwitchListTile.adaptive(
-            contentPadding: EdgeInsets.zero,
-            title: Text(t('Обмен статистикой', 'Share statistics')),
-            value: sync.allowed(link),
-            onChanged: sync.busy ? null : (_) => _configure(context, link),
-          ),
-          if (sync.music != null)
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: Text(t('Обмен музыкой', 'Share music')),
-              value: link.music,
-              onChanged: sync.busy
-                  ? null
-                  : (_) => _configure(context, link, library: true),
-            ),
-          if (sync.allowed(link) ||
-              link.music ||
-              link.remote && sync.player == null) ...[
-            if (sync.endpoint(link) == null)
-              Text(
-                t(
-                  'Ищем устройство в сети Wi-Fi…',
-                  'Searching for the device on Wi-Fi…',
-                ),
-              ),
-            if (link.music) ...[
-              FilledButton.tonalIcon(
-                icon: const Icon(Icons.library_music_outlined),
-                label: Text(t('Синхронизировать музыку', 'Sync music')),
-                onPressed: sync.busy || sync.endpoint(link) == null
-                    ? null
-                    : () => sync.synchronize(link, library: true),
-              ),
-            ],
-            if (sync.allowed(link))
-              FilledButton.tonalIcon(
-                icon: const Icon(Icons.sync),
-                label: Text(
-                  t('Синхронизировать статистику', 'Sync statistics'),
-                ),
-                onPressed: sync.busy || sync.endpoint(link) == null
-                    ? null
-                    : () => sync.synchronize(link),
-              ),
-            if (sync.allowed(link) || link.music) _auto(context, link),
-            ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                sync.automatic(link)
-                    ? "${t('Найдено в сети', 'Discovered')} · ${sync.endpoint(link)}"
-                    : sync.endpoint(link) ??
-                          t('Указать адрес вручную', 'Enter address manually'),
-              ),
-              subtitle: sync.endpoint(link) == null
-                  ? Text(
-                      t(
-                        'Откройте Walone на втором устройстве или введите его IPv4.',
-                        'Open Walone on the other device or enter its IPv4 address.',
-                      ),
-                    )
-                  : link.lastSyncMs == null
-                  ? null
-                  : Text(
-                      "${t('Статистика', 'Statistics')} · ${_last(link.lastSyncMs!)}",
-                    ),
-              trailing: const Icon(Icons.edit_outlined),
-              enabled: !sync.busy,
-              onTap: () =>
-                  _configure(context, link, editing: true, library: link.music),
-            ),
-            if (link.music) ...[
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: Text(
-                  t('Отправлять позицию трека', 'Share playback position'),
-                ),
-                value: link.sharePosition,
-                onChanged: sync.busy
-                    ? null
-                    : (value) => _positionAction(context, link, share: value),
-              ),
-              _playback(context, link),
-              if (link.lastMusicMs != null)
-                Text("${t('Музыка', 'Music')} · ${_last(link.lastMusicMs!)}"),
-            ],
-          ],
-          const Divider(),
-          _remote(context, link),
-          if (link.remote && sync.player != null)
-            SwitchListTile.adaptive(
-              contentPadding: EdgeInsets.zero,
-              title: Text(
-                t('Каталог и пресеты на пульте', 'Remote catalog and presets'),
-              ),
-              subtitle: Text(
-                t(
-                  'Просмотр очереди и медиатеки, выбор музыки, создание, изменение и удаление пресетов атмосферы.',
-                  'Browse the queue and library, play tracks, create, edit and delete atmosphere presets.',
-                ),
-              ),
-              value: link.catalog,
-              onChanged: (enabled) async {
-                try {
-                  await sync.permitCatalog(link, enabled);
-                } catch (_) {
-                  if (context.mounted) {
-                    ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(
-                        content: Text(
-                          t(
-                            'Не удалось изменить доступ',
-                            'Could not update access',
-                          ),
-                        ),
-                      ),
-                    );
-                  }
-                }
-              },
-            ),
-          if (link.remote && sync.player == null)
-            OutlinedButton.icon(
-              icon: const Icon(Icons.settings_remote),
-              label: Text(t('Открыть пульт', 'Open remote')),
-              onPressed: sync.endpoint(link) == null
-                  ? null
-                  : () => Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => RemotePage(
-                          sync: sync,
-                          link: link,
-                          russian: russian,
-                        ),
-                      ),
-                    ),
-            ),
-          const Divider(),
+          const SizedBox(height: 16),
+          _device(context, link),
         ],
+        const SizedBox(height: 16),
         if (sync.interfaces.isNotEmpty)
           SelectableText(
             "${t('Мой IPv4', 'My IPv4')} · ${sync.interfaces.join(', ')}",

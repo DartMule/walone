@@ -30,6 +30,20 @@ class _AndroidTimerControlsState extends State<AndroidTimerControls> {
     super.dispose();
   }
 
+  /// Диалог, а не полоска внизу: её закрыл бы лист с этими настройками.
+  void _show(String message) => showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      content: Text(message),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('OK'),
+        ),
+      ],
+    ),
+  );
+
   Future<void> _invoke(String method, [bool? enabled]) async {
     if (_busy) return;
     setState(() => _busy = true);
@@ -43,8 +57,7 @@ class _AndroidTimerControlsState extends State<AndroidTimerControls> {
                 'Откройте редактирование быстрых настроек Android и добавьте «Таймер Walone».',
                 'Edit Android Quick Settings and add Walone timer.',
               );
-        ScaffoldMessenger.of(context)
-            .showSnackBar(SnackBar(content: Text(message)));
+        _show(message);
       } else if (method != 'settings') {
         _state = result;
       }
@@ -52,15 +65,8 @@ class _AndroidTimerControlsState extends State<AndroidTimerControls> {
       _state = null;
     } on PlatformException {
       if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              t(
-                'Системное управление недоступно',
-                'System controls unavailable',
-              ),
-            ),
-          ),
+        _show(
+          t('Системное управление недоступно', 'System controls unavailable'),
         );
       }
     } finally {

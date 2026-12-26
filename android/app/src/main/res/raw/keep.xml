@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Эти значки audio_service ищет по имени, и сжатие релиза их не видит. -->
+<resources xmlns:tools="http://schemas.android.com/tools"
+    tools:keep="@drawable/ic_playback,@drawable/audio_service_*" />

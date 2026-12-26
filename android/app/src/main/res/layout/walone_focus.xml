@@ -1,48 +1,50 @@
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:baselineAligned="false"
     android:id="@+id/focus_root" android:layout_width="match_parent"
-    android:layout_height="match_parent" android:paddingHorizontal="10dp"
+    android:layout_height="match_parent" android:paddingHorizontal="14dp"
     android:gravity="center_vertical" android:orientation="horizontal"
     android:background="@drawable/widget_background">
     <LinearLayout android:layout_width="0dp" android:layout_weight="1"
         android:layout_height="wrap_content" android:orientation="vertical">
         <TextView android:layout_width="match_parent" android:layout_height="wrap_content"
-            android:text="@string/focus_goal" android:textColor="#87F0CC"
+            android:text="@string/focus_goal" android:textColor="@color/widget_muted"
             android:textSize="12sp" android:textStyle="bold" />
         <TextView android:id="@+id/focus_minutes" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:textColor="#FFFFFF"
+            android:layout_height="wrap_content" android:textColor="@color/widget_text"
             android:singleLine="true" android:autoSizeTextType="uniform"
             android:autoSizeMinTextSize="10sp" android:autoSizeMaxTextSize="16sp"
             android:textStyle="bold" android:layout_marginTop="5dp" />
         <ProgressBar android:id="@+id/focus_bar" style="?android:attr/progressBarStyleHorizontal"
             android:layout_width="match_parent" android:layout_height="12dp"
-            android:progressTint="#87F0CC" android:progressBackgroundTint="#44FFFFFF" />
+            android:progressTint="@color/widget_text" android:progressBackgroundTint="@color/widget_button" />
         <TextView android:id="@+id/focus_left" android:layout_width="match_parent"
-            android:layout_height="wrap_content" android:textColor="#FFFFFF"
+            android:layout_height="wrap_content" android:textColor="@color/widget_text"
             android:textSize="12sp" android:layout_marginTop="4dp" />
     </LinearLayout>
     <LinearLayout android:layout_width="126dp" android:layout_height="wrap_content"
         android:gravity="center" android:orientation="vertical">
         <TextView android:id="@+id/focus_phase" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:textColor="#87F0CC"
+            android:layout_height="wrap_content" android:textColor="@color/widget_muted"
             android:textSize="13sp" android:textStyle="bold" />
         <Chronometer android:id="@+id/focus_clock" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:textSize="22sp"
-            android:textColor="#FFFFFF" android:textStyle="bold" />
+            android:layout_height="wrap_content" android:textSize="28sp" android:visibility="gone"
+            android:textColor="@color/widget_text" android:textStyle="bold" />
         <TextView android:id="@+id/focus_time" android:layout_width="wrap_content"
-            android:layout_height="wrap_content" android:textSize="22sp"
-            android:textColor="#FFFFFF" android:textStyle="bold" />
-        <LinearLayout android:layout_width="match_parent" android:layout_height="44dp"
+            android:layout_height="wrap_content" android:text="@string/widget_default_time" android:textSize="28sp"
+            android:textColor="@color/widget_text" android:textStyle="bold" />
+        <LinearLayout android:layout_width="match_parent" android:layout_height="46dp" android:layout_marginTop="2dp"
             android:gravity="center" android:orientation="horizontal">
-            <TextView android:id="@+id/focus_reset" android:layout_width="41dp"
-                android:layout_height="match_parent" android:text="@string/widget_reset_symbol" android:textColor="#FFFFFF"
-                android:textSize="24sp" android:gravity="center" android:contentDescription="@string/focus_reset" />
+            <ImageButton android:id="@+id/focus_reset" android:layout_width="41dp"
+                android:layout_height="match_parent" android:background="@android:color/transparent"
+                android:src="@drawable/widget_reset" android:tint="@color/widget_text"
+                android:contentDescription="@string/focus_reset" />
             <ImageButton android:id="@+id/focus_toggle" android:layout_width="44dp"
-                android:layout_height="match_parent" android:background="@drawable/favorite_button"
-                android:src="@android:drawable/ic_media_play" android:contentDescription="@string/widget_start" />
+                android:layout_height="match_parent" android:background="@drawable/widget_key"
+                android:paddingBottom="4dp" android:src="@drawable/widget_play"
+                android:tint="@color/widget_key_ink" android:contentDescription="@string/widget_start" />
             <ImageButton android:id="@+id/focus_skip" android:layout_width="41dp"
                 android:layout_height="match_parent" android:background="@android:color/transparent"
-                android:src="@android:drawable/ic_media_next" android:contentDescription="@string/focus_skip" />
+                android:src="@drawable/widget_next" android:tint="@color/widget_text" android:contentDescription="@string/focus_skip" />
         </LinearLayout>
     </LinearLayout>
 </LinearLayout>
