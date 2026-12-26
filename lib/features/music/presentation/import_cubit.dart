@@ -1107,11 +1107,6 @@ class ImportCubit extends Cubit<ImportState> {
   /// и ключ той же песни в этом сервисе.
   final claims = <String, Map<String, String> Function()>{};
 
-  /// Уже слитые копии каждого сервиса: ID песни, её исходное написание
-  /// и трек Walone.
-  final variants =
-      <String, List<MapEntry<String, Map<String, dynamic>>> Function()>{};
-
   /// Ищет в медиатеке песню сервиса [source]: по ключу, затем по данным.
   /// Копии внутри одной партии находятся по [batch], куда её складывают.
   Future<MusicTrack? Function(Map<String, dynamic>)> songFinder(
@@ -1137,37 +1132,30 @@ class ImportCubit extends Cubit<ImportState> {
     var indexed = 0;
     // Копия должна совпасть со всеми, кто уже слился с тем же треком: песня
     // без пометки подходит и к «from A», и к «from B».
-    // Прежние обновления тоже считаются, поэтому партии ничего не меняют.
-    Recording recordingOf(Map<String, dynamic> song) => (
-      title: '${song['name']}',
-      artists: metadataArtistNames(song),
-      duration: (song['duration'] as num).toDouble(),
-    );
+    // Прежние импорты тоже считаются, поэтому партии ничего не меняют.
     final merged = <String, Map<String, Recording>>{};
-    for (final MapEntry(key: service, value: list) in variants.entries) {
-      for (final MapEntry(key: id, value: song) in list()) {
-        (merged['${song['track']}'] ??= {})['$service:$id'] = recordingOf(song);
-      }
-    }
     MusicTrack? same(String key, Map<String, dynamic> song) {
-      final recording = recordingOf(song);
+      final recording = _recording(song);
       final found = titles[recordingTitle(recording.title, recording.artists)]
           ?.where(
             (t) =>
                 sameRecording(
-                  (title: t.title, artists: t.artists, duration: t.duration),
+                  recordingOf(t),
                   recording,
                   sameService: t.sourceIDs.any(
                     (key) => key.contains('$source:'),
                   ),
                 ) &&
-                (merged[t.id] ?? const {}).entries.every(
-                  (other) =>
-                      other.key == key ||
+                {
+                  ...music.repository.copies.of(t.id),
+                  ...?merged[t.id],
+                }.entries.every(
+                  (copy) =>
+                      copy.key == key ||
                       sameRecording(
-                        other.value,
+                        copy.value,
                         recording,
-                        sameService: other.key.startsWith('$source:'),
+                        sameService: copy.key.startsWith('$source:'),
                       ),
                 ),
           )
@@ -1184,6 +1172,30 @@ class ImportCubit extends Cubit<ImportState> {
       // Уже скачанный файл лучше онлайн-копии той же записи.
       return known[key] ?? known['online:$key'] ?? same(key, song);
     };
+  }
+
+  static Recording _recording(Map<String, dynamic> song) => (
+    title: '${song['name']}',
+    artists: metadataArtistNames(song),
+    duration: (song['duration'] as num).toDouble(),
+  );
+
+  /// Запоминает песни сервиса [source], которые [find] узнал в чужом треке.
+  Future<void> rememberCopies(
+    String source,
+    Iterable<Map<String, dynamic>> songs,
+    MusicTrack? Function(Map<String, dynamic>) find,
+  ) {
+    final copies = <String, Map<String, Recording>>{};
+    for (final song in songs) {
+      final key = '$source:${song['song_id']}';
+      if (find(song) case final track?
+          when !track.sourceIDs.contains(key) &&
+              !track.sourceIDs.contains('online:$key')) {
+        (copies[track.id] ??= {})[key] = _recording(song);
+      }
+    }
+    return music.repository.copies.add(copies);
   }
 
   /// Возвращает число новых для медиатеки треков.
@@ -1221,6 +1233,7 @@ class ImportCubit extends Cubit<ImportState> {
       onTop: onTop,
       background: background,
     );
+    await rememberCopies(source, songs, find);
     return tracks.map((t) => t.id).toSet().difference(before).length;
   }
 

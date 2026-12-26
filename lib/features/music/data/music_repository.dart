@@ -10,6 +10,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/audio.dart';
 import '../domain/library_replica.dart';
 import '../domain/music.dart';
+import 'merged_copies.dart';
 import 'music_archive.dart';
 import 'music_database.dart';
 import 'online_audio.dart';
@@ -26,6 +27,9 @@ class MusicRepository {
   late final covers = TrackCovers(
     Directory(p.join(directory.parent.path, 'CoverCache')),
     () => library,
+  );
+  late final copies = MergedCopies(
+    File(p.join(directory.parent.path, 'MergedCopies.json')),
   );
   MusicDatabase? _database;
   Future<void>? _initialization;
@@ -44,6 +48,11 @@ class MusicRepository {
     await cleanTrash();
     await PartialAudio(directory).prune();
     await PartialAudio.playlists(directory).prune();
+    try {
+      await copies.load({for (final track in library.tracks) track.id});
+    } catch (_) {
+      // Без этой памяти возможна лишняя склейка, но медиатека цела.
+    }
     try {
       await online.loadSettings();
     } catch (_) {

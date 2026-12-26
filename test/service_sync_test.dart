@@ -99,6 +99,9 @@ class FakeVkLibrary extends VkLibrary {
   /// «Моя музыка» каждого аккаунта; без него отдаются общие песни ниже.
   List<Map<String, dynamic>>? mine;
 
+  /// VK не отдаёт «Мою музыку».
+  bool closed = false;
+
   @override
   Future<void> start({bool login = false}) async {}
   @override
@@ -114,6 +117,7 @@ class FakeVkLibrary extends VkLibrary {
   Future<List<Map<String, dynamic>>> tracks(String uri) async {
     if (uri.contains('1_5')) throw ListUnavailable('нет доступа');
     await gate?.future;
+    if (closed && uri == likedURI) throw ListUnavailable('нет доступа');
     if (mine case final songs? when uri == likedURI) return songs;
     return [
       {
@@ -212,6 +216,9 @@ void main() {
     });
     Future<void> restart() async {
       await sync.close();
+      await music.repository.copies.load({
+        for (final track in library().tracks) track.id,
+      });
       sync = create();
       await sync.initialize();
     }
@@ -223,6 +230,22 @@ void main() {
       spotify.content[liked] = ['a', 'b', 'c'];
       await sync.sync();
       expect(names(), ['Theme', 'Theme (from B)']);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('в разных плейлистах одного CSV', () async {
+      final csv = File(p.join(root.path, 'list.csv'));
+      String row(String id, String name, String list) =>
+          'spotify:track:${id * 22},$name,Автор,200000,$list\n';
+      await csv.writeAsString(
+        'Track URI,Track Name,Artist Name(s),Track Duration (ms),Playlist\n'
+        '${row('a', 'Theme', 'Первый')}${row('b', 'Theme (from A)', 'Первый')}'
+        '${row('c', 'Theme (from B)', 'Второй')}',
+      );
+      await importer.importTrackList(csv.path);
+      expect(importer.state.error, isNull);
+      expect(names(), ['Theme', 'Theme (from B)']);
+      expect(await music.findDuplicates(), isEmpty);
     });
 
     test('в другом плейлисте после перезапуска', () async {
@@ -244,18 +267,10 @@ void main() {
       expect(names(), ['Theme', 'Theme (from B)']);
     });
 
-    test('история прежней версии без вариантов', () async {
+    test('медиатека прежней версии без памяти о копиях', () async {
       spotify.content[liked] = ['a', 'b'];
       await sync.connect();
-      await sync.close();
-      final file = File(p.join(root.path, 'spotify.json'));
-      final row = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
-      for (final list in row['lists'] as List<dynamic>) {
-        expect((list as Map<String, dynamic>).remove('variants'), isNotNull);
-      }
-      await file.writeAsString(jsonEncode(row));
-      sync = create();
-      await sync.initialize();
+      await music.repository.copies.load({});
       spotify.content[liked] = ['a', 'b', 'c'];
       await sync.sync();
       expect(names(), ['Theme', 'Theme (from B)']);
@@ -626,6 +641,30 @@ setTimeout(() => {
       expect(library().tracks, isEmpty);
     });
 
+    test('после удаления VK его копия помнит, с чем слита', () async {
+      web.mine = [
+        {'id': '1_1', 'name': 'Theme', 'artist': 'Автор', 'duration': 200},
+      ];
+      await vk.connect();
+      spotify
+        ..names.addAll({'b': 'Theme (from A)', 'c': 'Theme (from B)'})
+        ..content[liked] = ['b'];
+      await sync.connect();
+      expect(
+        library().tracks.where((t) => t.title.startsWith('Theme')),
+        hasLength(1),
+      );
+      await vk.removeAll();
+      spotify.content[liked] = ['b', 'c'];
+      await sync.sync();
+      expect(sync.state.error, isNull);
+      expect(library().tracks.map((t) => t.title).toSet(), {
+        'Theme',
+        'Theme (from B)',
+      });
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
     test('после объединения дублей удаление VK не трогает Spotify', () async {
       await sync.connect();
       final song = library().tracks.firstWhere((t) => t.title == 'Песня a');
@@ -781,6 +820,35 @@ setTimeout(() => {
       await vk.signOut();
       await account('4', [song('4_1', 'v')]);
       expect(titles('vk:playlist:4_all'), ['v']);
+    });
+
+    test('владелец VK известен, даже если его музыку не отдали', () async {
+      web
+        ..owner = '1'
+        ..closed = true;
+      await vk.connect();
+      await vk.setEnabled(web.likedURI, false);
+      await vk.signOut();
+      await vk.close();
+      vk = VkSync(
+        importer,
+        web,
+        JsonStore(File(p.join(root.path, 'vk.json'))),
+        web,
+      );
+      await vk.initialize();
+      web
+        ..owner = '2'
+        ..closed = false
+        ..mine = [
+          {'id': '2_1', 'name': 'Песня z', 'artist': 'Автор', 'duration': 100},
+        ];
+      await vk.connect();
+      expect(titles('vk:playlist:2_all'), ['z']);
+      expect(
+        vk.state.lists.firstWhere((l) => l.uri == web.likedURI).enabled,
+        isTrue,
+      );
     });
 
     test('замена записи не отбирает песню у VK', () async {

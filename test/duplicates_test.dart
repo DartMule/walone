@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:walone/features/music/data/merged_copies.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/domain/import.dart';
 import 'package:walone/features/music/domain/music.dart';
@@ -26,6 +27,27 @@ bool same(
 );
 
 void main() {
+  test(
+    'Память о копиях складывается, когда трек получает занятый ID',
+    () async {
+      final root = await Directory.systemTemp.createTemp('walone-copies-');
+      addTearDown(() => root.delete(recursive: true));
+      final file = File(p.join(root.path, 'copies.json'));
+      Recording song(String title) =>
+          (title: title, artists: ['Автор'], duration: 200);
+      final copies = MergedCopies(file);
+      await copies.add({
+        'old': {'vk:1': song('Theme (from A)')},
+        'new': {'spotify:2': song('Theme')},
+      });
+      await copies.move({'old': 'new'});
+      final saved = MergedCopies(file);
+      await saved.load({'new'});
+      expect(saved.of('new').keys, unorderedEquals(['vk:1', 'spotify:2']));
+      expect(saved.of('old'), isEmpty);
+    },
+  );
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('Приписки не разделяют одну запись', () {

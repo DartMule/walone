@@ -428,6 +428,9 @@ class MusicCubit extends Cubit<MusicState> {
       ),
       replaced: next.keys.toSet(),
     );
+    await repository.copies.move({
+      for (final MapEntry(:key, :value) in next.entries) key: value.id,
+    });
     for (final track in library.tracks) {
       if (next[track.id] case final other?) {
         await repository.online.moveChoice(track.id, other.id);
@@ -440,6 +443,7 @@ class MusicCubit extends Cubit<MusicState> {
     final pairs = duplicateTracks(
       repository.library.tracks,
       lost: await repository.lostFiles(),
+      copies: repository.copies.of,
     );
     // Подобранную вручную запись молча не выбрасываем.
     return pairs.where((p) => !repository.online.hasChoice(p.drop)).toList();
@@ -504,6 +508,7 @@ class MusicCubit extends Cubit<MusicState> {
       repository.online.cancel(pair.drop.id);
       await repository.online.remove(pair.drop);
     }
+    await repository.copies.merge(valid);
     for (final listener in onMerged) {
       await listener(valid);
     }
@@ -603,6 +608,14 @@ class MusicCubit extends Cubit<MusicState> {
         replaced: {id, ?removed?.id},
       );
       if (removed != null) {
+        // Подобранная вручную запись может быть и другой песней.
+        if (sameRecording(
+          recordingOf(result),
+          recordingOf(removed),
+          sameService: false,
+        )) {
+          await repository.copies.merge([(keep: result, drop: removed)]);
+        }
         for (final listener in onMerged) {
           await listener([(keep: result, drop: removed)]);
         }
