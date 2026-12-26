@@ -424,6 +424,28 @@ void main() {
       });
     }
 
+    test('Смена только источника звука не стирает память о копиях', () async {
+      const artists = ['Автор', 'Гость'];
+      await add([
+        {...song('a', 'Theme'), 'artists': artists},
+      ]);
+      await add([song('1_1', 'Theme (from A)')], service: 'VK');
+      expect(titles(), ['Theme']);
+      await music.replaceOnline(
+        library().tracks.single.id,
+        MusicTrack.online(
+          key: 'youtube:x',
+          title: 'Theme',
+          artists: artists,
+          duration: 200,
+        ),
+      );
+      await add([
+        {...song('b', 'Theme (from B)'), 'artists': artists},
+      ]);
+      expect(titles(), ['Theme', 'Theme (from B)']);
+    });
+
     test('Память уходит вместе с удалённым треком', () async {
       await add([song('a', 'Theme'), song('b', 'Theme (from A)')]);
       final track = library().tracks.single;

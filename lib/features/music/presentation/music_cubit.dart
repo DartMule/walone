@@ -605,7 +605,12 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
-      await repository.copies.retain(id, recordingOf(result));
+      // Если сменился только источник звука, песня и её копии прежние.
+      if (result.title != old.title ||
+          result.duration != old.duration ||
+          !listEquals(result.artists, old.artists)) {
+        await repository.copies.retain(id, recordingOf(result));
+      }
       if (removed != null) {
         // Подобранная вручную запись может быть и другой песней.
         if (sameRecording(
