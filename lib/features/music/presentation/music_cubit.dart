@@ -458,13 +458,11 @@ class MusicCubit extends Cubit<MusicState> {
     if (_importing) throw StateError('Дождитесь окончания импорта');
     final library = repository.library;
     // Пока открыт диалог, медиатека могла измениться: убираем только то, что
-    // и сейчас дубль той же записи.
-    final current = {
-      for (final (:keep, :drop) in await findDuplicates()) (keep.id, drop.id),
-    };
+    // и сейчас дубль той же записи, и берём нынешние названия.
+    final confirmed = {for (final (:keep, :drop) in pairs) (keep.id, drop.id)};
     final valid = [
-      for (final pair in pairs)
-        if (current.contains((pair.keep.id, pair.drop.id))) pair,
+      for (final pair in await findDuplicates())
+        if (confirmed.contains((pair.keep.id, pair.drop.id))) pair,
     ];
     if (valid.isEmpty) {
       throw StateError('Медиатека изменилась. Откройте список дублей снова.');
