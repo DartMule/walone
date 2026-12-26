@@ -1107,6 +1107,11 @@ class ImportCubit extends Cubit<ImportState> {
   /// и ключ той же песни в этом сервисе.
   final claims = <String, Map<String, String> Function()>{};
 
+  /// Уже слитые копии каждого сервиса: ID песни, её исходное написание
+  /// и трек Walone.
+  final variants =
+      <String, List<MapEntry<String, Map<String, dynamic>>> Function()>{};
+
   /// Ищет в медиатеке песню сервиса [source]: по ключу, затем по данным.
   /// Копии внутри одной партии находятся по [batch], куда её складывают.
   Future<MusicTrack? Function(Map<String, dynamic>)> songFinder(
@@ -1132,15 +1137,21 @@ class ImportCubit extends Cubit<ImportState> {
     var indexed = 0;
     // Копия должна совпасть со всеми, кто уже слился с тем же треком: песня
     // без пометки подходит и к «from A», и к «from B».
-    final merged = <String, Set<Recording>>{};
-    MusicTrack? same(Map<String, dynamic> song) {
-      final artists = metadataArtistNames(song);
-      final Recording recording = (
-        title: '${song['name']}',
-        artists: artists,
-        duration: (song['duration'] as num).toDouble(),
-      );
-      final found = titles[recordingTitle(recording.title, artists)]
+    // Прежние обновления тоже считаются, поэтому партии ничего не меняют.
+    Recording recordingOf(Map<String, dynamic> song) => (
+      title: '${song['name']}',
+      artists: metadataArtistNames(song),
+      duration: (song['duration'] as num).toDouble(),
+    );
+    final merged = <String, Map<String, Recording>>{};
+    for (final MapEntry(key: service, value: list) in variants.entries) {
+      for (final MapEntry(key: id, value: song) in list()) {
+        (merged['${song['track']}'] ??= {})['$service:$id'] = recordingOf(song);
+      }
+    }
+    MusicTrack? same(String key, Map<String, dynamic> song) {
+      final recording = recordingOf(song);
+      final found = titles[recordingTitle(recording.title, recording.artists)]
           ?.where(
             (t) =>
                 sameRecording(
@@ -1150,12 +1161,18 @@ class ImportCubit extends Cubit<ImportState> {
                     (key) => key.contains('$source:'),
                   ),
                 ) &&
-                (merged[t.id] ?? const {}).every(
-                  (other) => sameRecording(other, recording, sameService: true),
+                (merged[t.id] ?? const {}).entries.every(
+                  (other) =>
+                      other.key == key ||
+                      sameRecording(
+                        other.value,
+                        recording,
+                        sameService: other.key.startsWith('$source:'),
+                      ),
                 ),
           )
           .firstOrNull;
-      if (found != null) (merged[found.id] ??= {}).add(recording);
+      if (found != null) (merged[found.id] ??= {})[key] = recording;
       return found;
     }
 
@@ -1165,7 +1182,7 @@ class ImportCubit extends Cubit<ImportState> {
       }
       final key = '$source:${song['song_id']}';
       // Уже скачанный файл лучше онлайн-копии той же записи.
-      return known[key] ?? known['online:$key'] ?? same(song);
+      return known[key] ?? known['online:$key'] ?? same(key, song);
     };
   }
 

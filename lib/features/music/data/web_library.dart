@@ -319,6 +319,16 @@ class VkLibrary extends WebLibrary {
   /// Чья это «Моя музыка»: в её адресе владельца нет, его сообщает страница.
   String owner = '';
 
+  @override
+  Future<List<Map<String, dynamic>>> library() async {
+    final id = await read(
+      "(async () => String(window.vk?.id || "
+      r"(document.cookie.match(/(?:^|;\s*)remixmid=(\d+)/) || [])[1] || ''))()",
+    );
+    owner = RegExp(r'^\d+$').hasMatch('$id') ? '$id' : '';
+    return super.library();
+  }
+
   /// Тот же ID, что у импорта по ссылке.
   @override
   String playlistKey(String uri) {

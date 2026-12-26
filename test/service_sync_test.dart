@@ -19,6 +19,7 @@ import 'media_fakes.dart';
 class FakeSpotify extends SpotifySession {
   FakeSpotify(super.directory);
   final content = <String, List<String>>{};
+  final names = <String, String>{};
   Object? failure;
   int starts = 0, stops = 0;
 
@@ -42,7 +43,7 @@ class FakeSpotify extends SpotifySession {
     for (final id in content[uri]!)
       {
         'id': id,
-        'name': 'Песня $id',
+        'name': names[id] ?? 'Песня $id',
         'artists': ['Автор'],
         'duration': 200,
       },
@@ -196,6 +197,90 @@ void main() {
     spotify.content[liked] = ['c', 'a'];
     await sync.sync();
     expect(titles(id), ['c', 'b']);
+  });
+
+  group('Разные темы не сливаются в разных обновлениях', () {
+    const other = 'spotify:playlist:other';
+    List<String> names() => [for (final t in library().tracks) t.title]..sort();
+    setUp(() {
+      spotify.names.addAll({
+        'a': 'Theme',
+        'b': 'Theme (from A)',
+        'c': 'Theme (from B)',
+        'd': 'Theme (from A)',
+      });
+    });
+    Future<void> restart() async {
+      await sync.close();
+      sync = create();
+      await sync.initialize();
+    }
+
+    test('в том же плейлисте', () async {
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      expect(names(), ['Theme']);
+      spotify.content[liked] = ['a', 'b', 'c'];
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
+
+    test('в другом плейлисте после перезапуска', () async {
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      await restart();
+      // «from A» из сервиса уже пропала, но с «Theme» она слита.
+      spotify.content
+        ..[liked] = ['a']
+        ..[other] = ['c'];
+      await sync.sync();
+      await sync.setEnabled(other, true);
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+      // Настоящая копия по-прежнему узнаётся.
+      spotify.content[liked] = ['a', 'd'];
+      await sync.sync();
+      expect(sync.state.error, isNull);
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
+
+    test('история прежней версии без вариантов', () async {
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      await sync.close();
+      final file = File(p.join(root.path, 'spotify.json'));
+      final row = jsonDecode(await file.readAsString()) as Map<String, dynamic>;
+      for (final list in row['lists'] as List<dynamic>) {
+        expect((list as Map<String, dynamic>).remove('variants'), isNotNull);
+      }
+      await file.writeAsString(jsonEncode(row));
+      sync = create();
+      await sync.initialize();
+      spotify.content[liked] = ['a', 'b', 'c'];
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
+
+    test('после ручного объединения', () async {
+      // Раньше обе песни были отдельными треками.
+      await music.accept([
+        for (final (id, title) in [('b', 'Theme (from A)'), ('a', 'Theme')])
+          MusicTrack.online(
+            key: 'spotify:$id',
+            title: title,
+            artists: ['Автор'],
+            duration: 200,
+          ),
+      ]);
+      spotify.content[liked] = ['a', 'b'];
+      await sync.connect();
+      expect(names(), ['Theme', 'Theme (from A)']);
+      await music.mergeDuplicates(await music.findDuplicates());
+      expect(names(), ['Theme']);
+      spotify.content[liked] = ['c'];
+      await sync.sync();
+      expect(names(), ['Theme', 'Theme (from B)']);
+    });
   });
 
   test('Плейлист из CSV дополняется, а удалённый не создаётся снова', () async {
@@ -645,6 +730,58 @@ setTimeout(() => {
         expect(titles('vk:playlist:2_all'), ['z']);
       },
     );
+
+    test('отключённый список одного аккаунта VK не отключает другой', () async {
+      Map<String, dynamic> song(String id, String name) => {
+        'id': id,
+        'name': 'Песня $name',
+        'artist': 'Автор',
+        'duration': 100,
+      };
+      Future<void> account(String owner, List<Map<String, dynamic>> songs) {
+        web
+          ..owner = owner
+          ..mine = songs;
+        return vk.connect();
+      }
+
+      bool enabled() =>
+          vk.state.lists.firstWhere((l) => l.uri == web.likedURI).enabled;
+      final first = [song('1_1', 'x')], second = [song('2_1', 'z')];
+      await account('1', first);
+      await music.deletePlaylist('vk:playlist:1_all');
+      // Обновление по таймеру успевает раньше выхода из аккаунта.
+      await vk.sync();
+      expect(enabled(), isFalse);
+      await vk.signOut();
+      await account('2', second);
+      expect(titles('vk:playlist:2_all'), ['z']);
+      expect(enabled(), isTrue);
+
+      // Второе обновление не забывает, что первый свой список удалил.
+      await vk.sync();
+      await vk.signOut();
+      await account('1', first);
+      expect(library().playlist('vk:playlist:1_all'), isNull);
+      expect(enabled(), isFalse);
+      await vk.signOut();
+      await account('2', second);
+      expect(enabled(), isTrue);
+
+      // Снятая вручную отметка тоже своя у каждого аккаунта.
+      await vk.setEnabled(web.likedURI, false);
+      await vk.signOut();
+      await account('3', [song('3_1', 'w')]);
+      expect(titles('vk:playlist:3_all'), ['w']);
+      await vk.signOut();
+      await account('2', second);
+      expect(enabled(), isFalse);
+
+      await vk.removeAll();
+      await vk.signOut();
+      await account('4', [song('4_1', 'v')]);
+      expect(titles('vk:playlist:4_all'), ['v']);
+    });
 
     test('замена записи не отбирает песню у VK', () async {
       await sync.connect();
