@@ -52,7 +52,11 @@ void main() {
     final root = await Directory.systemTemp.createTemp('walone-copies-');
     addTearDown(() => root.delete(recursive: true));
     final file = File(p.join(root.path, 'copies.json'));
-    for (final broken in ['{"a": {"vk:1"', '{"a": {"vk:1": {"title": 1}}}']) {
+    for (final broken in [
+      '{"a": {"vk:1"',
+      '{"a": {"vk:1": {"title": 1}}}',
+      '{"a": {"vk:1": {"title": "T", "artists": [null], "duration": 1}}}',
+    ]) {
       await file.writeAsString(broken);
       final copies = MergedCopies(file);
       await expectLater(copies.load({'a'}), throwsA(anything));
@@ -370,6 +374,27 @@ void main() {
       await music.mergeDuplicates(await music.findDuplicates());
       expect(library().tracks.single.sourceID, 'online:vk:1_1');
       await music.accept([online('spotify:c', 'Theme (from B)')]);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('Ручная замена забывает копии другой песни', () async {
+      Future<void> replace(String title) async {
+        expect(
+          await music.replaceOnline(
+            library().tracks.single.id,
+            online('youtube:$title', title),
+          ),
+          isTrue,
+        );
+      }
+
+      await add([song('a', 'Theme'), song('b', 'Theme (from A)')]);
+      await replace('Theme (from B)');
+      await add([song('c', 'Theme (from B)')]);
+      expect(titles(), ['Theme (from B)']);
+      await replace('Other');
+      await add([song('d', 'Other')]);
+      expect(titles(), ['Other']);
       expect(await music.findDuplicates(), isEmpty);
     });
 
