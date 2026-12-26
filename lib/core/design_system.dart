@@ -263,7 +263,7 @@ abstract final class WaloneDesign {
           side: const WidgetStatePropertyAll(BorderSide.none),
           backgroundColor: WidgetStateProperty.resolveWith(
             (states) => states.contains(WidgetState.selected)
-                ? scheme.surface
+                ? (dark ? scheme.primaryContainer : scheme.surface)
                 : scheme.surfaceContainer,
           ),
           foregroundColor: WidgetStateProperty.resolveWith(
@@ -343,7 +343,7 @@ abstract final class WaloneDesign {
         ),
       ),
       popupMenuTheme: PopupMenuThemeData(
-        color: scheme.surface.withValues(alpha: 0.98),
+        color: scheme.surface,
         surfaceTintColor: Colors.transparent,
         elevation: 10,
         shadowColor: Colors.black.withValues(alpha: dark ? 0.30 : 0.16),

@@ -44,6 +44,7 @@ import 'widget_favorites.dart';
 part 'mobile_player.dart';
 part 'mobile_share.dart';
 part 'mobile_stats.dart';
+part 'mobile_track_menu.dart';
 
 extension on BuildContext {
   bool get russian => Localizations.localeOf(this).languageCode == 'ru';
@@ -115,7 +116,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
                       _ => const _Stats(),
                     },
                   ),
-                  const _Player(),
+                  if (wide) const _Player(),
                 ],
               ),
             ),
@@ -124,17 +125,40 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
       ),
       bottomNavigationBar: wide
           ? null
-          : NavigationBar(
-              selectedIndex: index,
-              onDestinationSelected: select,
-              destinations: [
-                for (final (icon, selected, label) in tabs)
-                  NavigationDestination(
-                    icon: Icon(icon),
-                    selectedIcon: Icon(selected),
-                    label: label,
+          // Плеер и вкладки — одна панель; открытая вкладка лежит на клавише.
+          : Material(
+              color: Theme.of(context).colorScheme.surfaceContainerLow,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const _Player(docked: true),
+                  NavigationBar(
+                    height: 68,
+                    backgroundColor: Colors.transparent,
+                    indicatorColor: Colors.transparent,
+                    selectedIndex: index,
+                    onDestinationSelected: select,
+                    destinations: [
+                      for (final (icon, selected, label) in tabs)
+                        NavigationDestination(
+                          icon: SizedBox.square(
+                            dimension: 36,
+                            child: Icon(icon),
+                          ),
+                          selectedIcon: KeyCap(
+                            size: 36,
+                            child: Icon(
+                              selected,
+                              size: 22,
+                              color: WaloneDesign.keyInk,
+                            ),
+                          ),
+                          label: label,
+                        ),
+                    ],
                   ),
-              ],
+                ],
+              ),
             ),
     );
     // «Фокус» задаёт свои значки поверх; остальным вкладкам нужен цвет темы,
@@ -460,6 +484,81 @@ class _LibraryState extends State<_Library> {
       ) ??
       false;
 
+  Future<void> _trackMenu(
+    MusicTrack track,
+    String playlist,
+    int index, {
+    required bool sortable,
+    required int count,
+  }) async {
+    final music = context.read<MusicCubit>();
+    final before = music.state.library.playlist(playlist);
+    final action = await _showTrackMenu(
+      context,
+      track,
+      actions: [
+        if (sortable && index > 0) _TrackAction.up,
+        if (sortable && index < count - 1) _TrackAction.down,
+        if (music.state.library.isSavedPlaylist(playlist)) _TrackAction.remove,
+        _TrackAction.delete,
+      ],
+    );
+    if (action == null || !mounted) return;
+    switch (action) {
+      case _TrackAction.create:
+        final name = await _askName(
+          context,
+          context.text('Название плейлиста', 'Playlist name'),
+          '',
+        );
+        if (name == null || name.isEmpty) return;
+        final known = {for (final p in music.state.library.playlists) p.id};
+        final opened = music.state.library.selectedID;
+        await music.savePlaylist(name);
+        final id = music.state.library.playlists
+            .where((p) => !known.contains(p.id))
+            .firstOrNull
+            ?.id;
+        if (id == null) return;
+        await music.addToPlaylist({track.id}, id);
+        // Трек добавлен попутно: открытый список остаётся на экране.
+        if (opened != null) await music.select(opened);
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.text('Добавлено в «$name»', 'Added to “$name”'),
+            ),
+          ),
+        );
+      case _TrackAction.remove:
+        await music.removeTrack(track.id, playlist);
+      case _TrackAction.delete:
+        if (await _confirm(
+          context,
+          track.online
+              ? context.text(
+                  'Удалить онлайн-трек «${track.title}»? У него нет файла, восстановить из корзины его нельзя. Удаление передастся при обмене.',
+                  'Delete online track “${track.title}”? It has no file and cannot be restored from trash. Deletion will sync.',
+                )
+              : context.text(
+                  'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
+                  'Move “${track.title}” to trash for 30 days? Deletion will sync.',
+                ),
+        )) {
+          await music.removeTracks({track.id});
+        }
+      case _TrackAction.up || _TrackAction.down:
+        // Пока лист открыт, порядок мог измениться.
+        if (!identical(before, music.state.library.playlist(playlist))) return;
+        await music.reorder(
+          playlist,
+          index,
+          action == _TrackAction.up ? index - 1 : index + 2,
+        );
+    }
+  }
+
   Future<void> _add(BuildContext context) async {
     final music = context.read<MusicCubit>();
     if (music.state.importing) return;
@@ -681,7 +780,7 @@ class _LibraryState extends State<_Library> {
               final tab = value.firstOrNull ?? kind;
               if (tab > 0) return _openShelf(tab);
               setState(() => _shelf = 0);
-              if (kind > 0 && !busy) music.select(allMusicID);
+              if (kind > 0) music.select(allMusicID);
             },
           ),
         ),
@@ -781,119 +880,67 @@ class _LibraryState extends State<_Library> {
         }
         final track = tracks[i];
         final current = selected == track.id;
-        return ListTile(
-          selected: current,
-          selectedTileColor: colors.primaryContainer,
-          selectedColor: colors.onPrimaryContainer,
-          contentPadding: const EdgeInsets.only(left: 16, right: 4),
-          horizontalTitleGap: 12,
-          leading: TrackCover(
-            covers: covers,
-            track: track,
-            size: 48,
-            radius: 8,
-            overlay: (covered) => current
-                ? ColoredBox(
-                    color: covered ? Colors.black54 : Colors.transparent,
-                    child: Icon(
-                      Icons.graphic_eq,
-                      color: covered ? Colors.white : colors.primary,
-                    ),
-                  )
-                : covered
-                ? const SizedBox.shrink()
-                : const Icon(Icons.music_note_rounded),
-          ),
-          title: Text(
-            track.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: const TextStyle(
-              fontSize: 15,
-              fontWeight: FontWeight.w500,
-              letterSpacing: 0,
-            ),
-          ),
-          subtitle: track.artist.isEmpty
-              ? null
-              : Text(
-                  track.artist,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(
-                    fontSize: 13,
-                    letterSpacing: 0,
-                    color: colors.onSurfaceVariant,
-                  ),
-                ),
-          onTap: () => music.play(trackID: track.id, playlistID: playlist),
-          trailing: PopupMenuButton<String>(
-            enabled: !busy,
-            itemBuilder: (_) => [
-              for (final p in library.playlists)
-                if (!p.trackIDs.contains(track.id))
-                  PopupMenuItem(
-                    value: 'add/${p.id}',
-                    child: Text(
-                      context.text(
-                        'Добавить в «${p.name}»',
-                        'Add to “${p.name}”',
+        void menu() => _trackMenu(
+          track,
+          playlist,
+          i,
+          sortable: saved && query.isEmpty,
+          count: tracks.length,
+        );
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          child: ListTile(
+            selected: current,
+            selectedTileColor: colors.primaryContainer,
+            selectedColor: colors.onPrimaryContainer,
+            contentPadding: const EdgeInsets.only(left: 8),
+            horizontalTitleGap: 12,
+            leading: TrackCover(
+              covers: covers,
+              track: track,
+              size: 48,
+              radius: 8,
+              overlay: (covered) => current
+                  ? ColoredBox(
+                      color: covered ? Colors.black54 : Colors.transparent,
+                      child: Icon(
+                        Icons.graphic_eq,
+                        color: covered ? Colors.white : colors.primary,
                       ),
+                    )
+                  : covered
+                  ? const SizedBox.shrink()
+                  : const Icon(Icons.music_note_rounded),
+            ),
+            title: Text(
+              track.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontSize: 15,
+                fontWeight: FontWeight.w500,
+                letterSpacing: 0,
+              ),
+            ),
+            subtitle: track.artist.isEmpty
+                ? null
+                : Text(
+                    track.artist,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 13,
+                      letterSpacing: 0,
+                      color: colors.onSurfaceVariant,
                     ),
                   ),
-              if (saved && query.isEmpty && i > 0)
-                PopupMenuItem(
-                  value: 'up',
-                  child: Text(context.text('Выше', 'Move up')),
-                ),
-              if (saved && query.isEmpty && i < tracks.length - 1)
-                PopupMenuItem(
-                  value: 'down',
-                  child: Text(context.text('Ниже', 'Move down')),
-                ),
-              if (saved)
-                PopupMenuItem(
-                  value: 'remove',
-                  child: Text(
-                    context.text('Убрать из плейлиста', 'Remove from playlist'),
-                  ),
-                ),
-              PopupMenuItem(
-                value: 'delete',
-                child: Text(context.text('В корзину', 'Move to trash')),
-              ),
-            ],
-            onSelected: (action) async {
-              if (action.startsWith('add/')) {
-                await music.addToPlaylist({track.id}, action.substring(4));
-              } else if (action == 'remove') {
-                await music.removeTrack(track.id, playlist);
-              } else if (action == 'delete') {
-                if (await _confirm(
-                  context,
-                  track.online
-                      ? context.text(
-                          'Удалить онлайн-трек «${track.title}»? У него нет файла, восстановить из корзины его нельзя. Удаление передастся при обмене.',
-                          'Delete online track “${track.title}”? It has no file and cannot be restored from trash. Deletion will sync.',
-                        )
-                      : context.text(
-                          'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
-                          'Move “${track.title}” to trash for 30 days? Deletion will sync.',
-                        ),
-                )) {
-                  await music.removeTracks({track.id});
-                }
-              } else if (identical(
-                library.playlist(playlist),
-                music.state.library.playlist(playlist),
-              )) {
-                await music.reorder(
-                  playlist,
-                  i,
-                  action == 'up' ? i - 1 : i + 2,
-                );
-              }
-            },
+            onTap: () => music.play(trackID: track.id, playlistID: playlist),
+            onLongPress: busy ? null : menu,
+            trailing: IconButton(
+              tooltip: context.text('Действия с треком', 'Track actions'),
+              onPressed: busy ? null : menu,
+              icon: const Icon(Icons.more_vert),
+            ),
           ),
         );
       },
@@ -911,51 +958,56 @@ class _LibraryState extends State<_Library> {
       children: [
         if (!low) header,
         Expanded(
-          child: shelf && query.isEmpty
-              ? CustomScrollView(
-                  key: ValueKey(_shelf),
-                  slivers: [
-                    ?head,
-                    // Подписка своя и без позиции трека: иначе вся вкладка
-                    // строилась бы заново несколько раз в секунду.
-                    Builder(
-                      builder: (context) {
-                        context.select(
-                          (MusicCubit c) => (c.state.library, c.state.active),
-                        );
-                        return PlaylistShelf(
-                          russian: context.russian,
-                          music: music,
-                          state: music.state,
-                          artists: _shelf == 2,
-                          query: '',
-                          onOpen: (id) {
-                            if (busy) return;
-                            music.select(id);
-                            setState(() => _shelf = 0);
-                          },
-                        );
-                      },
-                    ),
-                  ],
-                )
-              : _found == null
-              ? CustomScrollView(
-                  key: ValueKey(playlist),
-                  slivers: [?head, list],
-                )
-              : CustomScrollView(
-                  slivers: [
-                    ?head,
-                    OnlineResults(
-                      russian: context.russian,
-                      results: _found!,
-                      music: music,
-                      library: library,
-                      playlist: library.playlist(playlist)!,
-                    ),
-                  ],
-                ),
+          // Подсветка трека рисуется на своём Material и обрезается вместе со
+          // списком: на общем она вылезала бы под закреплённую шапку.
+          child: Material(
+            type: MaterialType.transparency,
+            child: shelf && query.isEmpty
+                ? CustomScrollView(
+                    key: ValueKey(_shelf),
+                    slivers: [
+                      ?head,
+                      // Подписка своя и без позиции трека: иначе вся вкладка
+                      // строилась бы заново несколько раз в секунду.
+                      Builder(
+                        builder: (context) {
+                          context.select(
+                            (MusicCubit c) => (c.state.library, c.state.active),
+                          );
+                          return PlaylistShelf(
+                            russian: context.russian,
+                            music: music,
+                            state: music.state,
+                            artists: _shelf == 2,
+                            query: '',
+                            onOpen: (id) {
+                              if (busy) return;
+                              music.select(id);
+                              setState(() => _shelf = 0);
+                            },
+                          );
+                        },
+                      ),
+                    ],
+                  )
+                : _found == null
+                ? CustomScrollView(
+                    key: ValueKey(playlist),
+                    slivers: [?head, list],
+                  )
+                : CustomScrollView(
+                    slivers: [
+                      ?head,
+                      OnlineResults(
+                        russian: context.russian,
+                        results: _found!,
+                        music: music,
+                        library: library,
+                        playlist: library.playlist(playlist)!,
+                      ),
+                    ],
+                  ),
+          ),
         ),
       ],
     );
@@ -1000,7 +1052,11 @@ void _openSources(
 );
 
 class _Player extends StatelessWidget {
-  const _Player();
+  const _Player({this.docked = false});
+
+  /// Часть нижней панели, а не отдельная карточка.
+  final bool docked;
+
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit>();
@@ -1014,66 +1070,88 @@ class _Player extends StatelessWidget {
     if (track == null) return const SizedBox.shrink();
     final colors = Theme.of(context).colorScheme;
     return Padding(
-      padding: const EdgeInsets.fromLTRB(8, 4, 8, 8),
+      padding: docked ? EdgeInsets.zero : const EdgeInsets.fromLTRB(8, 4, 8, 8),
       child: Material(
-        color: colors.surfaceContainerHigh,
-        borderRadius: BorderRadius.circular(WaloneDesign.playerRadius),
+        color: docked ? Colors.transparent : colors.surfaceContainerHigh,
+        borderRadius: docked
+            ? null
+            : BorderRadius.circular(WaloneDesign.playerRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
           onTap: () => _openPlayer(context),
-          child: Padding(
-            padding: const EdgeInsets.all(8),
-            child: Row(
-              children: [
-                TrackCover(
-                  key: ValueKey(track.id),
-                  covers: music.repository.covers,
-                  track: track,
-                  size: 48,
-                  radius: 10,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              // Верхний край панели показывает, сколько трека прошло.
+              ExcludeSemantics(
+                child: BlocSelector<MusicCubit, MusicState, double>(
+                  selector: (s) =>
+                      (s.position / track.duration).clamp(0, 1).toDouble(),
+                  builder: (context, value) => LinearProgressIndicator(
+                    value: value,
+                    minHeight: 2,
+                    color: colors.primary,
+                    backgroundColor: colors.outlineVariant,
+                  ),
                 ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        track.title,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: Theme.of(context).textTheme.titleMedium,
+              ),
+              Padding(
+                padding: docked
+                    ? const EdgeInsets.fromLTRB(16, 10, 8, 4)
+                    : const EdgeInsets.all(8),
+                child: Row(
+                  children: [
+                    TrackCover(
+                      key: ValueKey(track.id),
+                      covers: music.repository.covers,
+                      track: track,
+                      size: 48,
+                      radius: 10,
+                    ),
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            track.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.titleMedium,
+                          ),
+                          if (track.artist.isNotEmpty)
+                            Text(
+                              track.artist,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: Theme.of(context).textTheme.bodySmall,
+                            ),
+                        ],
                       ),
-                      if (track.artist.isNotEmpty)
-                        Text(
-                          track.artist,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: Theme.of(context).textTheme.bodySmall,
-                        ),
-                    ],
-                  ),
+                    ),
+                    const SizedBox(width: 8),
+                    PlayKey(
+                      size: 48,
+                      playing: playing,
+                      loading: loading,
+                      tooltip: playing
+                          ? context.text('Пауза', 'Pause')
+                          : context.text('Воспроизвести', 'Play'),
+                      onPressed: playing ? music.pause : music.play,
+                    ),
+                    IconButton(
+                      onPressed: music.next,
+                      icon: const Icon(Icons.skip_next_rounded, size: 28),
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                      tooltip: context.text('Далее', 'Next'),
+                    ),
+                  ],
                 ),
-                const SizedBox(width: 8),
-                PlayKey(
-                  size: 48,
-                  playing: playing,
-                  loading: loading,
-                  tooltip: playing
-                      ? context.text('Пауза', 'Pause')
-                      : context.text('Воспроизвести', 'Play'),
-                  onPressed: playing ? music.pause : music.play,
-                ),
-                IconButton(
-                  onPressed: music.next,
-                  icon: const Icon(Icons.skip_next_rounded, size: 28),
-                  constraints: const BoxConstraints(
-                    minWidth: 48,
-                    minHeight: 48,
-                  ),
-                  tooltip: context.text('Далее', 'Next'),
-                ),
-              ],
-            ),
+              ),
+            ],
           ),
         ),
       ),

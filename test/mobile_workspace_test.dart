@@ -353,12 +353,90 @@ void main() {
     await tester.runAsync(
       () => session.music.accept([
         session.music.state.library.tracks.single,
-      ], playlistID: list),
+      ], importPlaylistID: list),
     );
     session.music.setImporting(false);
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsOneWidget);
     await saved(() => session.music.state.library.selectedID == allMusicID);
+    // «Треки» открываются и во время импорта, а файлы идут в исходный список.
+    await tester.tap(find.text('Новый список'));
+    await saved(() => session.music.state.library.selectedID == list);
+    final chosen = Completer<List<String>>();
+    const files = MethodChannel('plugins.flutter.io/file_selector');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      files,
+      (_) => chosen.future,
+    );
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        files,
+        null,
+      ),
+    );
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Добавить файлы'));
+    await saved(() => session.music.state.importing, settle: false);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Треки'));
+    await saved(
+      () => session.music.state.library.selectedID == allMusicID,
+      settle: false,
+    );
+    final second = File('${root.path}/Second.wav')..writeAsStringSync('90');
+    chosen.complete([second.path]);
+    await saved(() => !session.music.state.importing);
+    expect(session.music.state.library.playlist(list)!.trackIDs, hasLength(2));
+    expect(session.music.state.library.selectedID, allMusicID);
+    // Подсветка трека рисуется внутри списка и не заходит под шапку.
+    final ink = Material.of(
+      tester.element(find.byTooltip('Действия с треком').first),
+    ) as RenderBox;
+    expect(
+      ink.localToGlobal(Offset.zero).dy,
+      greaterThan(tester.getBottomLeft(find.text('Плейлисты')).dy),
+    );
+    // Лист трека: плейлист отмечается и снимается, не закрывая листа.
+    await tester.tap(find.byTooltip('Действия с треком').first);
+    await tester.pumpAndSettle();
+    final first = session.music.state.library.tracks.first.id;
+    bool inList() =>
+        session.music.state.library.playlist(list)!.trackIDs.contains(first);
+    final key = find.descendant(
+      of: find.byType(BottomSheet),
+      matching: find.text('Новый список'),
+    );
+    expect(inList(), isTrue);
+    await tester.tap(key);
+    await saved(() => !inList());
+    await tester.tap(key);
+    await saved(inList);
+    // Новый плейлист получает трек, а открытый список не меняется.
+    await tester.tap(
+      find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.text('Новый'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.enterText(
+      find.descendant(
+        of: find.byType(AlertDialog),
+        matching: find.byType(TextField),
+      ),
+      'Из листа',
+    );
+    await tester.tap(find.text('Сохранить'));
+    await saved(
+      () => session.music.state.library.playlists.any(
+        (p) => p.name == 'Из листа' && p.trackIDs.contains(first),
+      ),
+    );
+    await saved(() => session.music.state.library.selectedID == allMusicID);
+    ScaffoldMessenger.of(tester.element(find.byType(NavigationRail)))
+        .clearSnackBars();
+    await tester.pumpAndSettle();
     // Плейлист, созданный с вкладки «Исполнители», открывается сразу.
     await tester.tap(find.text('Исполнители'));
     await tester.pumpAndSettle();
