@@ -309,16 +309,25 @@ class _Player extends StatelessWidget {
             mainAxisAlignment: MainAxisAlignment.end,
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              if (context.watch<TimerCubit?>()?.state case final timer?
-                  when timer.current.running) ...[
+              // Таймер тикает пять раз в секунду, цифры меняются раз.
+              if (context.select(
+                    (TimerCubit? c) => switch (c?.state) {
+                      final timer? when timer.current.running => (
+                        timer.label,
+                        shortTimerTime(timer.time),
+                      ),
+                      _ => null,
+                    },
+                  )
+                  case (final label, final time)?) ...[
                 Text(
-                  timer.label,
+                  label,
                   style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
                 ),
                 FittedBox(
                   fit: BoxFit.scaleDown,
                   child: TimerReadout(
-                    value: shortTimerTime(timer.time),
+                    value: time,
                     style: TextStyle(
                       fontFamily: WaloneDesign.digits,
                       fontSize: wide ? 88 : 56,

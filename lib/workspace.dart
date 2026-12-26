@@ -37,6 +37,7 @@ import 'features/settings/presentation/windows_update_panel.dart';
 import 'features/timer/presentation/timer_cubit.dart';
 import 'features/timer/presentation/timer_colors.dart';
 import 'features/timer/presentation/timer_readout.dart';
+import 'features/timer/presentation/sleep_timer_button.dart';
 import 'features/timer/presentation/timer_page.dart';
 import 'features/statistics/presentation/statistics_page.dart';
 
@@ -273,6 +274,7 @@ class _WorkspacePageState extends State<WorkspacePage>
   int _section = 0;
   final _musicPageKey = GlobalKey<MusicPageState>();
   bool _soundOpen = false;
+  final _soundFocus = FocusScopeNode();
   WaloneGlassHostState? _appearance;
 
   late final SettingsCubit _settings;
@@ -310,6 +312,7 @@ class _WorkspacePageState extends State<WorkspacePage>
 
   @override
   void dispose() {
+    _soundFocus.dispose();
     WidgetsBinding.instance.removeObserver(this);
     _settings.onNavigate = null;
     _appearance?.setLiveBackdropNeeded(true);
@@ -405,6 +408,7 @@ class _WorkspacePageState extends State<WorkspacePage>
                         bottom: 12,
                         width: 360,
                         child: _SoundPanel(
+                          focus: _soundFocus,
                           onClose: () => setState(() => _soundOpen = false),
                           onSectionSelected: _selectSection,
                           onCompact: wide && appearance?.ready == true
@@ -430,7 +434,18 @@ class _WorkspacePageState extends State<WorkspacePage>
                   groupId: _SoundPanel,
                   child: _SoundButton(
                     open: _soundOpen,
-                    onPressed: () => setState(() => _soundOpen = !_soundOpen),
+                    onPressed: () {
+                      setState(() => _soundOpen = !_soundOpen);
+                      // Кнопка держит фокус: без явной просьбы панель его не
+                      // получит, и Escape её не закроет.
+                      if (_soundOpen) {
+                        WidgetsBinding.instance.addPostFrameCallback((_) {
+                          if (mounted && _soundOpen) {
+                            _soundFocus.requestFocus();
+                          }
+                        });
+                      }
+                    },
                   ),
                 ),
               ),
@@ -1146,10 +1161,12 @@ class _SoundButton extends StatelessWidget {
 /// Громкости всех источников и общая пауза.
 class _SoundPanel extends StatelessWidget {
   const _SoundPanel({
+    required this.focus,
     required this.onClose,
     required this.onSectionSelected,
     required this.onCompact,
   });
+  final FocusScopeNode focus;
   final VoidCallback onClose;
   final ValueChanged<int> onSectionSelected;
   final VoidCallback? onCompact;
@@ -1160,7 +1177,7 @@ class _SoundPanel extends StatelessWidget {
     return CallbackShortcuts(
       bindings: {const SingleActivator(LogicalKeyboardKey.escape): onClose},
       child: FocusScope(
-        autofocus: true,
+        node: focus,
         child: TapRegion(
           groupId: _SoundPanel,
           onTapOutside: (_) {
@@ -1415,6 +1432,7 @@ class CompactPlayer extends StatelessWidget {
             foregroundColor: muted,
             minimumSize: const Size(26, 26),
             maximumSize: const Size(26, 26),
+            iconSize: 14,
             padding: EdgeInsets.zero,
             tapTargetSize: MaterialTapTargetSize.shrinkWrap,
           ),
@@ -1436,6 +1454,7 @@ class CompactPlayer extends StatelessWidget {
                     ),
                   ),
                 ),
+                const SleepTimerButton(russian: true),
                 IconButton(
                   tooltip: 'Развернуть плеер',
                   onPressed: onExpand,

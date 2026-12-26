@@ -1500,6 +1500,22 @@ void main() {
         expect(expandedPlayer, findsOneWidget);
       }
 
+      // С клавиатуры: Enter открывает панель, Escape закрывает.
+      Focus.of(
+        tester.element(
+          find.descendant(
+            of: find.byTooltip('Громкость звуков'),
+            matching: find.text('Звук'),
+          ),
+        ),
+      ).requestFocus();
+      await tester.pump();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await settle();
+      expect(expandedPlayer, findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await settle();
+      expect(expandedPlayer, findsNothing);
       await openSound();
       Finder expandedSlider(String label) => find.descendant(
         of: expandedPlayer,
@@ -1803,6 +1819,52 @@ void main() {
           expect(tester.getTopLeft(compactSlider(entry.key)), entry.value);
         }
       }
+      // У каждого раздела настроек своя прокрутка.
+      Future<void> openPage(String section) async {
+        await tester.tap(
+          find.descendant(
+            of: find.byType(WorkspaceSidebar),
+            matching: find.widgetWithText(ListTile, section),
+          ),
+        );
+        await settle();
+      }
+
+      final viewport = tester.view.physicalSize;
+      tester.view.physicalSize = Size(viewport.width, 560);
+      await openPage('Настройки');
+      final sections = find.byKey(const PageStorageKey('settings-sections'));
+      final titles = tester
+          .widgetList<Text>(
+            find.descendant(of: sections, matching: find.byType(Text)),
+          )
+          .map((text) => text.data!)
+          .toList();
+      var scrolled = 0.0;
+      for (final title in titles) {
+        await tester.tap(
+          find.descendant(of: sections, matching: find.text(title)),
+        );
+        await settle();
+        final scroll = tester
+            .state<ScrollableState>(
+              find
+                  .descendant(
+                    of: find.byKey(PageStorageKey(title)),
+                    matching: find.byType(Scrollable),
+                  )
+                  .first,
+            )
+            .position;
+        expect(scroll.pixels, 0, reason: title);
+        scroll.jumpTo(scroll.maxScrollExtent);
+        scrolled += scroll.pixels;
+        await settle();
+      }
+      expect(scrolled, greaterThan(0));
+      tester.view.physicalSize = viewport;
+      await settle();
+      await openPage('Атмосфера');
       final position = compactSlider('Позиция');
       await tester.runAsync(() async {
         final moved = music.stream.firstWhere((state) => state.position > 0);

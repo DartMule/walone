@@ -235,6 +235,7 @@ class _TimerPageState extends State<TimerPage> {
             : min(168.0, min(width * 0.24, box.maxHeight * 0.25));
         final time = shortTimerTime(state.time);
         return SingleChildScrollView(
+          key: const PageStorageKey('focus'),
           padding: EdgeInsets.fromLTRB(
             side,
             (phone ? 4 : 24) + MediaQuery.paddingOf(context).top,
@@ -323,7 +324,7 @@ class _TimerPageState extends State<TimerPage> {
                       mainAxisSize: MainAxisSize.min,
                       children: [key, const SizedBox(width: 12), ...keys],
                     ),
-                    if (configurable && !phone) ...steps,
+                    if (configurable) ...steps,
                   ],
                 ),
               ],
@@ -531,6 +532,7 @@ class _ScenePicker extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => SingleChildScrollView(
+    key: const PageStorageKey('focus-scenes'),
     scrollDirection: Axis.horizontal,
     child: Row(
       children: [
@@ -552,30 +554,34 @@ class _ScenePicker extends StatelessWidget {
         label: title,
         button: true,
         toggled: on,
-        child: InkWell(
-          key: ValueKey(('scene', id)),
-          borderRadius: BorderRadius.circular(12),
-          onTap: () {
-            if (!on) onPicked(id);
-            atmosphere.setLayer(id, enabled: !on, start: !on);
-          },
-          child: Container(
-            padding: const EdgeInsets.all(2),
-            margin: const EdgeInsets.symmetric(horizontal: 1),
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(12),
-              border: Border.all(
-                color: on
-                    ? ink
-                    : chosen
-                    ? ink.withValues(alpha: 0.35)
-                    : Colors.transparent,
-                width: 2,
+        // Своя поверхность: иначе фокус рисуется под сценой.
+        child: Material(
+          type: MaterialType.transparency,
+          child: InkWell(
+            key: ValueKey(('scene', id)),
+            borderRadius: BorderRadius.circular(12),
+            onTap: () {
+              if (!on) onPicked(id);
+              atmosphere.setLayer(id, enabled: !on, start: !on);
+            },
+            child: Container(
+              padding: const EdgeInsets.all(2),
+              margin: const EdgeInsets.symmetric(horizontal: 1),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(
+                  color: on
+                      ? ink
+                      : chosen
+                      ? ink.withValues(alpha: 0.35)
+                      : Colors.transparent,
+                  width: 2,
+                ),
               ),
-            ),
-            child: ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: SoundScene(id: id, size: 32),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SoundScene(id: id, size: 32),
+              ),
             ),
           ),
         ),

@@ -238,6 +238,7 @@ class _SettingsPageState extends State<SettingsPage> {
             // В узком окне всё подряд: списку разделов нет места.
             if (box.maxWidth < 720) {
               return ListView(
+                key: const PageStorageKey('settings-all'),
                 padding: padding,
                 children: [
                   ?error,
@@ -258,6 +259,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 SizedBox(
                   width: 200,
                   child: ListView(
+                    key: const PageStorageKey('settings-sections'),
                     padding: const EdgeInsets.fromLTRB(12, 16, 0, 16),
                     children: [
                       for (final (i, (title, _)) in sections.indexed)
@@ -286,7 +288,7 @@ class _SettingsPageState extends State<SettingsPage> {
                 ),
                 Expanded(
                   child: ListView(
-                    key: ValueKey(sections[current].$1),
+                    key: PageStorageKey(sections[current].$1),
                     padding: padding,
                     children: [
                       for (final child in [

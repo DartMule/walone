@@ -30,7 +30,6 @@ import 'features/music/presentation/online_sources.dart';
 import 'features/music/presentation/playlist_exchange.dart';
 import 'features/music/presentation/playlist_shelf.dart';
 import 'features/music/presentation/track_cover.dart';
-import 'features/statistics/data/statistics_database.dart';
 import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/presentation/android_timer_controls.dart';
@@ -138,7 +137,14 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
               ],
             ),
     );
-    return _ShareReceiver(child: scaffold);
+    // «Фокус» задаёт свои значки поверх; остальным вкладкам нужен цвет темы,
+    // иначе останутся светлые от тёмной сцены.
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: Theme.of(context).brightness == Brightness.dark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
+      child: _ShareReceiver(child: scaffold),
+    );
   }
 }
 
@@ -734,7 +740,7 @@ class _LibraryState extends State<_Library> {
           ),
       ],
     );
-    final list = ListView.builder(
+    final list = SliverList.builder(
       itemCount: tracks.length + (query.isEmpty || sources == null ? 0 : 1),
       itemBuilder: (context, i) {
         if (i == tracks.length) {
@@ -863,35 +869,54 @@ class _LibraryState extends State<_Library> {
         );
       },
     );
+    final header = Padding(
+      padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+      child: actions,
+    );
+    // Телефон боком: закреплённая шапка не оставила бы места списку. Смотрим
+    // на экран, а не на остаток над клавиатурой: переезд поля сбил бы ввод.
+    final low = MediaQuery.sizeOf(context).height < 500;
+    final head = low ? SliverToBoxAdapter(child: header) : null;
     final page = Column(
       children: [
-        Padding(
-          padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
-          child: actions,
-        ),
+        if (!low) header,
         Expanded(
           child: shelf && query.isEmpty
               ? CustomScrollView(
                   key: ValueKey(_shelf),
                   slivers: [
-                    PlaylistShelf(
-                      russian: context.russian,
-                      music: music,
-                      state: context.watch<MusicCubit>().state,
-                      artists: _shelf == 2,
-                      query: '',
-                      onOpen: (id) {
-                        if (busy) return;
-                        music.select(id);
-                        setState(() => _shelf = 0);
+                    ?head,
+                    // Подписка своя и без позиции трека: иначе вся вкладка
+                    // строилась бы заново несколько раз в секунду.
+                    Builder(
+                      builder: (context) {
+                        context.select(
+                          (MusicCubit c) => (c.state.library, c.state.active),
+                        );
+                        return PlaylistShelf(
+                          russian: context.russian,
+                          music: music,
+                          state: music.state,
+                          artists: _shelf == 2,
+                          query: '',
+                          onOpen: (id) {
+                            if (busy) return;
+                            music.select(id);
+                            setState(() => _shelf = 0);
+                          },
+                        );
                       },
                     ),
                   ],
                 )
               : _found == null
-              ? list
+              ? CustomScrollView(
+                  key: ValueKey(playlist),
+                  slivers: [?head, list],
+                )
               : CustomScrollView(
                   slivers: [
+                    ?head,
                     OnlineResults(
                       russian: context.russian,
                       results: _found!,

@@ -431,7 +431,11 @@ class _ScenePainter extends CustomPainter {
         if (panorama) place();
         final left = panorama ? -wide / part : 0.0;
         if (back == null) {
-          canvas.drawRect(Rect.fromLTRB(left, 74, 100, 100), fill(0xFF2F7191));
+          // На всём экране поверх моря стоит тёмный текст.
+          canvas.drawRect(
+            Rect.fromLTRB(left, 74, 100, 100),
+            fill(panorama ? 0xFF5C9DB8 : 0xFF2F7191),
+          );
         } else {
           canvas.drawLine(
             Offset(left, 74),

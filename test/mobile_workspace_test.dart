@@ -11,6 +11,7 @@ import 'package:walone/features/atmosphere/domain/atmosphere.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/playlist_shelf.dart';
 import 'package:walone/features/profile/data/profile_backups.dart';
+import 'package:walone/features/statistics/domain/activity.dart';
 import 'package:walone/features/profile/presentation/profile_page.dart';
 import 'package:walone/mobile_workspace.dart';
 import 'package:walone/playback_session.dart';
@@ -93,8 +94,16 @@ void main() {
   );
 
   testWidgets('Навигация телефона и планшета без клавиатуры', (tester) async {
+    final players = <FakeAudio>[];
     final session = (await tester.runAsync(
-      () async => PlaybackSession(root, audio: FakeAudio.new),
+      () async => PlaybackSession(
+        root,
+        audio: () {
+          final player = FakeAudio();
+          players.add(player);
+          return player;
+        },
+      ),
     ))!;
     var closed = false;
     addTearDown(() async {
@@ -204,6 +213,80 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text(label), findsOneWidget);
     }
+    Future<void> openTab(String tab) async {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text(tab),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    // Светлые значки тёмной сцены не остаются на светлых вкладках.
+    Brightness? icons() => SystemChrome.latestStyle?.statusBarIconBrightness;
+    session.timer.toggle();
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.light);
+    await openTab('Музыка');
+    expect(icons(), Brightness.dark);
+    session.timer.toggle();
+    session.timer.reset();
+    await tester.pumpAndSettle();
+    // Серия считается по выбранной вкладке, а не по цели с компьютера.
+    await tester.runAsync(() async {
+      final stats = session.statistics;
+      await stats.initialize();
+      final now = DateTime.now();
+      await stats.database.record(
+        {
+          for (final day in [now, previousDay(now)])
+            dayKey(day): ActivityIncrement()..focusMs = 3600000,
+        },
+        await stats.database.preferences(),
+        {},
+      );
+      await stats.selectPeriod(StatisticsPeriod.all);
+    });
+    await openTab('Статистика');
+    expect(find.text('Дней подряд с целью: 2'), findsOneWidget);
+    await openTab('Музыка');
+    // Позиция трека не перестраивает вкладку целиком.
+    await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
+    final rebuilt = <String>[];
+    debugOnRebuildDirtyWidget = (element, _) =>
+        rebuilt.add('${element.widget.runtimeType}');
+    final library = session.music.state.library;
+    await tester.runAsync(() async {
+      players
+          .singleWhere((p) => p.playing)
+          .position
+          .add(const Duration(seconds: 1));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+    });
+    await tester.pump();
+    debugOnRebuildDirtyWidget = null;
+    expect(session.music.state.position, 1);
+    expect(session.music.state.library, same(library));
+    expect(rebuilt, isNotEmpty);
+    expect(rebuilt, isNot(contains('_Library')));
+    await tester.tap(find.text('Треки'));
+    await tester.pumpAndSettle();
+    // Телефон боком: список доступен, шапка прокручивается вместе с ним.
+    for (final size in const [Size(667, 375), Size(800, 360)]) {
+      tester.view.physicalSize = size;
+      await tester.pumpAndSettle();
+      await tester.drag(find.byType(CustomScrollView), const Offset(0, -400));
+      await tester.pumpAndSettle();
+      expect(
+        find.widgetWithText(ListTile, 'Sunrise').hitTestable(),
+        findsOneWidget,
+      );
+    }
+    tester.view.physicalSize = const Size(360, 720);
+    await tester.pumpAndSettle();
+    await openTab('Фокус');
     tester.view.physicalSize = const Size(1024, 768);
     await tester.pumpAndSettle();
     expect(find.byType(NavigationRail), findsOneWidget);

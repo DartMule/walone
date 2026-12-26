@@ -27,9 +27,16 @@ class _StatsState extends State<_Stats> {
     final focus = _metric == DailyGoalMetric.focus;
     final goal = focus
         ? preferences?.focusGoalMinutes ?? 60
-        : preferences?.dailyGoalMinutes ?? 30;
+        : preferences?.goalMinutes ?? 30;
+    // У каждого дня своя цель: новая не перекрашивает прошлое.
+    double share(String key) {
+      final day = stats.daysByKey[key];
+      final minutes = focus ? day?.focusGoalMinutes : day?.goalMinutes;
+      return _metric.progressMs(day) / ((minutes ?? goal) * 60000);
+    }
+
     final today = _metric.progressMs(stats.daysByKey[dayKey(stats.now)]);
-    final streak = activityStreaks(stats.days, stats.now).current;
+    final streak = currentActivityStreak(stats.now, (key) => share(key) >= 1);
     final month = DateTime(stats.now.year, stats.now.month - _back);
     final count = DateTime(month.year, month.month + 1, 0).day;
     final local = MaterialLocalizations.of(context);
@@ -167,7 +174,9 @@ class _StatsState extends State<_Stats> {
                   _DayKey(
                     day: day,
                     size: size,
-                    share: spent(day) / (goal * 60000),
+                    share: share(
+                      dayKey(DateTime(month.year, month.month, day)),
+                    ),
                     future: _back == 0 && day > stats.now.day,
                     label:
                         '${local.formatMediumDate(DateTime(month.year, month.month, day))}, '
