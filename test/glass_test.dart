@@ -124,7 +124,7 @@ void main() {
               return MediaQuery(
                 data: MediaQuery.of(context)
                     .copyWith(disableAnimations: reduceMotion),
-                child: const AppearanceSettings(),
+                child: const SingleChildScrollView(child: AppearanceSettings()),
               );
             },
           ),

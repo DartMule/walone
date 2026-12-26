@@ -15,8 +15,24 @@ import 'settings_cubit.dart';
 import 'theme_colors.dart';
 import 'windows_update_panel.dart';
 
-class SettingsPage extends StatelessWidget {
+class SettingsPage extends StatefulWidget {
   const SettingsPage({super.key});
+  @override
+  State<SettingsPage> createState() => _SettingsPageState();
+}
+
+class _SettingsPageState extends State<SettingsPage> {
+  late int _section =
+      PageStorage.maybeOf(context)?.readState(context, identifier: _storageKey)
+          as int? ??
+      0;
+  static const _storageKey = 'settings-section';
+
+  void _open(int section) {
+    setState(() => _section = section);
+    PageStorage.maybeOf(context)
+        ?.writeState(context, section, identifier: _storageKey);
+  }
 
   @override
   Widget build(BuildContext context) => Scaffold(
@@ -28,178 +44,268 @@ class SettingsPage extends StatelessWidget {
     body: BlocBuilder<SettingsCubit, SettingsState>(
       builder: (context, state) {
         final settings = context.read<SettingsCubit>();
-        return ListView(
-          padding: EdgeInsets.fromLTRB(
-            WaloneDesign.pagePadding,
-            WaloneDesign.cardPadding,
-            WaloneDesign.pagePadding,
-            WaloneDesign.pagePadding + MediaQuery.paddingOf(context).bottom,
+        final access = context.read<ProfileAccess?>();
+        final sections = <(String, List<Widget>)>[
+          ('Вид', const [AppearanceSettings()]),
+          (
+            'Откуда брать звук',
+            const [OnlineSourcesSettings(), MusicStorageSettings()],
           ),
-          children: [
-            if (context.read<ProfileAccess?>() case final access?) ...[
-              SectionCard(
-                child: ListTile(
-                  contentPadding: EdgeInsets.zero,
-                  leading: const Icon(Icons.devices_rounded),
-                  title: const Text('Мои устройства'),
-                  subtitle: const Text(
-                    'Синхронизация музыки и статистики по Wi-Fi',
-                  ),
-                  trailing: const Icon(Icons.chevron_right),
-                  onTap: () => openDeviceSetup(
-                    context,
-                    access.backups,
-                    true,
-                    manage: true,
+          if (context.read<SpotifySync?>() != null)
+            (
+              'Аккаунты',
+              const [
+                LibrarySyncSettings<SpotifySync>(),
+                LibrarySyncSettings<VkSync>(),
+              ],
+            ),
+          if (access != null)
+            (
+              'Устройства',
+              [
+                SectionCard(
+                  child: ListTile(
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.devices_rounded),
+                    title: const Text('Мои устройства'),
+                    subtitle: const Text(
+                      'Синхронизация музыки и статистики по Wi-Fi',
+                    ),
+                    trailing: const Icon(Icons.chevron_right),
+                    onTap: () => openDeviceSetup(
+                      context,
+                      access.backups,
+                      true,
+                      manage: true,
+                    ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            const AppearanceSettings(),
-            if (Platform.isWindows) const WindowsUpdatePanel(),
-            if (Platform.isMacOS) ...[
+              ],
+            ),
+          (
+            'Запуск и трей',
+            [
               SectionCard(
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Обновления Walone',
+                      'Запуск приложения',
                       style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    const SizedBox(height: 8),
-                    Text(
-                      state.updateReady
-                          ? 'Версия ${state.updateVersion} загружена и готова к установке.'
-                          : 'Walone загружает обновления в фоне и устанавливает их при выходе. Готовую версию можно установить и перезапустить одной кнопкой.',
-                    ),
-                    TextButton(
-                      onPressed: () => settings.command('checkForUpdates'),
-                      child: Text(
-                        state.updateReady
-                            ? 'Обновить и перезапустить'
-                            : 'Проверить обновления…',
+                    SwitchListTile.adaptive(
+                      activeTrackColor: Theme.of(context).colorScheme.primary,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 8,
                       ),
+                      shape: const RoundedRectangleBorder(
+                        borderRadius: BorderRadius.all(Radius.circular(20)),
+                      ),
+                      title: const Text('Запускать при входе в систему'),
+                      value: state.launchAtLogin,
+                      onChanged: state.busy ? null : settings.setLaunchAtLogin,
+                    ),
+                    const Text(
+                      'При входе Walone появится только в трее, без окна. Звук запускается вручную.',
+                    ),
+                    if (Platform.isWindows)
+                      const Text(
+                        'Переключатель показывает регистрацию автозапуска. Windows может отдельно отключить её в настройках приложений.',
+                      ),
+                    if (state.login == LoginStatus.requiresApproval)
+                      const Text(
+                        'Автозапуск ожидает разрешения в настройках системы.',
+                      ),
+                    if (state.login == LoginStatus.notFound)
+                      const Text(
+                        'Система не нашла установленное приложение для автозапуска.',
+                      ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () =>
+                              settings.command('openLoginSettings'),
+                          child: const Text('Настройки автозапуска ОС…'),
+                        ),
+                        TextButton(
+                          onPressed: state.busy ? null : settings.refresh,
+                          child: const Text('Обновить статус'),
+                        ),
+                      ],
                     ),
                   ],
                 ),
               ),
-              const SizedBox(height: 16),
-            ],
-            SectionCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Запуск приложения',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  SwitchListTile.adaptive(
-                    activeTrackColor: Theme.of(context).colorScheme.primary,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 16,
-                      vertical: 8,
+              SectionCard(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      Platform.isMacOS ? 'Строка меню' : 'Системный трей',
+                      style: Theme.of(context).textTheme.titleMedium,
                     ),
-                    shape: const RoundedRectangleBorder(
-                      borderRadius: BorderRadius.all(Radius.circular(20)),
-                    ),
-                    title: const Text('Запускать при входе в систему'),
-                    value: state.launchAtLogin,
-                    onChanged: state.busy ? null : settings.setLaunchAtLogin,
-                  ),
-                  const Text(
-                    'При входе Walone появится только в трее, без окна. Звук запускается вручную.',
-                  ),
-                  if (Platform.isWindows)
+                    const SizedBox(height: 8),
                     const Text(
-                      'Переключатель показывает регистрацию автозапуска. Windows может отдельно отключить её в настройках приложений.',
+                      'Закрытие окна оставляет Walone работать в фоне. Значок позволяет вернуть окно, поставить все звуки на паузу, выбрать набор или завершить приложение.',
                     ),
-                  if (state.login == LoginStatus.requiresApproval)
-                    const Text(
-                      'Автозапуск ожидает разрешения в настройках системы.',
+                    if (!state.trayAvailable)
+                      const Text(
+                        'Значок недоступен. Окно останется доступным; попробуйте восстановить значок.',
+                      ),
+                    Wrap(
+                      spacing: 8,
+                      children: [
+                        TextButton(
+                          onPressed: () => settings.command('restoreTray'),
+                          child: const Text('Восстановить значок'),
+                        ),
+                        TextButton(
+                          onPressed: state.trayAvailable
+                              ? () => settings.command('hide')
+                              : null,
+                          child: const Text('Скрыть в трей'),
+                        ),
+                        TextButton(
+                          onPressed: () => settings.command('quit'),
+                          child: const Text('Завершить Walone'),
+                        ),
+                      ],
                     ),
-                  if (state.login == LoginStatus.notFound)
-                    const Text(
-                      'Система не нашла установленное приложение для автозапуска.',
-                    ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: () => settings.command('openLoginSettings'),
-                        child: const Text('Настройки автозапуска ОС…'),
-                      ),
-                      TextButton(
-                        onPressed: state.busy ? null : settings.refresh,
-                        child: const Text('Обновить статус'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            SectionCard(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    Platform.isMacOS ? 'Строка меню' : 'Системный трей',
-                    style: Theme.of(context).textTheme.titleMedium,
-                  ),
-                  const SizedBox(height: 8),
-                  const Text(
-                    'Закрытие окна оставляет Walone работать в фоне. Значок позволяет вернуть окно, поставить все звуки на паузу, выбрать набор или завершить приложение.',
-                  ),
-                  if (!state.trayAvailable)
-                    const Text(
-                      'Значок недоступен. Окно останется доступным; попробуйте восстановить значок.',
-                    ),
-                  Wrap(
-                    spacing: 8,
-                    children: [
-                      TextButton(
-                        onPressed: () => settings.command('restoreTray'),
-                        child: const Text('Восстановить значок'),
-                      ),
-                      TextButton(
-                        onPressed: state.trayAvailable
-                            ? () => settings.command('hide')
-                            : null,
-                        child: const Text('Скрыть в трей'),
-                      ),
-                      TextButton(
-                        onPressed: () => settings.command('quit'),
-                        child: const Text('Завершить Walone'),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 16),
-            if (context.read<SpotifySync?>() != null) ...const [
-              LibrarySyncSettings<SpotifySync>(),
-              SizedBox(height: 16),
-              LibrarySyncSettings<VkSync>(),
-              SizedBox(height: 16),
-            ],
-            const OnlineSourcesSettings(),
-            const SizedBox(height: 16),
-            const MusicStorageSettings(),
-            const SizedBox(height: 16),
-            const KeyboardDiagnostics(),
-            const SizedBox(height: 16),
-            const SensorPanel(),
-            if (state.error != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 16),
-                child: SelectableText(
-                  state.error!,
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
+                  ],
                 ),
               ),
-          ],
+            ],
+          ),
+          if (Platform.isMacOS)
+            (
+              'Обновления',
+              [
+                SectionCard(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Обновления Walone',
+                        style: Theme.of(context).textTheme.titleMedium,
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        state.updateReady
+                            ? 'Версия ${state.updateVersion} загружена и готова к установке.'
+                            : 'Walone загружает обновления в фоне и устанавливает их при выходе. Готовую версию можно установить и перезапустить одной кнопкой.',
+                      ),
+                      TextButton(
+                        onPressed: () => settings.command('checkForUpdates'),
+                        child: Text(
+                          state.updateReady
+                              ? 'Обновить и перезапустить'
+                              : 'Проверить обновления…',
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            )
+          else if (Platform.isWindows)
+            ('Обновления', const [WindowsUpdatePanel()]),
+          ('Диагностика', const [KeyboardDiagnostics(), SensorPanel()]),
+        ];
+        final theme = Theme.of(context);
+        final padding = EdgeInsets.fromLTRB(
+          WaloneDesign.pagePadding,
+          WaloneDesign.cardPadding,
+          WaloneDesign.pagePadding,
+          WaloneDesign.pagePadding + MediaQuery.paddingOf(context).bottom,
+        );
+        final error = state.error == null
+            ? null
+            : Padding(
+                padding: const EdgeInsets.only(bottom: 16),
+                child: SelectableText(
+                  state.error!,
+                  style: TextStyle(color: theme.colorScheme.error),
+                ),
+              );
+        List<Widget> cards(List<Widget> items) => [
+          for (final item in items)
+            Padding(padding: const EdgeInsets.only(bottom: 16), child: item),
+        ];
+        return LayoutBuilder(
+          builder: (context, box) {
+            // В узком окне всё подряд: списку разделов нет места.
+            if (box.maxWidth < 720) {
+              return ListView(
+                padding: padding,
+                children: [
+                  ?error,
+                  for (final (title, items) in sections) ...[
+                    Padding(
+                      padding: const EdgeInsets.only(top: 8, bottom: 12),
+                      child: Text(title, style: theme.textTheme.titleLarge),
+                    ),
+                    ...cards(items),
+                  ],
+                ],
+              );
+            }
+            final current = _section.clamp(0, sections.length - 1);
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SizedBox(
+                  width: 200,
+                  child: ListView(
+                    padding: const EdgeInsets.fromLTRB(12, 16, 0, 16),
+                    children: [
+                      for (final (i, (title, _)) in sections.indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 2),
+                          child: Material(
+                            type: MaterialType.transparency,
+                            child: ListTile(
+                              dense: true,
+                              title: Text(title),
+                              selected: i == current,
+                              selectedColor: theme.colorScheme.onSurface,
+                              selectedTileColor:
+                                  theme.colorScheme.surfaceContainerHigh,
+                              shape: const RoundedRectangleBorder(
+                                borderRadius: BorderRadius.all(
+                                  Radius.circular(10),
+                                ),
+                              ),
+                              onTap: () => _open(i),
+                            ),
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+                Expanded(
+                  child: ListView(
+                    key: ValueKey(sections[current].$1),
+                    padding: padding,
+                    children: [
+                      for (final child in [
+                        ?error,
+                        ...cards(sections[current].$2),
+                      ])
+                        Align(
+                          alignment: Alignment.topLeft,
+                          child: ConstrainedBox(
+                            constraints: const BoxConstraints(maxWidth: 720),
+                            child: child,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
         );
       },
     ),
@@ -221,159 +327,236 @@ class AppearanceSettings extends StatelessWidget {
         !appearance.followsSystem &&
         !appearance.reduceTransparency;
     final value = highContrast ? 0.0 : appearance.transparency(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 16),
-      child: SectionCard(
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              'Тема приложения',
-              style: Theme.of(context).textTheme.titleMedium,
-            ),
-            const SizedBox(height: 8),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 360),
-              child: GlassPanel(
-                radius: WaloneDesign.controlRadius,
-                child: Padding(
-                  padding: const EdgeInsets.all(4),
-                  child: SizedBox(
-                    width: double.infinity,
-                    height:
-                        (MediaQuery.textScalerOf(context).scale(14) * 1.5 + 16)
-                            .clamp(40.0, double.infinity),
-                    child: LayoutBuilder(
-                      builder: (context, constraints) {
-                        const modes = [
-                          ThemeMode.system,
-                          ThemeMode.light,
-                          ThemeMode.dark,
-                        ];
-                        const labels = ['Системная', 'Светлая', 'Тёмная'];
-                        final width = constraints.maxWidth / modes.length;
-                        return Stack(
-                          children: [
-                            AnimatedPositioned(
-                              duration: MediaQuery.disableAnimationsOf(context)
-                                  ? Duration.zero
-                                  : WaloneDesign.motion,
-                              curve: Curves.easeOutCubic,
-                              left: modes.indexOf(appearance.themeMode) * width,
-                              top: 0,
-                              bottom: 0,
-                              width: width,
-                              child: const IgnorePointer(
-                                child: GlassPanel(
-                                  key: ValueKey('theme-selection-bubble'),
-                                  radius: WaloneDesign.controlRadius,
-                                  child: SizedBox.expand(),
-                                ),
+    return SectionCard(
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Тема приложения',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 520),
+            child: GlassPanel(
+              radius: WaloneDesign.controlRadius,
+              child: Padding(
+                padding: const EdgeInsets.all(4),
+                child: SizedBox(
+                  width: double.infinity,
+                  height:
+                      MediaQuery.textScalerOf(context).scale(14) * 1.5 + 104,
+                  child: LayoutBuilder(
+                    builder: (context, constraints) {
+                      const modes = [
+                        ThemeMode.system,
+                        ThemeMode.light,
+                        ThemeMode.dark,
+                      ];
+                      const labels = ['Системная', 'Светлая', 'Тёмная'];
+                      final width = constraints.maxWidth / modes.length;
+                      return Stack(
+                        children: [
+                          AnimatedPositioned(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : WaloneDesign.motion,
+                            curve: Curves.easeOutCubic,
+                            left: modes.indexOf(appearance.themeMode) * width,
+                            top: 0,
+                            bottom: 0,
+                            width: width,
+                            child: const IgnorePointer(
+                              child: GlassPanel(
+                                key: ValueKey('theme-selection-bubble'),
+                                radius: WaloneDesign.controlRadius,
+                                child: SizedBox.expand(),
                               ),
                             ),
-                            Row(
-                              children: [
-                                for (
-                                  var index = 0;
-                                  index < modes.length;
-                                  index++
-                                )
-                                  Expanded(
-                                    child: Semantics(
-                                      selected:
-                                          appearance.themeMode == modes[index],
-                                      child: TextButton(
-                                        style: TextButton.styleFrom(
-                                          minimumSize: const Size(
-                                            0,
-                                            double.infinity,
-                                          ),
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                          ),
-                                          foregroundColor:
-                                              appearance.themeMode ==
-                                                  modes[index]
-                                              ? Theme.of(context)
-                                                    .colorScheme
-                                                    .primary
-                                              : Theme.of(context)
-                                                    .colorScheme
-                                                    .onSurface,
+                          ),
+                          Row(
+                            children: [
+                              for (var index = 0; index < modes.length; index++)
+                                Expanded(
+                                  child: Semantics(
+                                    selected:
+                                        appearance.themeMode == modes[index],
+                                    child: TextButton(
+                                      style: TextButton.styleFrom(
+                                        minimumSize: const Size(
+                                          0,
+                                          double.infinity,
                                         ),
-                                        onPressed: appearance.ready
-                                            ? () => appearance.setThemeMode(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 8,
+                                        ),
+                                        foregroundColor:
+                                            appearance.themeMode == modes[index]
+                                            ? Theme.of(context)
+                                                  .colorScheme
+                                                  .primary
+                                            : Theme.of(context)
+                                                  .colorScheme
+                                                  .onSurface,
+                                      ),
+                                      onPressed: appearance.ready
+                                          ? () => appearance.setThemeMode(
+                                              modes[index],
+                                            )
+                                          : null,
+                                      child: Column(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          _ThemePreview(
+                                            modes[index],
+                                            selected:
+                                                appearance.themeMode ==
                                                 modes[index],
-                                              )
-                                            : null,
-                                        child: Text(
-                                          labels[index],
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                        ),
+                                          ),
+                                          const SizedBox(height: 8),
+                                          Text(
+                                            labels[index],
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                          ),
+                                        ],
                                       ),
                                     ),
                                   ),
-                              ],
-                            ),
-                          ],
-                        );
-                      },
-                    ),
+                                ),
+                            ],
+                          ),
+                        ],
+                      );
+                    },
                   ),
                 ),
               ),
             ),
-            const SizedBox(height: 20),
-            const ThemeColors(),
-            const SizedBox(height: 20),
+          ),
+          const SizedBox(height: 20),
+          const ThemeColors(),
+          const SizedBox(height: 20),
+          Text(
+            'Материал интерфейса',
+            style: Theme.of(context).textTheme.titleMedium,
+          ),
+          const SizedBox(height: 8),
+          const Text(
+            'Глубина меняет материал, кромку и тени панелей. В тёмной теме объёмные поверхности светлее.',
+          ),
+          if (appearance.systemAvailable)
+            CheckboxListTile(
+              contentPadding: EdgeInsets.zero,
+              controlAffinity: ListTileControlAffinity.leading,
+              title: const Text('Автоматически по материалу macOS'),
+              value: appearance.followsSystem,
+              onChanged: appearance.ready
+                  ? (value) => appearance.followSystem(value!)
+                  : null,
+            ),
+          const SizedBox(height: 12),
+          const Text('Глубина интерфейса'),
+          GainSlider(
+            label: 'Глубина интерфейса',
+            value: value,
+            live: true,
+            onChanged: enabled ? appearance.setTransparency : null,
+          ),
+          const Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [Text('Плоско'), Text('Объёмно')],
+          ),
+          const SizedBox(height: 8),
+          Text(
+            appearance.reduceTransparency
+                ? 'В системе отключена прозрачность. Эффекты объёма отключены; ваше значение сохранено.'
+                : highContrast
+                ? 'В системе включён повышенный контраст. Эффекты объёма отключены; ваше значение сохранено.'
+                : appearance.followsSystem
+                ? 'Управляется macOS'
+                : 'Изменения применяются сразу и сохраняются автоматически.',
+          ),
+          if (appearance.error != null)
             Text(
-              'Материал интерфейса',
-              style: Theme.of(context).textTheme.titleMedium,
+              appearance.error!,
+              style: TextStyle(color: Theme.of(context).colorScheme.error),
             ),
-            const SizedBox(height: 8),
-            const Text(
-              'Глубина меняет материал, кромку и тени панелей. В тёмной теме объёмные поверхности светлее.',
-            ),
-            if (appearance.systemAvailable)
-              CheckboxListTile(
-                contentPadding: EdgeInsets.zero,
-                controlAffinity: ListTileControlAffinity.leading,
-                title: const Text('Автоматически по материалу macOS'),
-                value: appearance.followsSystem,
-                onChanged: appearance.ready
-                    ? (value) => appearance.followSystem(value!)
-                    : null,
-              ),
-            const SizedBox(height: 12),
-            const Text('Глубина интерфейса'),
-            GainSlider(
-              label: 'Глубина интерфейса',
-              value: value,
-              live: true,
-              onChanged: enabled ? appearance.setTransparency : null,
-            ),
-            const Row(
-              mainAxisAlignment: MainAxisAlignment.spaceBetween,
-              children: [Text('Плоско'), Text('Объёмно')],
-            ),
-            const SizedBox(height: 8),
-            Text(
-              appearance.reduceTransparency
-                  ? 'В системе отключена прозрачность. Эффекты объёма отключены; ваше значение сохранено.'
-                  : highContrast
-                  ? 'В системе включён повышенный контраст. Эффекты объёма отключены; ваше значение сохранено.'
-                  : appearance.followsSystem
-                  ? 'Управляется macOS'
-                  : 'Изменения применяются сразу и сохраняются автоматически.',
-            ),
-            if (appearance.error != null)
-              Text(
-                appearance.error!,
-                style: TextStyle(color: Theme.of(context).colorScheme.error),
-              ),
-          ],
+        ],
+      ),
+    );
+  }
+}
+
+/// Окно Walone в миниатюре; у системной темы — обе половины.
+class _ThemePreview extends StatelessWidget {
+  const _ThemePreview(this.mode, {required this.selected});
+  final ThemeMode mode;
+  final bool selected;
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = WaloneGlassHost.maybeOf(context)!.accentColor;
+    Widget half(Brightness brightness) {
+      final theme = WaloneDesign.theme(brightness, accentColor: accent);
+      final colors = theme.colorScheme;
+      Widget line(double share, Color color) => FractionallySizedBox(
+        widthFactor: share,
+        child: Container(
+          height: 5,
+          margin: const EdgeInsets.only(bottom: 5),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(3),
+          ),
         ),
+      );
+      return Expanded(
+        child: ColoredBox(
+          color: theme.scaffoldBackgroundColor,
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(child: ColoredBox(color: colors.surfaceContainerHigh)),
+              Expanded(
+                flex: 3,
+                child: Padding(
+                  padding: const EdgeInsets.all(8),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      line(0.6, colors.primary),
+                      line(0.9, colors.outlineVariant),
+                      line(0.75, colors.outlineVariant),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    return Container(
+      height: 72,
+      clipBehavior: Clip.antiAlias,
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(10)),
+      foregroundDecoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(
+          width: selected ? 2 : 1,
+          color: selected
+              ? Theme.of(context).colorScheme.primary
+              : Theme.of(context).colorScheme.outlineVariant,
+        ),
+      ),
+      child: Row(
+        children: [
+          if (mode != ThemeMode.dark) half(Brightness.light),
+          if (mode != ThemeMode.light) half(Brightness.dark),
+        ],
       ),
     );
   }

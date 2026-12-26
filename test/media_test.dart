@@ -1526,7 +1526,7 @@ void main() {
         find.descendant(of: expandedPlayer, matching: find.text('Клавиатура')),
       );
       await settle();
-      expect(find.text('Звук вашей клавиатуры'), findsOneWidget);
+      expect(find.byType(KeyboardPage), findsOneWidget);
       await tester.runAsync(() async {
         final selected = music.stream.firstWhere(
           (state) => state.library.selectedID == state.library.playingID,
@@ -1636,7 +1636,7 @@ void main() {
           .position;
       for (
         var step = 0;
-        step < 10 &&
+        step < 30 &&
             find.text('Запускать при входе в систему').evaluate().isEmpty;
         step++
       ) {
@@ -1758,7 +1758,7 @@ void main() {
         ),
       );
       await settle();
-      expect(find.text('Звук вашей клавиатуры'), findsOneWidget);
+      expect(find.byType(KeyboardPage), findsOneWidget);
       expect(music.state.playing, isTrue);
       await tester.tap(
         find.descendant(

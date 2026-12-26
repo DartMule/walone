@@ -37,7 +37,7 @@ void main() {
     });
     var rows = 0;
     debugOnRebuildDirtyWidget = (element, _) {
-      if (element.widget is SectionCard && element.widget.key != null) rows++;
+      if (element.widget.key is ValueKey<(String, String)>) rows++;
     };
     await tester.pumpWidget(
       BlocProvider.value(

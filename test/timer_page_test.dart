@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/core/widgets.dart';
@@ -85,6 +86,26 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
     await timer.close();
   });
+
+  testWidgets('Значки строки состояния светлеют вместе со сценой', (
+    tester,
+  ) async {
+    final timer = TimerCubit(now: () => DateTime(2026));
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: timer,
+        child: const MaterialApp(home: TimerPage(header: SizedBox())),
+      ),
+    );
+    await tester.pumpAndSettle();
+    Brightness? icons() => SystemChrome.latestStyle?.statusBarIconBrightness;
+    expect(icons(), Brightness.dark);
+    timer.toggle();
+    await tester.pumpAndSettle();
+    expect(icons(), Brightness.light);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await timer.close();
+  }, variant: TargetPlatformVariant.only(TargetPlatform.android));
 
   testWidgets('Полоса этапов: пройденные полны, будущие пусты', (tester) async {
     var now = DateTime(2026);
