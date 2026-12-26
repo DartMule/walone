@@ -267,6 +267,44 @@ void main() {
       expect(await music.findDuplicates(), isEmpty);
     });
 
+    test('Песня без пометки не сливает две разные темы', () async {
+      final added = await importer.addSynced(
+        [
+          song('a', 'Theme'),
+          song('b', 'Theme (from A)'),
+          song('c', 'Theme (from B)'),
+        ],
+        service: 'Spotify',
+        playlistID: 'online:tracks',
+        name: 'Любимые',
+        onTop: false,
+        check: () {},
+      );
+      expect(added, 2);
+      expect(library().tracksIn('online:tracks').map((track) => track.title), [
+        'Theme',
+        'Theme (from B)',
+      ]);
+    });
+
+    test('Переименование при открытом диалоге не откатывается', () async {
+      await music.accept([
+        online('vk:1_1', 'Old [NR]'),
+        online('spotify:a', 'Old'),
+      ]);
+      final pairs = await music.findDuplicates();
+      await music.repository.commit(
+        library().copyWith(
+          tracks: [
+            for (final track in library().tracks)
+              track.copyWith(title: 'Corrected title'),
+          ],
+        ),
+      );
+      await music.mergeDuplicates(pairs);
+      expect(library().tracks.single.title, 'Corrected title');
+    });
+
     test('Устаревший список пар не убирает изменившуюся запись', () async {
       final keep = online('vk:1_1', 'Песня');
       final drop = online('spotify:a', 'Песня [NR]');

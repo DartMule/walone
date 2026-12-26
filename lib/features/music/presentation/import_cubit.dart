@@ -1130,18 +1130,33 @@ class ImportCubit extends Cubit<ImportState> {
         .add(track);
     known.values.toSet().forEach(index);
     var indexed = 0;
+    // Копия должна совпасть со всеми, кто уже слился с тем же треком: песня
+    // без пометки подходит и к «from A», и к «from B».
+    final merged = <String, Set<Recording>>{};
     MusicTrack? same(Map<String, dynamic> song) {
-      final title = '${song['name']}', artists = metadataArtistNames(song);
-      final duration = (song['duration'] as num).toDouble();
-      return titles[recordingTitle(title, artists)]
+      final artists = metadataArtistNames(song);
+      final Recording recording = (
+        title: '${song['name']}',
+        artists: artists,
+        duration: (song['duration'] as num).toDouble(),
+      );
+      final found = titles[recordingTitle(recording.title, artists)]
           ?.where(
-            (t) => sameRecording(
-              (title: t.title, artists: t.artists, duration: t.duration),
-              (title: title, artists: artists, duration: duration),
-              sameService: t.sourceIDs.any((key) => key.contains('$source:')),
-            ),
+            (t) =>
+                sameRecording(
+                  (title: t.title, artists: t.artists, duration: t.duration),
+                  recording,
+                  sameService: t.sourceIDs.any(
+                    (key) => key.contains('$source:'),
+                  ),
+                ) &&
+                (merged[t.id] ?? const {}).every(
+                  (other) => sameRecording(other, recording, sameService: true),
+                ),
           )
           .firstOrNull;
+      if (found != null) (merged[found.id] ??= {}).add(recording);
+      return found;
     }
 
     return (Map<String, dynamic> song) {
