@@ -46,7 +46,7 @@
             android:layout_height="match_parent" android:background="@android:color/transparent"
             android:src="@drawable/widget_next" android:tint="@color/widget_text"
             android:contentDescription="@string/widget_next" />
-        <Space android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
+        <TextView android:layout_width="0dp" android:layout_height="1dp" android:layout_weight="1" />
         <TextView android:id="@+id/widget_reset" android:layout_width="wrap_content"
             android:layout_height="match_parent" android:gravity="center" android:paddingHorizontal="12dp"
             android:textColor="@color/widget_muted" android:text="@string/widget_stop" />
