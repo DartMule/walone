@@ -427,10 +427,8 @@ class MusicCubit extends Cubit<MusicState> {
         trackID: library.trackID == null ? null : swap(library.trackID!),
       ),
       replaced: next.keys.toSet(),
+      moved: {for (final MapEntry(:key, :value) in next.entries) key: value.id},
     );
-    await repository.copies.move({
-      for (final MapEntry(:key, :value) in next.entries) key: value.id,
-    });
     for (final track in library.tracks) {
       if (next[track.id] case final other?) {
         await repository.online.moveChoice(track.id, other.id);
@@ -615,6 +613,10 @@ class MusicCubit extends Cubit<MusicState> {
           sameService: false,
         )) {
           await repository.copies.merge([(keep: result, drop: removed)]);
+        } else {
+          await repository.copies.keepOnly({
+            for (final track in repository.library.tracks) track.id,
+          });
         }
         for (final listener in onMerged) {
           await listener([(keep: result, drop: removed)]);
@@ -862,7 +864,7 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   // Файл той же записи встаёт на место онлайн-трека во всех плейлистах.
-  Future<MusicLibrary> _replaceOnline(
+  Future<(MusicLibrary, Map<String, String>)> _replaceOnline(
     List<MusicTrack> tracks,
     String? replacing,
   ) async {
@@ -884,13 +886,13 @@ class MusicCubit extends Cubit<MusicState> {
               ? files.singleOrNull
               : sources[track.sourceID]),
     };
-    if (swaps.isEmpty) return library;
+    if (swaps.isEmpty) return (library, const <String, String>{});
     String? swap(String? id) => swaps[id]?.id ?? id;
     _loaded = swap(_loaded);
     _remaining = [];
     _history = [];
     final known = library.tracks.map((t) => t.id).toSet();
-    return library.copyWith(
+    final next = library.copyWith(
       tracks: [
         for (final track in library.tracks)
           if (swaps[track.id] case final file?) ...[
@@ -908,11 +910,16 @@ class MusicCubit extends Cubit<MusicState> {
       ],
       trackID: swap(library.trackID),
     );
+    return (
+      next,
+      {for (final MapEntry(:key, :value) in swaps.entries) key: value.id},
+    );
   }
 
   Future<void> _commitAccepted(
     MusicLibrary next, {
     Set<String> replaced = const {},
+    Map<String, String> moved = const {},
   }) async {
     final previous = repository.library.trackID;
     // После замены онлайн-трека файлом подборка исполнителя может опустеть
@@ -929,7 +936,7 @@ class MusicCubit extends Cubit<MusicState> {
             !(playing?.trackIDs.contains(next.trackID) ?? false)) {
       next = next.copyWith(playingID: allMusicID);
     }
-    await repository.commit(next, replaced: replaced);
+    await repository.commit(next, replaced: replaced, moved: moved);
     if (_fetching == null ||
         _fetching != previous ||
         next.trackID == previous) {
@@ -960,7 +967,7 @@ class MusicCubit extends Cubit<MusicState> {
     // Фоновое обновление не меняет открытый список и очередь.
     bool background = false,
   }) => _transaction(() async {
-    final library = await _replaceOnline(tracks, replacingOnline);
+    final (library, moved) = await _replaceOnline(tracks, replacingOnline);
     final replaced = {
       if (replacingOnline != null && library.track(replacingOnline) == null)
         replacingOnline,
@@ -990,7 +997,11 @@ class MusicCubit extends Cubit<MusicState> {
     final id = playlistID ?? importPlaylistID ?? const Uuid().v4();
     if (id == allMusicID ||
         library.artists.any((a) => artistMusicID(a) == id)) {
-      await _commitAccepted(library.copyWith(tracks: all), replaced: replaced);
+      await _commitAccepted(
+        library.copyWith(tracks: all),
+        replaced: replaced,
+        moved: moved,
+      );
       return;
     }
     final existing = library.playlist(id);
@@ -1039,6 +1050,7 @@ class MusicCubit extends Cubit<MusicState> {
         position: stops ? 0 : library.position,
       ),
       replaced: replaced,
+      moved: moved,
     );
     _publish();
   });
