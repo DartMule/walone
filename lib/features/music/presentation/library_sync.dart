@@ -18,6 +18,7 @@ class SyncList {
     required this.name,
     this.enabled = false,
     this.playlistID,
+    this.owner,
     this.seen = const {},
     this.shared = const {},
   });
@@ -27,6 +28,9 @@ class SyncList {
 
   /// Плейлист Walone, в который добавляются треки.
   final String? playlistID;
+
+  /// Чья это «Моя музыка» VK: у списка нет плейлиста, пока он пуст.
+  final String? owner;
 
   /// Треки, которые уже были предложены: удалённое в Walone не возвращается.
   final Set<String> seen;
@@ -40,6 +44,7 @@ class SyncList {
     name: row['name'] as String,
     enabled: row['enabled'] as bool,
     playlistID: row['playlistID'] as String?,
+    owner: row['owner'] as String?,
     seen: (row['seen'] as List<dynamic>).cast<String>().toSet(),
     shared: (row['shared'] as Map<String, dynamic>? ?? const {}).cast(),
   );
@@ -48,6 +53,7 @@ class SyncList {
     String? name,
     bool? enabled,
     String? playlistID,
+    String? owner,
     Set<String>? seen,
     Map<String, String>? shared,
   }) => SyncList(
@@ -55,6 +61,7 @@ class SyncList {
     name: name ?? this.name,
     enabled: enabled ?? this.enabled,
     playlistID: playlistID ?? this.playlistID,
+    owner: owner ?? this.owner,
     seen: seen ?? this.seen,
     shared: shared ?? this.shared,
   );
@@ -63,6 +70,7 @@ class SyncList {
     'name': name,
     'enabled': enabled,
     if (playlistID != null) 'playlistID': playlistID,
+    if (owner != null) 'owner': owner,
     'seen': seen.toList(),
     if (shared.isNotEmpty) 'shared': shared,
   };
@@ -288,10 +296,22 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   }
 
   Future<({int count, SyncList updated})> _update(SyncList list) async {
-    final library = importer.music.repository.library;
-    if (list.playlistID != null && library.playlist(list.playlistID) == null) {
-      // Плейлист удалён в Walone: сам он не возвращается.
-      return (count: 0, updated: SyncList(uri: list.uri, name: list.name));
+    // Плейлист удалён в Walone: сам он не возвращается.
+    ({int count, SyncList updated})? deleted() =>
+        list.playlistID != null &&
+            importer.music.repository.library.playlist(list.playlistID) == null
+        ? (
+            count: 0,
+            updated: SyncList(
+              uri: list.uri,
+              name: list.name,
+              owner: list.owner,
+            ),
+          )
+        : null;
+    // Чья «Моя музыка», известно только после её чтения.
+    if (list.uri != session.likedURI) {
+      if (deleted() case final result?) return result;
     }
     final service = session.service;
     final songs = {
@@ -307,6 +327,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
     _check();
     final key = session.playlistKey(list.uri);
     list = _forAccount(list, key);
+    if (deleted() case final result?) return result;
     var target =
         list.playlistID ?? importer.syncPlaylistID(service, list.name, key);
     // Два плейлиста с одним именем не должны слиться в один.
@@ -367,21 +388,17 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   /// У «Моей музыки» VK общий адрес на все аккаунты, а история и плейлист
   /// свои у каждого: прежний список откладывается до возвращения владельца.
   SyncList _forAccount(SyncList list, String key) {
-    final saved = _account.firstMatch(list.playlistID ?? '')?[1];
-    if (list.uri != session.likedURI ||
-        saved == null ||
-        saved == key ||
-        // Страница не сообщила, чья это музыка.
-        key.startsWith('_')) {
-      return list;
-    }
     final uri = 'vk:playlist:$key';
+    // Не VK, или страница не сообщила, чья это музыка.
+    if (list.uri != session.likedURI || !_account.hasMatch(uri)) return list;
+    final saved = list.owner ?? _account.firstMatch(list.playlistID ?? '')?[1];
+    if (saved == key) return list;
+    final archived = state.lists.where((l) => l.uri == uri).firstOrNull;
+    // Владелец ещё не записан, истории у списка нет.
+    if (saved == null && archived == null) return list.copyWith(owner: key);
     final current =
-        state.lists
-            .where((l) => l.uri == uri)
-            .firstOrNull
-            ?.copyWith(uri: list.uri, enabled: true) ??
-        SyncList(uri: list.uri, name: list.name, enabled: true);
+        archived?.copyWith(uri: list.uri, enabled: true, owner: key) ??
+        SyncList(uri: list.uri, name: list.name, enabled: true, owner: key);
     _emit(
       state.copyWith(
         status: state.status,
@@ -389,7 +406,8 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
           for (final other in state.lists)
             if (other.uri == list.uri) ...[
               current,
-              list.copyWith(uri: 'vk:playlist:$saved', enabled: false),
+              if (saved != null)
+                list.copyWith(uri: 'vk:playlist:$saved', enabled: false),
             ] else if (other.uri != uri)
               other,
         ],
