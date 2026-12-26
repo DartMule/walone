@@ -8,8 +8,10 @@ import '../domain/music.dart';
 /// «Theme (from A)», и к «Theme (from B)», а между собой они разные: без этой
 /// памяти вторая слилась бы с первой при следующем импорте.
 class MergedCopies {
-  MergedCopies(this.file);
-  final File file;
+  MergedCopies(File file) : _store = JsonStore(file);
+
+  /// Один на всё время: после неудачного чтения он не даёт перезаписать файл.
+  final JsonStore _store;
 
   /// ID трека, затем ключ копии вида `spotify:id`.
   Map<String, Map<String, Recording>> _rows = {};
@@ -20,33 +22,47 @@ class MergedCopies {
       track.online ? track.sourceID!.substring('online:'.length) : null;
 
   Future<void> load(Set<String> tracks) async {
-    final saved = await JsonStore(file).read();
-    _rows = {
-      for (final MapEntry(key: id, value: copies) in {...?saved}.entries)
-        if (tracks.contains(id))
-          id: {
-            for (final MapEntry(:key, :value) in jsonMap(copies).entries)
-              key: (
-                title: value['title'] as String,
-                artists: (value['artists'] as List<dynamic>).cast<String>(),
-                duration: (value['duration'] as num).toDouble(),
-              ),
-          },
-    };
+    final saved = await _store.read();
+    try {
+      _rows = _parse(saved, tracks);
+    } catch (_) {
+      _store.protect();
+      rethrow;
+    }
   }
+
+  static Map<String, Map<String, Recording>> _parse(
+    Map<String, dynamic>? saved,
+    Set<String> tracks,
+  ) => {
+    for (final MapEntry(key: id, value: copies) in {...?saved}.entries)
+      if (tracks.contains(id))
+        id: {
+          for (final MapEntry(:key, :value) in jsonMap(copies).entries)
+            key: (
+              title: value['title'] as String,
+              artists: (value['artists'] as List<dynamic>).cast<String>(),
+              duration: (value['duration'] as num).toDouble(),
+            ),
+        },
+  };
 
   /// Первое написание точнее нынешнего названия, поэтому не меняется.
   Future<void> add(Map<String, Map<String, Recording>> copies) async {
     var changed = false;
     for (final MapEntry(key: id, value: rows) in copies.entries) {
-      for (final MapEntry(:key, :value) in rows.entries) {
-        (_rows[id] ??= {}).putIfAbsent(key, () {
-          changed = true;
-          return value;
-        });
-      }
+      if (_put(id, rows)) changed = true;
     }
     if (changed) await _save();
+  }
+
+  bool _put(String id, Map<String, Recording> copies) {
+    final rows = _rows[id] ??= {};
+    final before = rows.length;
+    for (final MapEntry(:key, :value) in copies.entries) {
+      rows.putIfAbsent(key, () => value);
+    }
+    return rows.length > before;
   }
 
   /// Трек [drop] слит с [keep]: вместе с ним переходят и его копии.
@@ -54,21 +70,26 @@ class MergedCopies {
     Iterable<({MusicTrack keep, MusicTrack drop})> pairs,
   ) async {
     for (final (:keep, :drop) in pairs) {
-      await add({
-        keep.id: {
-          // Название оставшегося трека могло стать короче.
-          ?keyOf(keep): recordingOf(keep),
-          ...of(drop.id),
-          ?keyOf(drop): recordingOf(drop),
-        },
-      });
+      // Название оставшегося трека могло стать короче.
+      if (keyOf(keep) case final key?) _put(keep.id, {key: recordingOf(keep)});
+      // Память копии точнее её нынешнего названия, поэтому идёт первой.
+      _put(keep.id, of(drop.id));
+      if (keyOf(drop) case final key?) _put(keep.id, {key: recordingOf(drop)});
       _rows.remove(drop.id);
     }
     await _save();
   }
 
+  /// Трек удалён из медиатеки: вернувшись, он начнёт с чистого листа.
+  Future<void> keepOnly(Set<String> tracks) async {
+    final before = _rows.length;
+    _rows.removeWhere((id, _) => !tracks.contains(id));
+    if (_rows.length < before) await _save();
+  }
+
   /// Трек получил новый ID.
   Future<void> move(Map<String, String> ids) async {
+    if (!_rows.keys.any(ids.containsKey)) return;
     final rows = <String, Map<String, Recording>>{};
     for (final MapEntry(:key, :value) in _rows.entries) {
       // Под новым ID трек мог уже быть: память обоих складывается.
@@ -80,7 +101,7 @@ class MergedCopies {
 
   Future<void> _save() async {
     try {
-      await JsonStore(file).write({
+      await _store.write({
         for (final MapEntry(key: id, value: copies) in _rows.entries)
           id: {
             for (final MapEntry(:key, :value) in copies.entries)
@@ -93,6 +114,8 @@ class MergedCopies {
       });
     } on FileSystemException {
       // Медиатека уже сохранена: запись повторится при следующем слиянии.
+    } on StateError {
+      // Файл не прочитался: оставляем его как есть, память живёт до выхода.
     }
   }
 }

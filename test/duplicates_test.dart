@@ -48,6 +48,24 @@ void main() {
     },
   );
 
+  test('Непрочитанная память о копиях не перезаписывается', () async {
+    final root = await Directory.systemTemp.createTemp('walone-copies-');
+    addTearDown(() => root.delete(recursive: true));
+    final file = File(p.join(root.path, 'copies.json'));
+    for (final broken in ['{"a": {"vk:1"', '{"a": {"vk:1": {"title": 1}}}']) {
+      await file.writeAsString(broken);
+      final copies = MergedCopies(file);
+      await expectLater(copies.load({'a'}), throwsA(anything));
+      await copies.add({
+        'b': {
+          'vk:2': (title: 'Theme', artists: ['Автор'], duration: 200),
+        },
+      });
+      expect(copies.of('b'), isNotEmpty, reason: 'До выхода память работает');
+      expect(await file.readAsString(), broken);
+    }
+  });
+
   TestWidgetsFlutterBinding.ensureInitialized();
 
   test('Приписки не разделяют одну запись', () {
@@ -307,6 +325,63 @@ void main() {
         'Theme',
         'Theme (from B)',
       ]);
+    });
+
+    /// Приходят ли две песни отдельными треками после [songs].
+    Future<void> add(List<Map<String, dynamic>> songs) async {
+      await importer.addSynced(
+        songs,
+        service: 'Spotify',
+        playlistID: 'online:tracks',
+        name: 'Любимые',
+        onTop: false,
+        check: () {},
+      );
+    }
+
+    List<String> titles() =>
+        [for (final t in library().tracks) t.title]..sort();
+
+    test('Скачанный файл наследует память онлайн-трека', () async {
+      await add([song('a', 'Theme'), song('b', 'Theme (from A)')]);
+      final id = 'b' * 64;
+      final file = MusicTrack(
+        id: id,
+        title: 'Theme',
+        filename: '$id.mp3',
+        duration: 200,
+        artists: ['Автор'],
+        sourceID: 'spotify:a',
+      );
+      await File(music.repository.pathFor(file)).writeAsString('audio');
+      await music.accept([file]);
+      expect(library().tracks.single.id, id);
+      await add([song('c', 'Theme (from B)')]);
+      expect(titles(), ['Theme', 'Theme (from B)']);
+    });
+
+    test('Повторное объединение помнит первое название', () async {
+      await music.accept([
+        online('spotify:b', 'Theme (from A)'),
+        online('spotify:a', 'Theme'),
+      ]);
+      await music.mergeDuplicates(await music.findDuplicates());
+      await music.accept([online('vk:1_1', 'Theme')]);
+      await music.mergeDuplicates(await music.findDuplicates());
+      expect(library().tracks.single.sourceID, 'online:vk:1_1');
+      await music.accept([online('spotify:c', 'Theme (from B)')]);
+      expect(await music.findDuplicates(), isEmpty);
+    });
+
+    test('Память уходит вместе с удалённым треком', () async {
+      await add([song('a', 'Theme'), song('b', 'Theme (from A)')]);
+      final track = library().tracks.single;
+      await music.removeTracks({track.id}, playlistID: 'online:tracks');
+      expect(music.repository.copies.of(track.id), isNotEmpty);
+      await music.removeTracks({track.id});
+      expect(music.repository.copies.of(track.id), isEmpty);
+      await add([song('a', 'Theme'), song('c', 'Theme (from B)')]);
+      expect(titles(), ['Theme']);
     });
 
     test('Переименование при открытом диалоге не откатывается', () async {

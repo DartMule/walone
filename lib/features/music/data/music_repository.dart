@@ -107,6 +107,7 @@ class MusicRepository {
   Future<void> commit(
     MusicLibrary next, {
     Set<String> replaced = const {},
+    Map<String, String> moved = const {},
   }) async {
     await initialize();
     if (replaced.isEmpty &&
@@ -119,16 +120,27 @@ class MusicRepository {
     await commitVersions(
       next,
       versions.changed(library, next, replaced: replaced),
+      moved: moved,
+      merging: replaced,
     );
   }
 
   Future<void> commitVersions(
     MusicLibrary next,
-    LibraryVersions updated,
-  ) async {
+    LibraryVersions updated, {
+    Map<String, String> moved = const {},
+    Set<String> merging = const {},
+  }) async {
     await database.save(next, library, replica: updated);
     versions = updated;
     library = next;
+    // Память о копиях следует за медиатекой: переезжает на новый ID и уходит
+    // с удалённым треком. Память [merging] вызывающий сольёт сам.
+    await copies.move(moved);
+    await copies.keepOnly({
+      for (final track in next.tracks) track.id,
+      ...merging,
+    });
   }
 
   Future<void> close() async {
