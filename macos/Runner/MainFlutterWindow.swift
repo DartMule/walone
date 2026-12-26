@@ -3,6 +3,7 @@ import CoreWLAN
 import Cocoa
 import FlutterMacOS
 import ServiceManagement
+import WebKit
 
 // Flutter 3.47.4 включает BGRA10_XR (8 байт/пиксель) на macOS автоматически.
 // Walone рисует sRGB; используем BGRA8, сохраняя Impeller и нативное разрешение.
@@ -204,6 +205,30 @@ class DesktopBridge: NSObject, NSMenuDelegate {
         if visible { login.makeKeyAndOrderFront(nil) }
         else { login.orderOut(nil) }
         result(nil)
+      case "setLoginWindow":
+        guard let arguments = call.arguments as? [String: Any],
+              let title = arguments["title"] as? String, let visible = arguments["visible"] as? Bool,
+              let login = NSApp.windows.first(where: { $0.title == title }) else {
+          result(FlutterError(code: "loginWindow", message: "Окно входа недоступно", details: nil)); return
+        }
+        if visible { login.makeKeyAndOrderFront(nil) }
+        else {
+          login.orderOut(nil)
+          // Фоновое окно создаётся крошечным, чтобы не мелькать на экране.
+          login.setContentSize(NSSize(width: 1000, height: 760))
+          login.center()
+        }
+        result(nil)
+      case "clearLogins":
+        guard let arguments = call.arguments as? [String: Any], let spotify = arguments["spotify"] as? Bool else {
+          result(FlutterError(code: "arguments", message: "Ожидается сервис", details: nil)); return
+        }
+        let store = WKWebsiteDataStore.default()
+        let types = WKWebsiteDataStore.allWebsiteDataTypes()
+        store.fetchDataRecords(ofTypes: types) { records in
+          let selected = records.filter { $0.displayName.contains("spotify") == spotify }
+          store.removeData(ofTypes: types, for: selected) { result(nil) }
+        }
       case "quit":
         result(nil)
         // terminateLater запускает вложенный цикл AppKit; dispatch-очередь

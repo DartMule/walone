@@ -404,6 +404,40 @@ class MusicCubit extends Cubit<MusicState> {
     _history = [];
   });
 
+  /// Отдаёт онлайн-треки другому сервису: новый ключ, прежние места и звук.
+  Future<void> rekeyOnline(Map<String, MusicTrack> next) => _run(() async {
+    if (_importing || next.isEmpty) return;
+    final library = repository.library;
+    String swap(String id) => next[id]?.id ?? id;
+    if (_loaded case final loaded?) _loaded = swap(loaded);
+    _remaining = [];
+    _history = [];
+    _prefetched = null;
+    await _commitAccepted(
+      library.copyWith(
+        tracks: {
+          for (final track in library.tracks)
+            swap(track.id): next[track.id] ?? track,
+        }.values.toList(),
+        playlists: [
+          for (final list in library.playlists)
+            list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
+        ],
+        trackID: library.trackID == null ? null : swap(library.trackID!),
+      ),
+      replaced: next.keys.toSet(),
+    );
+    for (final track in library.tracks) {
+      if (next[track.id] case final other?) {
+        await repository.online.adopt(other, [track]);
+      }
+    }
+  });
+
+  /// Кому сообщить об объединённых копиях: синхронизации сервисов.
+  final onMerged =
+      <Future<void> Function(List<({MusicTrack keep, MusicTrack drop})>)>[];
+
   /// Ставит найденную запись на место онлайн-трека, дубль сливается с ним.
   /// Ключ Spotify остаётся прежним, чтобы повторный импорт не вернул трек.
   /// Запись каталога уступает место целиком: её ключ означает другой звук.
@@ -493,6 +527,11 @@ class MusicCubit extends Cubit<MusicState> {
         ),
         replaced: {id, ?removed?.id},
       );
+      if (removed != null) {
+        for (final listener in onMerged) {
+          await listener([(keep: result, drop: removed)]);
+        }
+      }
       _remaining = [];
       _history = [];
       _prefetched = null;
@@ -830,6 +869,8 @@ class MusicCubit extends Cubit<MusicState> {
     String? replacingOnline,
     bool repairMissingArtists = false,
     bool onTop = false,
+    // Фоновое обновление не меняет открытый список и очередь.
+    bool background = false,
   }) => _transaction(() async {
     final library = await _replaceOnline(tracks, replacingOnline);
     final replaced = {
@@ -892,15 +933,18 @@ class MusicCubit extends Cubit<MusicState> {
         library.playingID == id &&
         library.trackID == replacing;
     if (stops) await _reset();
-    _remaining = [];
-    _history = [];
+    if (!background) {
+      _remaining = [];
+      _history = [];
+    }
     await _commitAccepted(
       library.copyWith(
         tracks: all,
         playlists: existing == null
             ? [...library.playlists, playlist]
             : library.playlists.map((p) => p.id == id ? playlist : p).toList(),
-        selectedID: existing == null || importPlaylistID != null
+        selectedID:
+            !background && (existing == null || importPlaylistID != null)
             ? id
             : library.selectedID,
         trackID: stops ? null : library.trackID,

@@ -9,6 +9,7 @@ import 'package:uuid/uuid.dart';
 
 import '../domain/import.dart';
 import 'music_process.dart';
+import 'web_library.dart';
 
 class VkSession {
   VkSession(
@@ -165,6 +166,13 @@ class VkSession {
     _view?.close();
     _view = null;
     _loginCompleted = false;
+    if (Platform.isMacOS) {
+      // На macOS у всех окон общие данные: вход в Spotify не трогаем.
+      await const MethodChannel('dev.soyjanks.walone/desktop')
+          .invokeMethod<void>('clearLogins', {'spotify': false});
+      return;
+    }
+    WebLibrary.stopAll();
     await WebviewWindow.clearAll(
       userDataFolderWindows: p.join(directory.path, 'VK-WebView2'),
     );

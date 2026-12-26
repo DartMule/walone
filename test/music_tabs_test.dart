@@ -79,6 +79,8 @@ void main() {
     // Запись в базу идёт в реальном времени, поэтому и нажатие тоже.
     await tester.runAsync(() async {
       await tester.tap(target);
+      // Пустая операция встаёт в ту же очередь: после неё запись закончена.
+      await music.reorder('', 0, 0);
       await Future<void>.delayed(const Duration(milliseconds: 60));
     });
     await tester.pumpAndSettle();

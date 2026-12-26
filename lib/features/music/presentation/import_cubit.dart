@@ -248,10 +248,13 @@ class ImportCubit extends Cubit<ImportState> {
     }
   }
 
+  /// Выход вместе с синхронизацией VK, если она подключена.
+  Future<void> Function()? vkSignOut;
+
   Future<void> forget() async {
     if (state.busy) return;
     try {
-      await vk.forget();
+      await (vkSignOut ?? vk.forget)();
       if (!isClosed) emit(const ImportState(status: 'Вход VK удалён'));
     } catch (_) {
       if (!isClosed) {
@@ -1093,13 +1096,14 @@ class ImportCubit extends Cubit<ImportState> {
     return '$label: добавлено $added, пропущено $skipped.';
   }
 
-  /// Возвращает число новых для медиатеки треков.
-  Future<int> _addOnline(
-    List<Map<String, dynamic>> songs, {
-    required String name,
-    String? playlistID,
-    String? importPlaylistID,
-  }) async {
+  /// Онлайн-треки, на которые рассчитывает каждый сервис: ID трека
+  /// и ключ той же песни в этом сервисе.
+  final claims = <String, Map<String, String> Function()>{};
+
+  /// Ищет в медиатеке песню сервиса [source]: по ключу, затем по данным.
+  Future<MusicTrack? Function(Map<String, dynamic>)> songFinder(
+    String source,
+  ) async {
     final known = <String, MusicTrack>{};
     for (final track in music.repository.library.tracks) {
       if (track.sourceIDs.isEmpty) continue;
@@ -1110,16 +1114,65 @@ class ImportCubit extends Cubit<ImportState> {
         }
       }
     }
+    // Одна песня из двух сервисов не должна занимать две строки медиатеки.
+    // Разные записи одного сервиса остаются разными.
+    final titles = <String, List<MusicTrack>>{};
+    for (final track in known.values.toSet()) {
+      if (!track.sourceIDs.any((key) => key.contains('$source:'))) {
+        titles.putIfAbsent(track.title.toLowerCase(), () => []).add(track);
+      }
+    }
+    MusicTrack? same(Map<String, dynamic> song) {
+      final names = metadataArtistNames(song);
+      final artists = {
+        for (final name in names) ...[
+          name.toLowerCase(),
+          // VK пишет всех исполнителей одной строкой.
+          ...name.toLowerCase().split(RegExp(r'\s*[,&]\s*')),
+        ],
+      };
+      return titles['${song['name']}'.trim().toLowerCase()]
+          ?.where(
+            (t) =>
+                (t.duration - (song['duration'] as num)).abs() < 3 &&
+                t.artists.any(
+                  (a) =>
+                      artists.contains(a.toLowerCase()) ||
+                      a
+                          .toLowerCase()
+                          .split(RegExp(r'\s*[,&]\s*'))
+                          .any(artists.contains),
+                ),
+          )
+          .firstOrNull;
+    }
+
+    return (Map<String, dynamic> song) {
+      final key = '$source:${song['song_id']}';
+      // Уже скачанный файл лучше онлайн-копии той же записи.
+      return known[key] ?? known['online:$key'] ?? same(song);
+    };
+  }
+
+  /// Возвращает число новых для медиатеки треков.
+  Future<int> _addOnline(
+    List<Map<String, dynamic>> songs, {
+    required String name,
+    String source = 'spotify',
+    String? playlistID,
+    String? importPlaylistID,
+    bool onTop = false,
+    bool background = false,
+    void Function()? check,
+  }) async {
+    final find = await songFinder(source);
     final tracks = <MusicTrack>[];
     for (final song in songs) {
       _worker?.check();
-      final key = 'spotify:${song['song_id']}';
-      // Уже скачанный файл лучше онлайн-копии той же записи.
       tracks.add(
-        known[key] ??
-            known['online:$key'] ??
+        find(song) ??
             MusicTrack.online(
-              key: key,
+              key: '$source:${song['song_id']}',
               title: song['name'] as String,
               artists: await _artists(metadataArtistNames(song)),
               duration: (song['duration'] as num).toDouble(),
@@ -1127,13 +1180,80 @@ class ImportCubit extends Cubit<ImportState> {
       );
     }
     final before = music.repository.library.tracks.map((t) => t.id).toSet();
+    check?.call();
     await music.accept(
       tracks,
       playlistID: playlistID,
       importPlaylistID: importPlaylistID,
       newPlaylistName: String.fromCharCodes(name.trim().runes.take(80)),
+      onTop: onTop,
+      background: background,
     );
     return tracks.map((t) => t.id).toSet().difference(before).length;
+  }
+
+  String _trackListID(String name) {
+    final id = 'online:csv:${sha256.convert(utf8.encode(name))}';
+    final library = music.repository.library;
+    if (library.isSavedPlaylist(id)) return id;
+    // Первые сборки записывали в ID само имя, а не его хеш.
+    return library.playlists
+            .where((p) => p.id.startsWith('online:csv:') && p.name == name)
+            .firstOrNull
+            ?.id ??
+        id;
+  }
+
+  /// Плейлист Walone для списка сервиса: сначала уже импортированный
+  /// из CSV (Spotify) или по ссылке (VK).
+  String syncPlaylistID(String service, String name, String id) {
+    if (service == 'VK') return 'vk:playlist:$id';
+    final saved = _trackListID(name);
+    return music.repository.library.isSavedPlaylist(saved)
+        ? saved
+        : 'online:$id';
+  }
+
+  /// Добавляет треки синхронизации и возвращает число новых в медиатеке.
+  /// [check] прерывает работу, пока медиатека ещё не изменилась.
+  Future<int> addSynced(
+    List<Map<String, dynamic>> songs, {
+    required String service,
+    required String playlistID,
+    required String name,
+    required bool onTop,
+    required void Function() check,
+  }) async {
+    // Ждём импорт пользователя и обновление другого сервиса.
+    while (_task != null) {
+      await _task;
+    }
+    check();
+    final before = state;
+    int? added;
+    await _run((_, _) async {
+      _status('Обновляем плейлисты $service…');
+      // В фоне спросить некого: берём написание, которое уже есть.
+      _chooseArtist = (_, matches) async => matches.first;
+      _artistChoices.clear();
+      added = await _addOnline(
+        songs,
+        name: name,
+        source: service.toLowerCase(),
+        importPlaylistID: playlistID,
+        onTop: onTop,
+        background: true,
+        check: check,
+      );
+      return '';
+    });
+    final error = state.error;
+    // Итог прошлого импорта остаётся на экране.
+    if (!isClosed) emit(before);
+    if (added case final count?) return count;
+    throw StateError(
+      error ?? 'Идёт другой импорт. Обновите $service после него.',
+    );
   }
 
   /// Онлайн-треки из CSV: личные плейлисты и «Любимые треки» Spotify
@@ -1160,7 +1280,7 @@ class ImportCubit extends Cubit<ImportState> {
         added += await _addOnline(
           songs,
           name: name,
-          importPlaylistID: 'online:csv:${sha256.convert(utf8.encode(name))}',
+          importPlaylistID: _trackListID(name),
         );
       }
       return 'Новых онлайн-треков: $added. Плейлистов: ${list.playlists.length}. Пропущено: ${list.skipped}.';
@@ -1255,6 +1375,55 @@ class ImportCubit extends Cubit<ImportState> {
   });
 
   /// Ищет запись на SoundCloud, затем на YouTube, и сохраняет её в [target].
+  /// Адрес аудио записи VK, если вход выполнен. Его даёт синхронизация.
+  Future<Uri?> Function(String id, void Function() check)? vkAudio;
+
+  /// Треки VK играют прямо оттуда. Без адреса их ищут как остальные.
+  Future<bool> _loadVk(
+    MusicTrack track,
+    File target,
+    Directory root,
+    MusicProcess worker,
+    String ffmpeg,
+  ) async {
+    const prefix = 'online:vk:';
+    if (!track.sourceID!.startsWith(prefix)) return false;
+    final probe = music.repository.audioFactory();
+    try {
+      final uri = await vkAudio?.call(
+        track.sourceID!.substring(prefix.length),
+        worker.check,
+      );
+      worker.check();
+      if (uri == null) return false;
+      final output = await _render(
+        '$uri',
+        AudioSection(0, track.duration, track.title),
+        root,
+        worker,
+        ffmpeg,
+        0,
+        remote: true,
+      );
+      final actual = await probe
+          .load(output)
+          .timeout(const Duration(seconds: 30));
+      worker.check();
+      if ((actual.inMilliseconds / 1000 - track.duration).abs() > 5) {
+        return false;
+      }
+      await File(output).copy(target.path);
+      return true;
+    } on ImportCancelled {
+      rethrow;
+    } catch (_) {
+      worker.check();
+      return false;
+    } finally {
+      await probe.dispose();
+    }
+  }
+
   Future<void> loadOnline(
     MusicTrack track,
     File target,
@@ -1263,6 +1432,7 @@ class ImportCubit extends Cubit<ImportState> {
     final root = await Directory.systemTemp.createTemp('walone-online-');
     try {
       final ffmpeg = await _findTool('ffmpeg', worker: worker);
+      if (await _loadVk(track, target, root, worker, ffmpeg)) return;
       final tool = await _findTool('yt-dlp', worker: worker);
       final song = {
         'name': track.title,
