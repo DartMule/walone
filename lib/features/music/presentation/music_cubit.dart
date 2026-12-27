@@ -4,10 +4,12 @@ import 'dart:io';
 
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter/foundation.dart';
+import 'package:path/path.dart' as p;
 import 'package:uuid/uuid.dart';
 
 import '../../../core/audio.dart';
 import '../../../core/storage.dart';
+import '../data/music_process.dart';
 import '../data/music_repository.dart';
 import '../data/music_waveform.dart';
 import '../data/online_audio.dart';
@@ -350,6 +352,22 @@ class MusicCubit extends Cubit<MusicState> {
           ),
         );
       });
+
+  /// Новый плейлист сразу с треком. Открытый список остаётся на экране.
+  /// Возвращает false, если плейлист создать не удалось.
+  Future<bool> createPlaylistWith(String trackID, String name) async {
+    final known = {for (final p in state.library.playlists) p.id};
+    final opened = state.library.selectedID;
+    await savePlaylist(name);
+    final id = state.library.playlists
+        .where((p) => !known.contains(p.id))
+        .firstOrNull
+        ?.id;
+    if (id == null) return false;
+    await addToPlaylist({trackID}, id);
+    if (opened != null) await select(opened);
+    return true;
+  }
 
   Future<void> artistPlaylist(String artist) => _run(() async {
     if (_importing) return;
@@ -866,6 +884,60 @@ class MusicCubit extends Cubit<MusicState> {
       rethrow;
     } finally {
       if (!isClosed) setImporting(false);
+    }
+  }
+
+  /// Скачивает онлайн-трек: дальше он играет из файла и не вытесняется.
+  /// Своя загрузка вместо `online.fetch`: ту отменяет переключение треков.
+  Future<void> downloadOnline(MusicTrack track) async {
+    final folder = await Directory.systemTemp.createTemp('walone-download-');
+    try {
+      final file = File(p.join(folder.path, track.filename));
+      final online = repository.online;
+      if (await online.ready(track)) {
+        await online.file(track).copy(file.path);
+      } else {
+        final load = online.loader;
+        if (load == null) {
+          throw OnlineUnavailable('Загрузка онлайн-треков не подключена');
+        }
+        await load(track, file, MusicProcess());
+      }
+      await saveOnline(track, file);
+    } finally {
+      await folder.delete(recursive: true);
+    }
+  }
+
+  /// Ставит загруженный [file] на место онлайн-трека.
+  Future<void> saveOnline(
+    MusicTrack track,
+    File file, {
+    void Function()? check,
+  }) async {
+    final prepared = await repository.prepareFile(
+      file.path,
+      title: track.title,
+      sourceID: track.sourceID!.substring('online:'.length),
+      artists: track.artists,
+    );
+    try {
+      check?.call();
+      // Пока файл грузился, трек могли удалить: возвращать его нельзя.
+      if (repository.library.track(track.id) == null) {
+        throw StateError('Этого онлайн-трека больше нет в медиатеке');
+      }
+      await accept(
+        [prepared],
+        playlistID: allMusicID,
+        replacingOnline: track.id,
+      );
+      // Играющий файл не трогаем: плеер ещё читает его.
+      if (repository.library.trackID != prepared.id) {
+        await repository.online.remove(track);
+      }
+    } finally {
+      await repository.discard([prepared]);
     }
   }
 

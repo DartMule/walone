@@ -907,7 +907,13 @@ class ArtistMatchDialog extends StatelessWidget {
 }
 
 class TrackEditDialog extends StatefulWidget {
-  const TrackEditDialog({super.key, required this.artists, this.track});
+  const TrackEditDialog({
+    super.key,
+    required this.artists,
+    this.track,
+    this.russian = true,
+  });
+  final bool russian;
   final List<String> artists;
   final MusicTrack? track;
   @override
@@ -928,6 +934,8 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
     });
   }
 
+  String _t(String ru, String en) => widget.russian ? ru : en;
+
   String? _error;
   @override
   void dispose() {
@@ -939,7 +947,9 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
   @override
   Widget build(BuildContext context) => WaloneDialog(
     title: Text(
-      widget.track == null ? 'Назначить исполнителей' : 'Изменить трек',
+      widget.track == null
+          ? _t('Назначить исполнителей', 'Set artists')
+          : _t('Изменить трек', 'Edit track'),
     ),
     content: SizedBox(
       width: 420,
@@ -951,7 +961,7 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
               TextField(
                 controller: _title,
                 decoration: InputDecoration(
-                  labelText: 'Название трека',
+                  labelText: _t('Название трека', 'Track title'),
                   errorText: _error,
                 ),
               ),
@@ -967,7 +977,10 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
                     for (final name in _artists)
                       InputChip(
                         label: Text(name),
-                        deleteButtonTooltipMessage: 'Убрать исполнителя $name',
+                        deleteButtonTooltipMessage: _t(
+                          'Убрать исполнителя $name',
+                          'Remove artist $name',
+                        ),
                         onDeleted: () => setState(() => _artists.remove(name)),
                       ),
                   ],
@@ -979,12 +992,14 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
               controller: _artist,
               onSubmitted: _addArtist,
               decoration: InputDecoration(
-                labelText: 'Добавить исполнителя',
-                helperText:
-                    'Одно имя за раз. Enter или кнопка + добавляет в список.',
+                labelText: _t('Добавить исполнителя', 'Add artist'),
+                helperText: _t(
+                  'Одно имя за раз. Enter или кнопка + добавляет в список.',
+                  'One name at a time. Enter or + adds it to the list.',
+                ),
                 helperMaxLines: 2,
                 suffixIcon: IconButton(
-                  tooltip: 'Добавить исполнителя',
+                  tooltip: _t('Добавить исполнителя', 'Add artist'),
                   onPressed: () => _addArtist(_artist.text),
                   icon: const Icon(Icons.add),
                 ),
@@ -994,7 +1009,7 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
               const SizedBox(height: 12),
               DesktopSelect<String>(
                 value: null,
-                hint: 'Сохранённые исполнители',
+                hint: _t('Сохранённые исполнители', 'Saved artists'),
                 items: {for (final a in widget.artists) a: a},
                 onChanged: _addArtist,
               ),
@@ -1006,14 +1021,17 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
     actions: [
       TextButton(
         onPressed: () => Navigator.pop(context),
-        child: const Text('Отмена'),
+        child: Text(_t('Отмена', 'Cancel')),
       ),
       FilledButton(
         onPressed: () {
           if (widget.track != null &&
               (_title.text.trim().isEmpty || _title.text.trim().length > 80)) {
             setState(
-              () => _error = 'Название должно содержать от 1 до 80 символов',
+              () => _error = _t(
+                'Название должно содержать от 1 до 80 символов',
+                'Title must be 1 to 80 characters',
+              ),
             );
             return;
           }
@@ -1022,7 +1040,7 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
             artists: cleanArtistNames([..._artists, _artist.text]),
           ));
         },
-        child: const Text('Сохранить'),
+        child: Text(_t('Сохранить', 'Save')),
       ),
     ],
   );

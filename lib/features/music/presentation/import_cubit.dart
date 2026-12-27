@@ -1375,29 +1375,13 @@ class ImportCubit extends Cubit<ImportState> {
       final track = tracks[i];
       _status('Скачиваем ${i + 1} из ${tracks.length}: ${track.title}');
       final file = File(p.join(root.path, track.filename));
-      MusicTrack? prepared;
       try {
         if (await repository.online.ready(track)) {
           await repository.online.file(track).copy(file.path);
         } else {
           await loadOnline(track, file, worker);
         }
-        prepared = await repository.prepareFile(
-          file.path,
-          title: track.title,
-          sourceID: track.sourceID!.substring('online:'.length),
-          artists: track.artists,
-        );
-        worker.check();
-        await music.accept(
-          [prepared],
-          playlistID: allMusicID,
-          replacingOnline: track.id,
-        );
-        // Играющий файл не трогаем: плеер ещё читает его.
-        if (music.repository.library.trackID != prepared.id) {
-          await repository.online.remove(track);
-        }
+        await music.saveOnline(track, file, check: worker.check);
         saved++;
       } on ImportCancelled {
         rethrow;
@@ -1407,7 +1391,6 @@ class ImportCubit extends Cubit<ImportState> {
         worker.check();
         failures.add(error is StateError ? error.message : '$error');
       } finally {
-        if (prepared != null) await repository.discard([prepared]);
         if (await file.exists()) await file.delete();
       }
     }

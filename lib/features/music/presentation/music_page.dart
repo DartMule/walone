@@ -20,6 +20,7 @@ import 'online_results.dart';
 import 'track_cover.dart';
 import '../../timer/presentation/sleep_timer_button.dart';
 import 'playlist_exchange.dart';
+import 'playlist_picker.dart';
 import 'playlist_shelf.dart';
 
 const _archiveType = XTypeGroup(
@@ -1062,47 +1063,10 @@ class MusicTrackTile extends StatelessWidget {
             if (track.online)
               Padding(
                 padding: const EdgeInsets.only(right: 8),
-                child: ListenableBuilder(
-                  listenable: Listenable.merge([
-                    cubit.repository.online.cached,
-                    cubit.repository.online.missing,
-                  ]),
-                  builder: (context, _) {
-                    final online = cubit.repository.online;
-                    final (
-                      icon,
-                      message,
-                    ) = online.cached.value.contains(track.id)
-                        ? (
-                            Icons.cloud_done_outlined,
-                            'Уже на диске: играет сразу, пока его не вытеснят другие',
-                          )
-                        : switch (online.missing.value[track.id]) {
-                            final error? => (
-                              Icons.cloud_off_outlined,
-                              '${error.message}\nОчередь его пропускает. Нажмите на трек, чтобы поискать ещё раз, или выберите в меню «Найти другую запись…».',
-                            ),
-                            null => (
-                              Icons.cloud_queue,
-                              'Онлайн-трек: загрузится при запуске',
-                            ),
-                          };
-                    return Tooltip(
-                      message: message,
-                      child: current && state.loading
-                          ? const SizedBox.square(
-                              dimension: 16,
-                              child: CircularProgressIndicator(strokeWidth: 2),
-                            )
-                          : Icon(
-                              icon,
-                              size: 16,
-                              color: icon == Icons.cloud_done_outlined
-                                  ? Theme.of(context).colorScheme.primary
-                                  : null,
-                            ),
-                    );
-                  },
+                child: OnlineBadge(
+                  track: track,
+                  online: cubit.repository.online,
+                  loading: current && state.loading,
                 ),
               ),
             TrackTime(track.duration),
@@ -1145,6 +1109,11 @@ class MusicTrackTile extends StatelessWidget {
                     icon: Icons.swap_horiz,
                   ),
                 DesktopMenuItem(
+                  value: 'playlists',
+                  label: 'Добавить в плейлист…',
+                  icon: Icons.playlist_add,
+                ),
+                DesktopMenuItem(
                   value: 'edit',
                   label: 'Изменить трек…',
                   icon: Icons.edit_outlined,
@@ -1171,6 +1140,37 @@ class MusicTrackTile extends StatelessWidget {
               ],
               onSelected: (action) async {
                 switch (action) {
+                  case 'playlists':
+                    final create = await showDialog<bool>(
+                      context: context,
+                      builder: (context) => WaloneDialog(
+                        title: const Text('Добавить в плейлист'),
+                        content: SizedBox(
+                          width: 440,
+                          child: SingleChildScrollView(
+                            child: PlaylistPicker(
+                              music: cubit,
+                              track: track,
+                              onCreate: () => Navigator.pop(context, true),
+                            ),
+                          ),
+                        ),
+                        actions: [
+                          FilledButton(
+                            onPressed: () => Navigator.pop(context),
+                            child: const Text('Готово'),
+                          ),
+                        ],
+                      ),
+                    );
+                    if (create != true || !context.mounted) return;
+                    final name = await showDialog<String>(
+                      context: context,
+                      builder: (_) => const NameDialog(title: 'Новый плейлист'),
+                    );
+                    if (name != null) {
+                      await cubit.createPlaylistWith(track.id, name);
+                    }
                   case 'other':
                     onFindOther!();
                   case 'download':

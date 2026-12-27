@@ -367,3 +367,64 @@ class TrackTime extends StatelessWidget {
         ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
   );
 }
+
+/// Где звук онлайн-трека: уже на диске, в сети или не нашёлся.
+class OnlineBadge extends StatelessWidget {
+  const OnlineBadge({
+    super.key,
+    required this.track,
+    required this.online,
+    required this.loading,
+    this.russian = true,
+  });
+  final MusicTrack track;
+  final OnlineAudio online;
+  final bool loading;
+  final bool russian;
+
+  @override
+  Widget build(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([online.cached, online.missing]),
+    builder: (context, _) {
+      String t(String ru, String en) => russian ? ru : en;
+      final saved = online.cached.value.contains(track.id);
+      final error = online.missing.value[track.id];
+      final (icon, message) = saved
+          ? (
+              Icons.cloud_done_outlined,
+              t(
+                'Уже на диске: играет сразу, пока его не вытеснят другие',
+                'On this device: plays at once until newer tracks replace it',
+              ),
+            )
+          : error != null
+          ? (
+              Icons.cloud_off_outlined,
+              t(
+                '${error.message}\nОчередь его пропускает. Нажмите на трек, чтобы поискать ещё раз, или выберите в меню «Найти другую запись…».',
+                '${error.message}\nThe queue skips it. Tap the track to retry or choose “Find another version…” in its menu.',
+              ),
+            )
+          : (
+              Icons.cloud_queue,
+              t(
+                'Онлайн-трек: загрузится при запуске',
+                'Online track: loads when played',
+              ),
+            );
+      return Tooltip(
+        message: message,
+        child: loading
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(
+                icon,
+                size: 16,
+                color: saved ? Theme.of(context).colorScheme.primary : null,
+              ),
+      );
+    },
+  );
+}

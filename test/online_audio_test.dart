@@ -1436,6 +1436,72 @@ void main() {
     await importer.close();
   });
 
+  testWidgets('Меню трека на компьютере отмечает плейлисты', (tester) async {
+    final track = online('a');
+    late String id;
+    await tester.runAsync(() async {
+      id = await playlist([track]);
+      await music.savePlaylist('Второй');
+    });
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Material(
+          child: BlocProvider.value(
+            value: music,
+            child: MusicTrackTile(
+              track: track,
+              playlist: repository.library.playlist(id)!,
+              index: 0,
+              state: music.state,
+            ),
+          ),
+        ),
+      ),
+    );
+    bool within(String name) => repository.library.playlists.any(
+      (p) => p.name == name && p.trackIDs.contains(track.id),
+    );
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump();
+      }
+      expect(done(), isTrue);
+    }
+
+    Future<void> open() async {
+      await tester.tap(find.byTooltip('Действия с треком'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Добавить в плейлист…'));
+      await tester.pumpAndSettle();
+    }
+
+    await open();
+    await tester.tap(find.text('Второй'));
+    await until(() => within('Второй'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Второй'));
+    await until(() => !within('Второй'));
+    await tester.tap(find.text('Готово'));
+    await tester.pumpAndSettle();
+    await open();
+    await tester.tap(find.text('Новый'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField), 'Третий');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await until(() => within('Третий'));
+    await tester.pumpAndSettle();
+    // Очередь начата в тестовом времени: до закрытия её надо дождаться.
+    var idle = false;
+    await tester.runAsync(() async {
+      unawaited(music.pause().then((_) => idle = true));
+    });
+    await until(() => idle);
+    expect(tester.takeException(), isNull);
+  }, timeout: const Timeout(Duration(seconds: 30)));
+
   testWidgets('Метка трека меняется, когда он попадает в кэш', (tester) async {
     final track = online('a');
     late String id;

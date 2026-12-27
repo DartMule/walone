@@ -19,15 +19,19 @@ import 'features/atmosphere/presentation/atmosphere_page.dart'
     show AmbientLayerCard;
 import 'features/atmosphere/presentation/sound_scene.dart';
 import 'features/music/data/mobile_sources.dart';
+import 'features/music/data/online_audio.dart' show OnlineUnavailable;
 import 'features/music/data/shared_audio.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
+import 'features/music/domain/import.dart' show searchTitle;
 import 'features/music/presentation/music_cubit.dart';
+import 'features/music/presentation/music_dialogs.dart' show TrackEditDialog;
 import 'features/music/presentation/now_playing.dart'
     show CoverBackdrop, NowPlaying;
 import 'features/music/presentation/online_results.dart';
 import 'features/music/presentation/online_sources.dart';
 import 'features/music/presentation/playlist_exchange.dart';
+import 'features/music/presentation/playlist_picker.dart';
 import 'features/music/presentation/playlist_shelf.dart';
 import 'features/music/presentation/track_cover.dart';
 import 'features/statistics/domain/activity.dart';
@@ -417,6 +421,9 @@ class _LibraryState extends State<_Library> {
   final _search = TextEditingController();
   Map<String, Future<List<MusicTrack>>>? _found;
 
+  /// Онлайн-трек, которому ищут другую запись.
+  MusicTrack? _replacing;
+
   /// Открытая полка: 1 — плейлисты, 2 — исполнители, 0 — список треков.
   int _shelf = 0;
 
@@ -427,6 +434,7 @@ class _LibraryState extends State<_Library> {
     setState(() {
       _search.clear();
       _found = null;
+      _replacing = null;
       _shelf = shelf;
     });
     _closeHidden();
@@ -463,7 +471,46 @@ class _LibraryState extends State<_Library> {
   void _clearSearch() => setState(() {
     _search.clear();
     _found = null;
+    _replacing = null;
   });
+
+  void _findOther(MusicTrack track) {
+    _replacing = track;
+    _search.text = [
+      ?track.artists.firstOrNull,
+      searchTitle(track.title),
+    ].join(' ');
+    _searchOnline();
+  }
+
+  Future<void> _download(MusicTrack track) async {
+    final music = context.read<MusicCubit>();
+    final messenger = ScaffoldMessenger.of(context);
+    final failed = context.text('Не удалось скачать', 'Could not download');
+    final done = context.text('Скачано', 'Downloaded');
+    void say(String text) => messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(text)));
+    say(
+      context.text(
+        'Скачиваем «${track.title}»…',
+        'Downloading “${track.title}”…',
+      ),
+    );
+    String result;
+    try {
+      await music.downloadOnline(track);
+      result = '$done: ${track.title}';
+    } catch (error) {
+      final reason = switch (error) {
+        OnlineUnavailable(:final message) ||
+        StateError(:final message) => '. $message',
+        _ => '',
+      };
+      result = '$failed: ${track.title}$reason';
+    }
+    if (messenger.mounted) say(result);
+  }
 
   Future<bool> _confirm(BuildContext context, String message) async =>
       await showDialog<bool>(
@@ -495,6 +542,7 @@ class _LibraryState extends State<_Library> {
       track,
       playlist,
       sortable: sortable,
+      searchable: context.read<MobileSources?>() != null,
     );
     if (action == null || !mounted) return;
     switch (action) {
@@ -505,17 +553,8 @@ class _LibraryState extends State<_Library> {
           '',
         );
         if (name == null || name.isEmpty) return;
-        final known = {for (final p in music.state.library.playlists) p.id};
-        final opened = music.state.library.selectedID;
-        await music.savePlaylist(name);
-        final id = music.state.library.playlists
-            .where((p) => !known.contains(p.id))
-            .firstOrNull
-            ?.id;
-        if (id == null) return;
-        await music.addToPlaylist({track.id}, id);
         // Трек добавлен попутно: открытый список остаётся на экране.
-        if (opened != null) await music.select(opened);
+        if (!await music.createPlaylistWith(track.id, name)) return;
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
@@ -524,6 +563,26 @@ class _LibraryState extends State<_Library> {
             ),
           ),
         );
+      case _TrackAction.download:
+        await _download(track);
+      case _TrackAction.other:
+        _findOther(track);
+      case _TrackAction.edit:
+        final result = await showDialog<({String title, List<String> artists})>(
+          context: context,
+          builder: (_) => TrackEditDialog(
+            artists: music.state.library.artists,
+            track: track,
+            russian: context.russian,
+          ),
+        );
+        if (result != null) {
+          await music.editTracks(
+            {track.id},
+            title: result.title,
+            artists: result.artists,
+          );
+        }
       case _TrackAction.remove:
         await music.removeTrack(track.id, playlist);
       case _TrackAction.delete:
@@ -636,6 +695,7 @@ class _LibraryState extends State<_Library> {
     final playing = context.select(
       (MusicCubit c) => c.state.active && library.playingID == playlist,
     );
+    final loading = context.select((MusicCubit c) => c.state.loading);
     final actions = Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -725,8 +785,9 @@ class _LibraryState extends State<_Library> {
             controller: _search,
             textInputAction: TextInputAction.search,
             // Поиск идёт по трекам, поэтому закрывает полку.
-            onChanged: (_) => setState(() {
+            onChanged: (value) => setState(() {
               _found = null;
+              if (value.trim().isEmpty) _replacing = null;
               _shelf = 0;
             }),
             onSubmitted: (_) => _searchOnline(),
@@ -783,6 +844,17 @@ class _LibraryState extends State<_Library> {
           ),
         ),
         const SizedBox(height: 8),
+        if (_replacing case final old?)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 8),
+            child: Text(
+              context.text(
+                'Выберите запись вместо «${old.title}». Она займёт его место во всех плейлистах.',
+                'Choose a version to replace “${old.title}” in all playlists.',
+              ),
+              style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
+            ),
+          ),
         if (!shelf && _found == null)
           Row(
             children: [
@@ -929,10 +1001,22 @@ class _LibraryState extends State<_Library> {
                   ),
             onTap: () => music.play(trackID: track.id, playlistID: playlist),
             onLongPress: busy ? null : menu,
-            trailing: IconButton(
-              tooltip: context.text('Действия с треком', 'Track actions'),
-              onPressed: busy ? null : menu,
-              icon: const Icon(Icons.more_vert),
+            trailing: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (track.online)
+                  OnlineBadge(
+                    track: track,
+                    online: music.repository.online,
+                    loading: current && loading,
+                    russian: context.russian,
+                  ),
+                IconButton(
+                  tooltip: context.text('Действия с треком', 'Track actions'),
+                  onPressed: busy ? null : menu,
+                  icon: const Icon(Icons.more_vert),
+                ),
+              ],
             ),
           ),
         );
@@ -997,6 +1081,8 @@ class _LibraryState extends State<_Library> {
                         music: music,
                         library: library,
                         playlist: library.playlist(playlist)!,
+                        replacing: _replacing,
+                        onReplaced: _clearSearch,
                       ),
                     ],
                   ),
