@@ -34,7 +34,7 @@ class MusicWave {
   Set<String> _hidden = {};
   Map<String, int> _skips = {};
   StreamSubscription<MusicState>? _subscription;
-  Future<void> _saving = Future.value();
+  Future<void>? _saving;
   String? _counted;
   String? _extended;
   bool _closed = false;
@@ -61,8 +61,8 @@ class MusicWave {
 
   Future<void> close() async {
     _closed = true;
-    await _subscription?.cancel();
-    await _saving;
+    unawaited(_subscription?.cancel());
+    if (_saving case final saving?) await saving;
   }
 
   void _save() {
@@ -72,9 +72,15 @@ class MusicWave {
       'hidden': (_hidden = _last(_hidden, 5000)).toList(),
       'skips': {..._skips},
     };
-    _saving = _saving
-        .then((_) => _store.write(value))
-        .catchError((Object _) {});
+    final previous = _saving;
+    _saving = () async {
+      await previous;
+      try {
+        await _store.write(value);
+      } catch (_) {
+        // Память волны не важнее музыки.
+      }
+    }();
   }
 
   static Set<String> _last(Set<String> keys, int count) =>
