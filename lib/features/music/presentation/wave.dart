@@ -59,10 +59,11 @@ class MusicWave {
     _subscription = music.stream.listen(_watch);
   }
 
-  Future<void> close() async {
+  /// Возвращает незаконченную запись, если её надо дождаться.
+  Future<void>? close() {
     _closed = true;
     unawaited(_subscription?.cancel());
-    if (_saving case final saving?) await saving;
+    return _saving;
   }
 
   void _save() {

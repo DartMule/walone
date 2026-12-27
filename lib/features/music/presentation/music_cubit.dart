@@ -1646,7 +1646,7 @@ class MusicCubit extends Cubit<MusicState> {
   @override
   Future<void> close() async {
     _timer?.cancel();
-    await wave.close();
+    if (wave.close() case final saving?) await saving;
     _fetching = null;
     _fetchRevision++;
     await _tail;
