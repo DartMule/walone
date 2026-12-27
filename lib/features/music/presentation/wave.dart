@@ -1,0 +1,272 @@
+import 'dart:async';
+import 'dart:io';
+import 'dart:math';
+
+import 'package:flutter/foundation.dart';
+
+import '../../../core/storage.dart';
+import '../data/track_search.dart';
+import '../domain/import.dart';
+import '../domain/music.dart';
+import 'music_cubit.dart';
+
+/// Похожие песни на [seed], самые близкие впереди.
+typedef WaveRadio = Future<List<MusicTrack>> Function(MusicTrack seed);
+
+/// «Моя волна»: бесконечная очередь новых песен, похожих на медиатеку.
+/// Песни живут только в очереди, в медиатеку их добавляет [like].
+class MusicWave {
+  MusicWave(this.music, File file) : _store = JsonStore(file);
+  final MusicCubit music;
+  final JsonStore _store;
+  WaveRadio radio = TrackSearch.radio;
+  Random random = Random();
+
+  final loading = ValueNotifier(false);
+
+  /// Почему волна не началась, по-русски и по-английски.
+  final error = ValueNotifier<(String, String)?>(null);
+
+  // Последние прослушанные треки медиатеки, свежие впереди.
+  List<String> _played = [];
+  // Прозвучавшие песни вернутся, когда их вытеснят новые; пропущенные — нет.
+  Set<String> _heard = {};
+  Set<String> _hidden = {};
+  Map<String, int> _skips = {};
+  StreamSubscription<MusicState>? _subscription;
+  Future<void> _saving = Future.value();
+  String? _counted;
+  String? _extended;
+  bool _closed = false;
+
+  static const _seeds = 5;
+  static const _batch = 25;
+
+  static bool playing(MusicLibrary library) => library.playingID == waveMusicID;
+
+  Future<void> load() async {
+    if (_closed || _subscription != null) return;
+    try {
+      if (await _store.read() case final saved?) {
+        _played = (saved['played'] as List).cast<String>();
+        _heard = (saved['heard'] as List).cast<String>().toSet();
+        _hidden = (saved['hidden'] as List).cast<String>().toSet();
+        _skips = (saved['skips'] as Map).cast<String, int>();
+      }
+    } catch (_) {
+      // Без памяти волна только хуже подбирает.
+    }
+    _subscription = music.stream.listen(_watch);
+  }
+
+  Future<void> close() async {
+    _closed = true;
+    await _subscription?.cancel();
+    await _saving;
+  }
+
+  void _save() {
+    final value = {
+      'played': _played = _played.take(200).toList(),
+      'heard': (_heard = _last(_heard, 500)).toList(),
+      'hidden': (_hidden = _last(_hidden, 5000)).toList(),
+      'skips': {..._skips},
+    };
+    _saving = _saving
+        .then((_) => _store.write(value))
+        .catchError((Object _) {});
+  }
+
+  static Set<String> _last(Set<String> keys, int count) =>
+      keys.skip(max(0, keys.length - count)).toSet();
+
+  /// Начинает новую волну. Пока она подбирается, можно включить другое.
+  Future<void> start() async {
+    if (loading.value || _closed) return;
+    final before = music.state.library;
+    error.value = null;
+    loading.value = true;
+    try {
+      final tracks = await _pick();
+      if (_closed) return;
+      if (tracks.isEmpty) {
+        error.value = (
+          'Ничего нового не нашлось. Попробуйте ещё раз.',
+          'Nothing new found. Try again.',
+        );
+        return;
+      }
+      final now = music.state.library;
+      if (now.trackID != before.trackID || now.playingID != before.playingID) {
+        return;
+      }
+      await music.playWave(tracks);
+    } catch (_) {
+      if (!_closed) {
+        error.value = (
+          'YouTube Music не ответил. Волне нужен интернет.',
+          'YouTube Music did not respond. The wave needs internet.',
+        );
+      }
+    } finally {
+      if (!_closed) loading.value = false;
+    }
+  }
+
+  /// Добавляет песню в медиатеку: дальше волна ищет и похожее на неё.
+  Future<void> like(MusicTrack track) async {
+    await music.accept([track], playlistID: allMusicID, onTop: true);
+    _skips.remove(_artist(track));
+    _remember(track.id);
+    _save();
+  }
+
+  /// Пользователь переключил песню волны, прослушав [position] секунд.
+  void skipped(MusicTrack track, double position) {
+    if (music.repository.library.tracks.any((t) => t.id == track.id)) return;
+    _hidden.addAll(songKeys(track));
+    // Дослушанная почти до конца песня не говорит против исполнителя.
+    if (position < _enough(track)) {
+      _skips.update(_artist(track), (n) => n + 1, ifAbsent: () => 1);
+    }
+    _save();
+  }
+
+  static double _enough(MusicTrack track) => min(30, track.duration / 2);
+
+  void _remember(String id) => _played = [id, ..._played.where((o) => o != id)];
+
+  void _watch(MusicState state) {
+    final library = state.library;
+    final id = library.trackID;
+    if (id == null) return;
+    if (state.playing && id != _counted) {
+      final track = library.queued(id);
+      if (track != null && state.position >= _enough(track)) {
+        _counted = id;
+        if (library.tracks.any((t) => t.id == id)) {
+          _remember(id);
+        } else {
+          _heard.addAll(songKeys(track));
+        }
+        _save();
+      }
+    }
+    if (!playing(library) || loading.value || _extended == id) return;
+    final index = library.wave.indexWhere((t) => t.id == id);
+    if (library.wave.length - 1 - index > 5) return;
+    // Неудачу повторит следующий трек, а не каждое обновление плеера.
+    _extended = id;
+    unawaited(_extend());
+  }
+
+  Future<void> _extend() async {
+    loading.value = true;
+    try {
+      final tracks = await _pick();
+      if (!_closed) await music.extendWave(tracks);
+    } catch (_) {
+      // Ещё есть что играть: следующий трек попробует снова.
+    } finally {
+      if (!_closed) loading.value = false;
+    }
+  }
+
+  Future<List<MusicTrack>> _pick() async {
+    final library = music.state.library;
+    final byID = {for (final track in library.tracks) track.id: track};
+    final recent = _played.map((id) => byID[id]).nonNulls.take(30).toList()
+      ..shuffle(random);
+    final others = library.tracks.toList()..shuffle(random);
+    // Одно место всегда за случайным треком: иначе волна замкнётся на недавнем.
+    final seeds = {...recent.take(_seeds - 1), ...others}.take(_seeds).toList();
+    Object? failure;
+    final radios = await Future.wait([
+      for (final seed in seeds)
+        radio(seed).then<List<MusicTrack>?>(
+          (tracks) => tracks,
+          onError: (Object error) {
+            failure = error;
+            return null;
+          },
+        ),
+    ]);
+    final answered = radios.nonNulls.toList();
+    if (answered.isEmpty && failure != null) throw failure!;
+    return mix(
+      answered,
+      library: library,
+      avoid: {
+        ..._heard,
+        ..._hidden,
+        if (playing(library))
+          for (final track in library.wave) ...songKeys(track),
+      },
+      skips: _skips,
+      count: _batch,
+    );
+  }
+
+  static String _artist(MusicTrack track) =>
+      track.artists.firstOrNull?.toLowerCase() ?? '';
+
+  /// Песня под любым из её исполнителей: сервисы пишут их в разном порядке.
+  static Set<String> songKeys(MusicTrack track) {
+    final title = recordingTitle(searchTitle(track.title), track.artists);
+    return {
+      for (final artist in track.artists) '$title\n${artist.toLowerCase()}',
+    };
+  }
+
+  /// Смешивает [radios]: чем больше списков и чем выше в них песня, тем раньше
+  /// она в волне. Знакомых песен нет, исполнитель не повторяется подряд.
+  static List<MusicTrack> mix(
+    List<List<MusicTrack>> radios, {
+    required MusicLibrary library,
+    Set<String> avoid = const {},
+    Map<String, int> skips = const {},
+    int count = _batch,
+  }) {
+    final known = {
+      ...avoid,
+      for (final track in library.tracks) ...songKeys(track),
+    };
+    final scores = <String, ({MusicTrack track, double score})>{};
+    for (final radio in radios) {
+      final counted = <String>{};
+      for (final (rank, track) in radio.indexed) {
+        final keys = songKeys(track);
+        // Часовые сборники и заставки — не песни.
+        if (keys.isEmpty ||
+            keys.any(known.contains) ||
+            track.duration < 45 ||
+            track.duration > 900) {
+          continue;
+        }
+        final key = keys.firstWhere(
+          scores.containsKey,
+          orElse: () => keys.first,
+        );
+        if (!counted.add(key)) continue;
+        final score = pow(0.5, skips[_artist(track)] ?? 0) / (rank + 10);
+        final old = scores[key];
+        scores[key] = (
+          track: old?.track ?? track,
+          score: (old?.score ?? 0) + score,
+        );
+      }
+    }
+    final rest = scores.values.toList()
+      ..sort((a, b) => b.score.compareTo(a.score));
+    final result = <MusicTrack>[];
+    while (rest.isNotEmpty && result.length < count) {
+      final near = {
+        for (final track in result.skip(max(0, result.length - 3)))
+          _artist(track),
+      };
+      final index = rest.indexWhere((s) => !near.contains(_artist(s.track)));
+      result.add(rest.removeAt(max(0, index)).track);
+    }
+    return result;
+  }
+}

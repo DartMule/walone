@@ -59,7 +59,7 @@ class SleepTimerCubit extends Cubit<SleepState?> {
     final m = music.state;
     final left = deadline != null
         ? deadline.difference(_clock()).inMilliseconds
-        : (((m.library.track(_trackID)?.duration ?? 0) - m.position) * 1000)
+        : (((m.library.queued(_trackID)?.duration ?? 0) - m.position) * 1000)
               .round();
     if (deadline != null && left <= 0) {
       _finish(plan, completed: false);

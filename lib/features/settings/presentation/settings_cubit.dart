@@ -183,7 +183,7 @@ class SettingsCubit extends Cubit<SettingsState> {
 
   Future<void> _updatePlayerTray(MusicState value) {
     final library = value.library;
-    final track = library.track(library.trackID);
+    final track = library.queued(library.trackID);
     final available =
         track != null ||
         (library.playlist(library.selectedID)?.trackIDs.isNotEmpty ?? false);

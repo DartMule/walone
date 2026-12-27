@@ -215,7 +215,7 @@ class _MobileWidgets {
     if (old != null && (old - anchor).abs() < 1100) anchor = old;
     final item = handler.mediaItem.value;
     final music = session.music.state.library;
-    final track = music.track(music.trackID);
+    final track = music.queued(music.trackID);
     final snapshot = <String, Object>{
       'title': String.fromCharCodes(
         (item?.title ?? track?.title ?? 'Walone').runes.take(100),

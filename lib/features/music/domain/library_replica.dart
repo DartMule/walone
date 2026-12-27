@@ -262,7 +262,9 @@ class LibraryVersions {
       playlists: playlists,
     );
     final playing = result.playlist(local.playingID);
-    final current = active.containsKey(local.trackID);
+    final current =
+        active.containsKey(local.trackID) ||
+        local.playingID == waveMusicID && result.queued(local.trackID) != null;
     return result.copyWith(
       selectedID: result.playlist(local.selectedID) == null
           ? allMusicID
