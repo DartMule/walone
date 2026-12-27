@@ -463,6 +463,8 @@ void main() {
     await menu('Другое', 'Download');
     await until(() => all().any((t) => t.title == 'Другое' && !t.online));
     await until(() => find.text('Downloaded: Другое').evaluate().isNotEmpty);
+    expect(find.byIcon(Icons.download_done), findsOneWidget);
+    expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
     expect(all(), hasLength(2));
 
     // Без заготовки в кэше звук загружается сразу в файл, сбой виден.

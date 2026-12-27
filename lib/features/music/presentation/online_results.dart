@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/audio.dart';
 import '../../../core/widgets.dart';
+import '../data/music_repository.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
 import '../data/web_library.dart' show LoginRequired;
@@ -368,25 +370,46 @@ class TrackTime extends StatelessWidget {
   );
 }
 
-/// Где звук онлайн-трека: уже на диске, в сети или не нашёлся.
-class OnlineBadge extends StatelessWidget {
-  const OnlineBadge({
+/// Где звук трека: скачан, временно на диске, в сети или не нашёлся.
+class TrackBadge extends StatelessWidget {
+  const TrackBadge({
     super.key,
     required this.track,
-    required this.online,
+    required this.repository,
     required this.loading,
     this.russian = true,
   });
   final MusicTrack track;
-  final OnlineAudio online;
+  final MusicRepository repository;
   final bool loading;
   final bool russian;
 
+  String t(String ru, String en) => russian ? ru : en;
+
   @override
-  Widget build(BuildContext context) => ListenableBuilder(
-    listenable: Listenable.merge([online.cached, online.missing]),
+  Widget build(BuildContext context) {
+    if (track.online) return _online(context);
+    // После обмена устройств файл может ещё не дойти.
+    if (!File(repository.pathFor(track)).existsSync()) {
+      return const SizedBox.shrink();
+    }
+    return Tooltip(
+      message: t('Скачан: играет без интернета', 'Downloaded: plays offline'),
+      child: Icon(
+        Icons.download_done,
+        size: 16,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    );
+  }
+
+  Widget _online(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      repository.online.cached,
+      repository.online.missing,
+    ]),
     builder: (context, _) {
-      String t(String ru, String en) => russian ? ru : en;
+      final online = repository.online;
       final saved = online.cached.value.contains(track.id);
       final error = online.missing.value[track.id];
       final (icon, message) = saved

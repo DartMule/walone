@@ -1060,15 +1060,14 @@ class MusicTrackTile extends StatelessWidget {
         trailing: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            if (track.online)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: OnlineBadge(
-                  track: track,
-                  online: cubit.repository.online,
-                  loading: current && state.loading,
-                ),
+            Padding(
+              padding: const EdgeInsets.only(right: 8),
+              child: TrackBadge(
+                track: track,
+                repository: cubit.repository,
+                loading: current && state.loading,
               ),
+            ),
             TrackTime(track.duration),
             if (reorderable)
               ReorderableDragStartListener(

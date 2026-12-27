@@ -845,7 +845,8 @@ class _LibraryState extends State<_Library> {
         ),
         const SizedBox(height: 8),
         if (_replacing case final old?)
-          Padding(
+          Container(
+            width: double.infinity,
             padding: const EdgeInsets.only(bottom: 8),
             child: Text(
               context.text(
@@ -1004,13 +1005,12 @@ class _LibraryState extends State<_Library> {
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (track.online)
-                  OnlineBadge(
-                    track: track,
-                    online: music.repository.online,
-                    loading: current && loading,
-                    russian: context.russian,
-                  ),
+                TrackBadge(
+                  track: track,
+                  repository: music.repository,
+                  loading: current && loading,
+                  russian: context.russian,
+                ),
                 IconButton(
                   tooltip: context.text('Действия с треком', 'Track actions'),
                   onPressed: busy ? null : menu,
