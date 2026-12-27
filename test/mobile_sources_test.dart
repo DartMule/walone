@@ -361,6 +361,17 @@ void main() {
         ),
       ),
     );
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
     await tester.tap(find.text('Music'));
     await tester.pumpAndSettle();
 
@@ -369,10 +380,8 @@ void main() {
     expect(find.byType(OnlineSourcesSettings), findsOneWidget);
     expect(find.text('YouTube'), findsOneWidget);
     expect(find.text('Вход в YouTube'), findsNothing);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Sign in to VK'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
+    await tester.runAsync(() => tester.tap(find.text('Sign in to VK')));
+    await until(() => find.text('Sign out of VK').evaluate().isNotEmpty);
     await tester.pumpAndSettle();
     expect(find.text('Sign out of VK'), findsOneWidget);
     await tester.pageBack();
@@ -394,10 +403,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Другое'), findsOneWidget);
-    await tester.runAsync(() async {
-      await tester.tap(find.byTooltip(RegExp('Add “Другое”')));
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
+    await tester.runAsync(
+      () => tester.tap(find.byTooltip(RegExp('Add “Другое”'))),
+    );
+    await until(() => session.music.state.library.tracks.length == 2);
     expect(
       session.music.state.library.tracks.map((t) => t.sourceID),
       contains('online:vk:5_5'),
@@ -408,17 +417,6 @@ void main() {
     expect(find.byType(MobileWorkspace), findsOneWidget);
 
     // Меню трека умеет то же, что на компьютере.
-    Future<void> until(bool Function() done) async {
-      for (var i = 0; i < 200 && !done(); i++) {
-        await tester.runAsync(
-          () => Future<void>.delayed(const Duration(milliseconds: 10)),
-        );
-        await tester.pump(const Duration(milliseconds: 20));
-      }
-      expect(done(), isTrue);
-      await tester.pump(const Duration(milliseconds: 400));
-    }
-
     List<MusicTrack> all() => session.music.state.library.tracks;
     Future<void> menu(String title, String action) async {
       await tester.tap(
