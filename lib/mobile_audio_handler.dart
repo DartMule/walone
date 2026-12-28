@@ -14,6 +14,7 @@ import 'features/timer/presentation/focus_widget_data.dart';
 import 'features/timer/presentation/sleep_timer_cubit.dart';
 import 'features/timer/presentation/timer_cubit.dart';
 
+import 'features/music/data/track_covers.dart';
 import 'features/music/domain/music.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/wave.dart';
@@ -63,6 +64,11 @@ class MobileAudioHandler extends BaseAudioHandler {
     });
     return handler;
   }
+
+  /// Чуть дольше, чем [TrackCovers] помнит неудачу.
+  @visibleForTesting
+  static Duration coverRetry =
+      TrackCovers.cooldown + const Duration(seconds: 1);
 
   AudioSession? _audio;
   PlaybackSession? _session;
@@ -262,14 +268,20 @@ class MobileAudioHandler extends BaseAudioHandler {
   Future<void> _showCover(MusicTrack track, MediaItem item) async {
     final covers = _session?.music.repository.covers;
     if (covers == null) return;
-    for (final large in [true, false]) {
-      final file = await covers.request(track, large: large);
-      covers.release(track);
+    // Сеть могла пропасть на минуту: пока играет тот же трек, пробуем ещё.
+    while (true) {
+      for (final large in [true, false]) {
+        final file = await covers.request(track, large: large);
+        covers.release(track);
+        if (!identical(mediaItem.value, item)) return;
+        if (file == null) continue;
+        mediaItem.add(item.copyWith(artUri: file.uri));
+        _widgets?.update();
+        return;
+      }
+      if (TrackCovers.source(track) == null) return;
+      await Future<void>.delayed(coverRetry);
       if (!identical(mediaItem.value, item)) return;
-      if (file == null) continue;
-      mediaItem.add(item.copyWith(artUri: file.uri));
-      _widgets?.update();
-      return;
     }
   }
 

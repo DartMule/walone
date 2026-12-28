@@ -308,6 +308,33 @@ void main() {
     // В системный плеер Windows обложка намеренно не передаётся.
   }, skip: Platform.isWindows);
 
+  test('Обложка появляется в шторке и после сбоя сети', () async {
+    final retry = MobileAudioHandler.coverRetry;
+    MobileAudioHandler.coverRetry = const Duration(milliseconds: 20);
+    addTearDown(() => MobileAudioHandler.coverRetry = retry);
+    final repository = session.music.repository;
+    final file = await File('${root.path}/80.wav').writeAsString('80');
+    final saved = await repository.prepareFile(file.path);
+    final track = MusicTrack(
+      id: saved.id,
+      title: saved.title,
+      filename: saved.filename,
+      duration: saved.duration,
+      sourceID: 'youtube:abcdefghijl',
+    );
+    await session.music.accept([track], playlistID: allMusicID);
+    await session.music.play(trackID: track.id, playlistID: allMusicID);
+    // В тестах сети нет: первая попытка неудачна.
+    await Future<void>.delayed(const Duration(milliseconds: 60));
+    expect(controls.mediaItem.value!.id, track.id);
+    expect(controls.mediaItem.value!.artUri, isNull);
+    final cover = File('${repository.covers.directory.path}/${track.id}.jpg');
+    await cover.create(recursive: true);
+    await controls.mediaItem
+        .firstWhere((item) => item?.artUri != null)
+        .timeout(const Duration(seconds: 5));
+  }, skip: Platform.isWindows);
+
   test('Виджет управляет общей сессией и не публикует каждый тик', () async {
     expect(states.last['title'], '60');
     expect(states.last['playing'], isTrue);
