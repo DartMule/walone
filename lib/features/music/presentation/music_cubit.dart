@@ -232,6 +232,14 @@ class MusicCubit extends Cubit<MusicState> {
     return future;
   }
 
+  /// Растёт, когда музыкой управляет пользователь, а не сама очередь.
+  int get gestures => _gestures;
+  int _gestures = 0;
+  Future<void> _byUser(Future<void> Function() action) {
+    _gestures++;
+    return _run(action);
+  }
+
   Future<void> _run(Future<void> Function() action) => _transaction(() async {
     _error = null;
     try {
@@ -570,6 +578,10 @@ class MusicCubit extends Cubit<MusicState> {
     var done = false;
     await _run(() async {
       if (_importing) throw StateError('Дождитесь окончания импорта');
+      // Готовый файл прежней записи затёр бы выбранную.
+      if (_saves.containsKey(id)) {
+        throw StateError('Дождитесь окончания загрузки');
+      }
       final library = repository.library;
       final old = library.track(id);
       if (old == null || !old.online) {
@@ -923,7 +935,14 @@ class MusicCubit extends Cubit<MusicState> {
 
   /// Скачивает онлайн-трек: дальше он играет из файла и не вытесняется.
   /// Своя загрузка вместо `online.fetch`: ту отменяет переключение треков.
-  Future<void> downloadOnline(MusicTrack track) async {
+  /// Повторный вызов ждёт ту же загрузку.
+  Future<void> downloadOnline(MusicTrack track) =>
+      _saves[track.id] ??= _download(track).whenComplete(() {
+        _saves.remove(track.id);
+      });
+  final _saves = <String, Future<void>>{};
+
+  Future<void> _download(MusicTrack track) async {
     final folder = await Directory.systemTemp.createTemp('walone-download-');
     try {
       final file = File(p.join(folder.path, track.filename));
@@ -1263,7 +1282,7 @@ class MusicCubit extends Cubit<MusicState> {
     String? trackID,
     String? playlistID,
     bool fromQueue = false,
-  }) => _run(() async {
+  }) => _byUser(() async {
     onUserPlay?.call();
     final library = repository.library;
     if (trackID != null && playlistID != null) {
@@ -1468,7 +1487,7 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> pause() {
     _silence();
-    return _run(() async {
+    return _byUser(() async {
       _intent = false;
       await _suspend();
     });
@@ -1487,6 +1506,7 @@ class MusicCubit extends Cubit<MusicState> {
   }) {
     // Сразу, не дожидаясь очереди: звук мог остаться без наушников.
     if (clearIntent || _audible && !allowed) _silence();
+    if (clearIntent) _gestures++;
     _audible = allowed;
     return _run(() async {
       _master = master.clamp(0, 1);
@@ -1518,7 +1538,7 @@ class MusicCubit extends Cubit<MusicState> {
     }
     await _savePosition();
   });
-  Future<void> previous() => _run(() async {
+  Future<void> previous() => _byUser(() async {
     if (_position > 3) {
       _position = 0;
       if (_loaded != null) await _output?.seek(Duration.zero);
@@ -1583,7 +1603,7 @@ class MusicCubit extends Cubit<MusicState> {
     ];
   }
 
-  Future<void> next() => _run(() => _next());
+  Future<void> next() => _byUser(() => _next());
   Future<void> _next({bool automatic = false, bool unavailable = false}) async {
     // Кнопка «Дальше» тоже ведёт к следующему доступному треку.
     _advanced = true;
@@ -1641,6 +1661,7 @@ class MusicCubit extends Cubit<MusicState> {
       await _output?.pause();
       await _output?.seek(Duration.zero);
       await _savePosition();
+      if (library.playingID == waveMusicID) wave.ended();
       return;
     }
     if (library.shuffled) _history.add(ids[index]);

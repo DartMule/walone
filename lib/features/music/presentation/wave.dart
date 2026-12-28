@@ -20,7 +20,6 @@ class MusicWave {
   final MusicCubit music;
   final JsonStore _store;
   WaveRadio radio = TrackSearch.radio;
-  Random random = Random();
 
   /// Сколько ждать остальные радио, когда ответили два.
   Duration patience = const Duration(seconds: 3);
@@ -40,6 +39,8 @@ class MusicWave {
   Future<void>? _saving;
   String? _counted;
   String? _extended;
+  // Счётчик действий, на котором кончилась очередь: дальше решал пользователь?
+  int? _waiting;
   bool _closed = false;
 
   static const _seeds = 5;
@@ -93,7 +94,7 @@ class MusicWave {
   /// Начинает новую волну. Пока она подбирается, можно включить другое.
   Future<void> start() async {
     if (loading.value || _closed) return;
-    final before = music.state.library;
+    final before = music.gestures;
     error.value = null;
     loading.value = true;
     try {
@@ -106,10 +107,8 @@ class MusicWave {
         );
         return;
       }
-      final now = music.state.library;
-      if (now.trackID != before.trackID || now.playingID != before.playingID) {
-        return;
-      }
+      // Пока подбирали, пользователь поставил паузу или включил другое.
+      if (music.gestures != before) return;
       await music.playWave(tracks);
     } catch (_) {
       if (!_closed) {
@@ -139,7 +138,10 @@ class MusicWave {
       _save();
       return;
     }
-    _hidden.addAll(songKeys(track));
+    final keys = songKeys(track);
+    // На последней песне «Дальше» нажимают не раз.
+    if (_hidden.containsAll(keys)) return;
+    _hidden.addAll(keys);
     // Дослушанная почти до конца песня не говорит против исполнителя.
     if (position < _enough(track)) {
       _skips.update(_artist(track), (n) => n + 1, ifAbsent: () => 1);
@@ -175,13 +177,31 @@ class MusicWave {
     unawaited(_extend());
   }
 
+  /// Очередь кончилась раньше, чем пришло продолжение: ждём его и играем
+  /// дальше. Без сети новую попытку даёт следующее нажатие «Дальше» или Play.
+  void ended() {
+    _waiting = music.gestures;
+    if (!loading.value) unawaited(_extend());
+  }
+
   Future<void> _extend() async {
     loading.value = true;
     try {
       final tracks = await _pick();
-      if (!_closed) await music.extendWave(tracks);
+      if (_closed) return;
+      await music.extendWave(tracks);
+      if (_closed || _waiting != music.gestures) return;
+      _waiting = null;
+      final library = music.repository.library;
+      final index = library.wave.indexWhere((t) => t.id == library.trackID);
+      if (playing(library) && index >= 0 && index + 1 < library.wave.length) {
+        await music.play(
+          trackID: library.wave[index + 1].id,
+          playlistID: waveMusicID,
+        );
+      }
     } catch (_) {
-      // Ещё есть что играть: следующий трек попробует снова.
+      // Попробует следующий трек или конец очереди.
     } finally {
       if (!_closed) loading.value = false;
     }
@@ -191,8 +211,8 @@ class MusicWave {
     final library = music.state.library;
     final byID = {for (final track in library.tracks) track.id: track};
     final recent = _played.map((id) => byID[id]).nonNulls.take(30).toList()
-      ..shuffle(random);
-    final others = library.tracks.toList()..shuffle(random);
+      ..shuffle();
+    final others = library.tracks.toList()..shuffle();
     // Одно место всегда за случайным треком: иначе волна замкнётся на недавнем.
     final seeds = {...recent.take(_seeds - 1), ...others}.take(_seeds).toList();
     Object? failure;
@@ -209,6 +229,8 @@ class MusicWave {
         for (final seed in seeds)
           radio(seed).then(
             (tracks) {
+              // Пустой ответ ничего не даёт: ждём остальные.
+              if (tracks.isEmpty) return;
               radios.add(tracks);
               if (radios.length == 2) late = Timer(patience, finish);
             },
@@ -313,7 +335,6 @@ class MusicWave {
     required MusicLibrary library,
     Set<String> avoid = const {},
     Map<String, int> skips = const {},
-    int count = _batch,
   }) {
     final known = {
       ...avoid,
@@ -347,7 +368,7 @@ class MusicWave {
     final rest = scores.values.toList()
       ..sort((a, b) => b.score.compareTo(a.score));
     final result = <MusicTrack>[];
-    while (rest.isNotEmpty && result.length < count) {
+    while (rest.isNotEmpty && result.length < _batch) {
       final near = {
         for (final track in result.skip(max(0, result.length - 3)))
           _artist(track),
