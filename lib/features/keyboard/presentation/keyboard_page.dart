@@ -90,11 +90,9 @@ class _KeyboardPageState extends State<KeyboardPage>
       child: ConstrainedBox(
         constraints: const BoxConstraints(maxWidth: 1160),
         child: Padding(
-          padding: const EdgeInsets.fromLTRB(
-            WaloneDesign.pagePadding,
-            16,
-            WaloneDesign.pagePadding,
-            WaloneDesign.pagePadding,
+          padding: const EdgeInsets.only(
+            top: 16,
+            bottom: WaloneDesign.pagePadding,
           ),
           child: BlocBuilder<KeyboardCubit, KeyboardState>(
             builder: (context, state) {
@@ -119,7 +117,7 @@ class _KeyboardPageState extends State<KeyboardPage>
                             .contains(query),
                       )
                       .toList();
-              return CustomScrollView(
+              final content = SliverMainAxisGroup(
                 slivers: [
                   SliverToBoxAdapter(
                     child: Column(
@@ -223,6 +221,16 @@ class _KeyboardPageState extends State<KeyboardPage>
                     child: SizedBox(
                       height: MediaQuery.paddingOf(context).bottom,
                     ),
+                  ),
+                ],
+              );
+              return CustomScrollView(
+                slivers: [
+                  SliverPadding(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: WaloneDesign.pagePadding,
+                    ),
+                    sliver: content,
                   ),
                 ],
               );
@@ -526,7 +534,6 @@ class _KeyboardLicensesDialogState extends State<KeyboardLicensesDialog> {
     title: const Text('Источники и лицензии'),
     content: SizedBox(
       width: 680,
-      height: 440,
       child: FutureBuilder<Markdown>(
         future: _markdown,
         builder: (_, snapshot) => snapshot.hasError
@@ -535,12 +542,10 @@ class _KeyboardLicensesDialogState extends State<KeyboardLicensesDialog> {
             ? const Text('Загрузка…')
             : MarkdownSelectionScope(
                 controller: _selection,
-                child: SingleChildScrollView(
-                  child: MarkdownWidget(
-                    documentId: 'licenses',
-                    markdown: snapshot.data!,
-                    theme: MarkdownThemeData.mergeTheme(Theme.of(context)),
-                  ),
+                child: MarkdownWidget(
+                  documentId: 'licenses',
+                  markdown: snapshot.data!,
+                  theme: MarkdownThemeData.mergeTheme(Theme.of(context)),
                 ),
               ),
       ),

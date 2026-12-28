@@ -1092,133 +1092,129 @@ class _PreferencesDialogState extends State<_PreferencesDialog> {
     title: const Text('Настроить статистику'),
     content: SizedBox(
       width: 420,
-      child: SingleChildScrollView(
-        child: Form(
-          key: _form,
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Собирать статистику'),
-                value: _collecting,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _collecting = value),
+      child: Form(
+        key: _form,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Собирать статистику'),
+              value: _collecting,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _collecting = value),
+            ),
+            const SizedBox(height: 12),
+            DesktopSelect<DailyGoalMetric>(
+              key: const ValueKey('statistics-goal-metric'),
+              value: _goalMetric,
+              label: 'Цель и серия дней',
+              hint: 'Выберите метрику цели',
+              items: const {
+                DailyGoalMetric.listening: 'По прослушиванию',
+                DailyGoalMetric.focus: 'По концентрации',
+              },
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _goalMetric = value),
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: const ValueKey('statistics-listening-goal'),
+              controller: _minutes,
+              enabled: !_saving,
+              decoration: const InputDecoration(
+                labelText: 'Цель по прослушиванию, минут',
               ),
-              const SizedBox(height: 12),
-              DesktopSelect<DailyGoalMetric>(
-                key: const ValueKey('statistics-goal-metric'),
-                value: _goalMetric,
-                label: 'Цель и серия дней',
-                hint: 'Выберите метрику цели',
-                items: const {
-                  DailyGoalMetric.listening: 'По прослушиванию',
-                  DailyGoalMetric.focus: 'По концентрации',
-                },
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _goalMetric = value),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              validator: (text) {
+                final value = int.tryParse(text ?? '');
+                return value == null || value < 1 || value > 1440
+                    ? 'От 1 до 1440 минут'
+                    : null;
+              },
+            ),
+            const SizedBox(height: 16),
+            TextFormField(
+              key: const ValueKey('statistics-focus-goal'),
+              controller: _focusMinutes,
+              enabled: !_saving,
+              decoration: const InputDecoration(
+                labelText: 'Цель по концентрации, минут',
               ),
-              const SizedBox(height: 16),
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              validator: (text) {
+                final value = int.tryParse(text ?? '');
+                return value == null || value < 1 || value > 1440
+                    ? 'От 1 до 1440 минут'
+                    : null;
+              },
+            ),
+            const SizedBox(height: 12),
+            SwitchListTile.adaptive(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('Дополнительная цель по нажатиям'),
+              value: _keyGoal,
+              onChanged: _saving
+                  ? null
+                  : (value) => setState(() => _keyGoal = value),
+            ),
+            if (_keyGoal)
               TextFormField(
-                key: const ValueKey('statistics-listening-goal'),
-                controller: _minutes,
+                controller: _keys,
                 enabled: !_saving,
-                decoration: const InputDecoration(
-                  labelText: 'Цель по прослушиванию, минут',
-                ),
+                decoration: const InputDecoration(labelText: 'Нажатий в день'),
                 keyboardType: TextInputType.number,
                 inputFormatters: [FilteringTextInputFormatter.digitsOnly],
                 validator: (text) {
                   final value = int.tryParse(text ?? '');
-                  return value == null || value < 1 || value > 1440
-                      ? 'От 1 до 1440 минут'
+                  return value == null || value < 1 || value > 1000000
+                      ? 'От 1 до 1 000 000'
                       : null;
                 },
               ),
-              const SizedBox(height: 16),
-              TextFormField(
-                key: const ValueKey('statistics-focus-goal'),
-                controller: _focusMinutes,
-                enabled: !_saving,
-                decoration: const InputDecoration(
-                  labelText: 'Цель по концентрации, минут',
-                ),
-                keyboardType: TextInputType.number,
-                inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                validator: (text) {
-                  final value = int.tryParse(text ?? '');
-                  return value == null || value < 1 || value > 1440
-                      ? 'От 1 до 1440 минут'
-                      : null;
-                },
-              ),
-              const SizedBox(height: 12),
-              SwitchListTile.adaptive(
-                contentPadding: EdgeInsets.zero,
-                title: const Text('Дополнительная цель по нажатиям'),
-                value: _keyGoal,
-                onChanged: _saving
-                    ? null
-                    : (value) => setState(() => _keyGoal = value),
-              ),
-              if (_keyGoal)
-                TextFormField(
-                  controller: _keys,
-                  enabled: !_saving,
-                  decoration: const InputDecoration(
-                    labelText: 'Нажатий в день',
-                  ),
-                  keyboardType: TextInputType.number,
-                  inputFormatters: [FilteringTextInputFormatter.digitsOnly],
-                  validator: (text) {
-                    final value = int.tryParse(text ?? '');
-                    return value == null || value < 1 || value > 1000000
-                        ? 'От 1 до 1 000 000'
-                        : null;
-                  },
-                ),
-              const SizedBox(height: 16),
-              const Text(
-                'Метрика серии и цели меняются с сегодняшнего дня. Прошлые достижения '
-                'сохраняются. Цель по нажатиям остаётся независимой.',
-              ),
-              const SizedBox(height: 12),
-              TextButton.icon(
-                icon: const Icon(Icons.delete_outline),
-                label: const Text('Очистить историю'),
-                onPressed: _saving
-                    ? null
-                    : () async {
-                        final cubit = context.read<StatisticsCubit>();
-                        final confirmed = await showDialog<bool>(
-                          context: context,
-                          builder: (_) => const ConfirmDialog(
-                            title: 'Удалить всю статистику?',
-                            message:
-                                'Календарь, серии и история прослушивания будут удалены '
-                                'с этого устройства. Цели и настройки сохранятся.',
-                          ),
-                        );
-                        if (confirmed != true || !mounted) return;
-                        setState(() => _saving = true);
-                        await cubit.clearHistory();
-                        if (!mounted) return;
-                        setState(() => _saving = false);
-                        if (cubit.state.error == null && context.mounted) {
-                          Navigator.pop(context);
-                        }
-                      },
-              ),
-              BlocSelector<StatisticsCubit, StatisticsState, String?>(
-                selector: (state) => state.error,
-                builder: (_, error) =>
-                    error == null ? const SizedBox.shrink() : Text(error),
-              ),
-            ],
-          ),
+            const SizedBox(height: 16),
+            const Text(
+              'Метрика серии и цели меняются с сегодняшнего дня. Прошлые достижения '
+              'сохраняются. Цель по нажатиям остаётся независимой.',
+            ),
+            const SizedBox(height: 12),
+            TextButton.icon(
+              icon: const Icon(Icons.delete_outline),
+              label: const Text('Очистить историю'),
+              onPressed: _saving
+                  ? null
+                  : () async {
+                      final cubit = context.read<StatisticsCubit>();
+                      final confirmed = await showDialog<bool>(
+                        context: context,
+                        builder: (_) => const ConfirmDialog(
+                          title: 'Удалить всю статистику?',
+                          message:
+                              'Календарь, серии и история прослушивания будут удалены '
+                              'с этого устройства. Цели и настройки сохранятся.',
+                        ),
+                      );
+                      if (confirmed != true || !mounted) return;
+                      setState(() => _saving = true);
+                      await cubit.clearHistory();
+                      if (!mounted) return;
+                      setState(() => _saving = false);
+                      if (cubit.state.error == null && context.mounted) {
+                        Navigator.pop(context);
+                      }
+                    },
+            ),
+            BlocSelector<StatisticsCubit, StatisticsState, String?>(
+              selector: (state) => state.error,
+              builder: (_, error) =>
+                  error == null ? const SizedBox.shrink() : Text(error),
+            ),
+          ],
         ),
       ),
     ),

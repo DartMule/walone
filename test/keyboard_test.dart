@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/keyboard/data/native_keyboard_repository.dart';
@@ -327,7 +328,17 @@ void main() {
         120,
         scrollable: find.byType(Scrollable).first,
       );
+      void checkScrollbarSpace() {
+        final viewport = tester.getRect(find.byType(CustomScrollView));
+        final grid = tester.renderObject<RenderSliver>(find.byType(SliverGrid));
+        expect(
+          grid.constraints.crossAxisExtent,
+          lessThanOrEqualTo(viewport.width - 32),
+        );
+      }
+
       await tester.ensureVisible(find.byKey(const ValueKey('preview-red')));
+      checkScrollbarSpace();
       await tester.tap(find.byKey(const ValueKey('preview-red')));
       await settle();
       expect(repository.selected.id, 'brown');
@@ -358,6 +369,7 @@ void main() {
       await tester.tap(find.text('История'));
       await settle();
       expect(find.text('В истории: 1'), findsOneWidget);
+      checkScrollbarSpace();
       expect(find.text('Cherry MX Red'), findsWidgets);
       await tester.drag(find.byType(CustomScrollView), const Offset(0, 1000));
       await settle();
@@ -371,6 +383,9 @@ void main() {
       expect(audio.disposed, isTrue);
       expect(repository.disposed, isTrue);
     },
-    variant: TargetPlatformVariant({TargetPlatform.macOS, TargetPlatform.windows}),
+    variant: TargetPlatformVariant({
+      TargetPlatform.macOS,
+      TargetPlatform.windows,
+    }),
   );
 }
