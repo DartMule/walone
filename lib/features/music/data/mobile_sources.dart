@@ -12,6 +12,7 @@ import 'soundcloud_audio.dart';
 import 'source_chain.dart';
 import 'track_search.dart';
 import 'web_library.dart';
+import 'vk_route.dart';
 import 'youtube_audio.dart';
 
 /// Звук и поиск на телефоне: без yt-dlp и FFmpeg.
@@ -158,13 +159,17 @@ class MobileSources {
     if (url.path.endsWith('.m3u8')) {
       throw OnlineUnavailable('запись отдаётся в другом формате');
     }
+    final port = source == AudioSource.vk ? vk!.proxyPort : null;
+    if (port != null && url.scheme != 'https') throw VkRouteError();
     final client = _client()..connectionTimeout = const Duration(seconds: 10);
+    if (port != null) client.findProxy = (_) => 'PROXY 127.0.0.1:$port';
     worker.onCancel = () => client.close(force: true);
     final probe = _audio();
     // iOS определяет формат по имени файла, а у черновика его нет.
     final audio = File('${target.path}.m4a');
     try {
       final request = await client.getUrl(url);
+      if (port != null) request.followRedirects = false;
       if (source == AudioSource.youtube) {
         // Как yt-dlp: без диапазона YouTube может замедлять загрузку.
         request.headers

@@ -28,6 +28,8 @@ import 'media_fakes.dart';
 class _Vk extends VkLibrary {
   _Vk(super.directory) : super(player: true);
   var rows = <Map<String, dynamic>>[];
+  @override
+  int get proxyPort => 32123;
   var signedOut = false;
   final asked = <String>[];
   @override
@@ -123,6 +125,11 @@ class _Soundcloud extends SoundcloudAudio {
 /// Отдаёт длительность вместо звука: её читает FakeAudio.
 class _Client implements HttpClient {
   _Client(this.body, this.status);
+  @override
+  set findProxy(String Function(Uri)? resolve) {
+    proxy = resolve;
+  }
+  String Function(Uri)? proxy;
   final String body;
   final int status;
   @override
@@ -163,6 +170,7 @@ void main() {
   var status = 200;
   var catalog = <MusicTrack>[];
   late _Youtube youtube;
+  late _Client download;
   final track = MusicTrack.online(
     key: 'spotify:1',
     title: 'Песня',
@@ -183,7 +191,7 @@ void main() {
     vk: vk,
     soundcloud: _Soundcloud(),
     youtube: YoutubeAudio(client: () => youtube, search: (_) async => catalog),
-    client: () => _Client(body, status),
+    client: () => download = _Client(body, status),
   );
   setUp(() async {
     root = await Directory.systemTemp.createTemp('walone-sources-');
@@ -218,6 +226,7 @@ void main() {
     expect(sources.connected.value, isTrue);
     await online.fetch(track);
     expect(await online.file(track).readAsString(), '200');
+    expect(download.proxy!(Uri.parse('https://cdn.invalid/')), 'PROXY 127.0.0.1:32123');
 
     final found = sources.search('песня');
     expect(found.keys, containsAll(['SoundCloud', 'VK']));

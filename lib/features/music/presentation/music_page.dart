@@ -132,17 +132,15 @@ class MusicPageState extends State<MusicPage> {
           title: const Text('Добавить в плейлист'),
           content: SizedBox(
             width: 400,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final p in library.playlists)
-                    ListTile(
-                      title: Text(p.name),
-                      onTap: () => Navigator.pop(dialogContext, p.id),
-                    ),
-                ],
-              ),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final p in library.playlists)
+                  ListTile(
+                    title: Text(p.name),
+                    onTap: () => Navigator.pop(dialogContext, p.id),
+                  ),
+              ],
             ),
           ),
           actions: [
