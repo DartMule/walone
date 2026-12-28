@@ -350,6 +350,56 @@ void main() {
       slow.complete([song('поздняя')]);
     });
 
+    test('Волна оживает, когда сеть вернулась на последней песне', () async {
+      music.wave.radio = (_) async => [song('1'), song('2')];
+      await music.wave.start();
+      music.wave.radio = (_) async => throw const SocketException('нет сети');
+      await music.next();
+      await music.next();
+      await until(() => !music.wave.loading.value);
+      expect(current().title, '2');
+      music.wave.radio = (_) async => [song('3')];
+      await music.next();
+      await until(() => current().title == '3' && music.state.playing);
+      expect(library().playingID, waveMusicID);
+    });
+
+    test('Пауза во время подбора отменяет волну', () async {
+      final answer = Completer<List<MusicTrack>>();
+      music.wave.radio = (_) => answer.future;
+      await music.play(trackID: own.id, playlistID: allMusicID);
+      await until(() => music.state.playing);
+      final starting = music.wave.start();
+      await music.pause();
+      answer.complete([song('новая')]);
+      await starting;
+      expect(library().playingID, allMusicID);
+      expect(music.state.playing, isFalse);
+    });
+
+    test('Пустые ответы не считаются за готовые', () async {
+      await music.accept([
+        for (final title in ['Первая', 'Вторая'])
+          MusicTrack.online(
+            key: 'spotify:$title',
+            title: title,
+            artists: ['Я'],
+            duration: 100,
+          ),
+      ], playlistID: allMusicID);
+      expect(library().tracks, hasLength(3));
+      music.wave
+        ..patience = const Duration(milliseconds: 10)
+        ..radio = (seed) => seed.id != own.id
+            ? Future.value(const [])
+            : Future.delayed(
+                const Duration(milliseconds: 100),
+                () => [song('новая')],
+              );
+      await music.wave.start();
+      expect(library().wave.map((t) => t.title), ['новая']);
+    });
+
     test('Выбранный во время подбора трек важнее волны', () async {
       final answer = Completer<List<MusicTrack>>();
       music.wave.radio = (_) => answer.future;
