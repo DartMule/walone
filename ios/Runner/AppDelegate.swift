@@ -21,6 +21,7 @@ import UIKit
     engineBridge.applicationRegistrar.register(
       AudioRouteFactory(), withId: "dev.soyjanks.walone/airplay"
     )
+    VkRouteBridge.register(engineBridge.applicationRegistrar.messenger())
     widgets = WidgetBridge(messenger: engineBridge.applicationRegistrar.messenger())
     let wifiChannel = FlutterMethodChannel(
       name: "dev.soyjanks.walone/wifi",

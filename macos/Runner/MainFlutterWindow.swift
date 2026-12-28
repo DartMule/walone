@@ -2,7 +2,9 @@ import CoreLocation
 import CoreWLAN
 import Cocoa
 import FlutterMacOS
+import Network
 import ServiceManagement
+import SystemConfiguration
 import WebKit
 
 // Flutter 3.47.4 включает BGRA10_XR (8 байт/пиксель) на macOS автоматически.
@@ -128,6 +130,31 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 
 // Системное меню и автозапуск используют то же состояние, что и Flutter-интерфейс.
 class DesktopBridge: NSObject, NSMenuDelegate {
+  private var vkPort: UInt16?
+
+  private static func vkInterfaces() -> [Int32] {
+    let interfaces = SCNetworkInterfaceCopyAll() as? [SCNetworkInterface] ?? []
+    let hardware = Set(interfaces.compactMap { item -> String? in
+      let kind = SCNetworkInterfaceGetInterfaceType(item)
+      guard kind == kSCNetworkInterfaceTypeEthernet || kind == kSCNetworkInterfaceTypeIEEE80211
+      else { return nil }
+      return SCNetworkInterfaceGetBSDName(item) as String?
+    })
+    var first: UnsafeMutablePointer<ifaddrs>?
+    guard getifaddrs(&first) == 0, let first else { return [] }
+    defer { freeifaddrs(first) }
+    var result = [Int32]()
+    for entry in sequence(first: first, next: { $0.pointee.ifa_next }) {
+      let item = entry.pointee
+      guard item.ifa_addr?.pointee.sa_family == UInt8(AF_INET),
+            item.ifa_flags & UInt32(IFF_UP | IFF_RUNNING) == UInt32(IFF_UP | IFF_RUNNING),
+            hardware.contains(String(cString: item.ifa_name)) else { continue }
+      let index = Int32(if_nametoindex(item.ifa_name))
+      if index > 0 && !result.contains(index) { result.append(index) }
+    }
+    return result
+  }
+
   private weak var window: NSWindow?
   private let channel: FlutterMethodChannel
   private let appearanceChannel: FlutterMethodChannel
@@ -197,6 +224,29 @@ class DesktopBridge: NSObject, NSMenuDelegate {
       case "restoreTray": self.restoreTray(); result(nil)
       case "hide": self.hide(); result(nil)
       case "show": self.show(); result(nil)
+      case "vkInterfaces":
+        result(Self.vkInterfaces())
+      case "vkRelay":
+        guard let args = call.arguments as? [String: Any],
+              let port = args["port"] as? Int32, let index = args["index"] as? Int32,
+              let confirm = args["confirm"] as? Bool,
+              let address = args["address"] as? String else { result(0); return }
+        result(walone_vk_relay(port, index, address, confirm ? 1 : 0))
+      case "vkProxy":
+        guard let port = call.arguments as? UInt16, port > 0,
+              let endpoint = NWEndpoint.Port(rawValue: port) else { result(false); return }
+        // desktop_webview_window создаёт WKWebView с хранилищем по умолчанию.
+        var proxy = ProxyConfiguration(httpCONNECTProxy: .hostPort(host: "127.0.0.1", port: endpoint))
+        proxy.allowFailover = false
+        WKWebsiteDataStore.default().proxyConfigurations = [proxy]
+        vkPort = port
+        result(true)
+      case "vkClose":
+        if let port = call.arguments as? UInt16, vkPort == port {
+          WKWebsiteDataStore.default().proxyConfigurations = []
+          vkPort = nil
+        }
+        result(nil)
       case "setVkLoginVisible":
         guard let visible = call.arguments as? Bool,
               let login = NSApp.windows.first(where: { $0.title == "Вход VK — Walone" }) else {

@@ -9,6 +9,21 @@ android {
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
+    // Только сквозной тест. Временный CA применяется к *.route-test.invalid.
+    providers.environmentVariable("WALONE_TEST_TRUST").orNull?.let { fixture ->
+        sourceSets.getByName("debug") {
+            manifest.srcFile("$fixture/AndroidManifest.xml")
+            res.srcDir("$fixture/res")
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path = file("src/main/cpp/CMakeLists.txt")
+            version = "3.22.1"
+        }
+    }
+
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
@@ -42,6 +57,5 @@ flutter {
 }
 
 dependencies {
-    // Скрипт страницы раньше неё самой: в системном WebView этого нет.
-    implementation("androidx.webkit:webkit:1.12.1")
+    implementation("androidx.webkit:webkit:1.14.0")
 }

@@ -57,6 +57,7 @@ class SearchProcess extends MusicProcess {
   final Object? soundcloudError;
   final List<Map<String, dynamic>> soundcloud, youtube;
   final searches = <String>[];
+  List<String>? render;
 
   @override
   Future<String> run(
@@ -68,6 +69,7 @@ class SearchProcess extends MusicProcess {
   }) async {
     check();
     if (tool == 'ffmpeg') {
+      render = arguments;
       await File(arguments.last)
           .writeAsString(arguments[arguments.indexOf('-t') + 1]);
       return '';
@@ -1359,7 +1361,9 @@ void main() {
       FakeVkSession(root),
       soundcloud: FakeSoundcloud(),
       toolFinder: (name) async => name,
-    )..vkSearch = (_, _) async => [other, row];
+    );
+    importer.vkSearch = (_, _) async => [other, row];
+    importer.vkPlayerPort = () => 32124;
     final old = online('old', title: 'Песня', duration: 201);
     await playlist([old]);
     final worker = SearchProcess(
@@ -1374,6 +1378,7 @@ void main() {
     await importer.loadOnline(track, target, worker);
     expect(worker.searches, isEmpty);
     expect(await target.readAsString(), '200.0');
+    expect(worker.render, containsAllInOrder(['-http_proxy', 'http://127.0.0.1:32124', '-i']));
 
     final reopened = OnlineAudio(repository.online.directory);
     await reopened.loadSettings();

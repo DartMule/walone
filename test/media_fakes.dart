@@ -8,6 +8,7 @@ import 'package:walone/features/keyboard/domain/keyboard.dart';
 import 'package:walone/features/music/data/music_process.dart';
 import 'package:walone/features/music/data/music_waveform.dart';
 import 'package:walone/features/music/data/vk_session.dart';
+import 'package:walone/features/music/data/vk_route.dart';
 import 'package:walone/features/music/domain/import.dart';
 
 class FakeWaveform extends MusicWaveform {
@@ -185,6 +186,14 @@ class FakeProcess extends MusicProcess {
 
 class FakeVkSession extends VkSession {
   FakeVkSession(super.directory);
+  @override
+  int get proxyPort => 32123;
+  bool offline = false;
+  @override
+  Future<void> checkAccess() async {
+    if (offline) throw VkRouteError();
+  }
+
   final extraTracks = <Map<String, dynamic>>[];
   int releases = 0;
   @override

@@ -314,6 +314,7 @@ class _SharedPageState extends State<SharedPage> {
                     SizedBox(
                       height: 200,
                       child: ListView.builder(
+                        padding: const EdgeInsets.only(right: 16),
                         primary: false,
                         itemCount: available.length,
                         itemBuilder: (_, i) {

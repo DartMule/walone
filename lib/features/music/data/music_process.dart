@@ -259,11 +259,28 @@ class MusicProcess {
   }) async {
     check();
     final Process process;
+    final proxy = arguments.indexOf('-http_proxy');
     try {
       process = await Process.start(
         tool,
         arguments,
         workingDirectory: directory.path,
+        // libavformat учитывает no_proxy даже с явно заданным HTTP-прокси.
+        includeParentEnvironment: proxy < 0,
+        environment: proxy < 0
+            ? null
+            : {
+                for (final entry in Platform.environment.entries)
+                  if (!const {
+                    'no_proxy',
+                    'http_proxy',
+                    'https_proxy',
+                    'all_proxy',
+                  }.contains(entry.key.toLowerCase()))
+                    entry.key: entry.value,
+                'http_proxy': arguments[proxy + 1],
+                'https_proxy': arguments[proxy + 1],
+              },
         runInShell: false,
       );
     } catch (_) {
