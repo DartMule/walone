@@ -54,7 +54,6 @@ class AtmospherePage extends StatelessWidget {
           final muted = theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
           );
-          final chosen = state.mix.layers.values.where((l) => l.enabled).length;
           return Scaffold(
             backgroundColor: Colors.transparent,
             appBar: AppBar(title: const Text('Атмосфера')),
@@ -93,16 +92,7 @@ class AtmospherePage extends StatelessWidget {
                   crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text('Звуки окружения', style: theme.textTheme.titleMedium),
-                    Text(
-                      chosen == 0
-                          ? 'Нажмите на звук, чтобы включить его'
-                          : state.paused
-                          ? 'Выбрано: $chosen, все звуки на паузе'
-                          : state.running
-                          ? 'Звучит: $chosen'
-                          : 'Выбрано: $chosen, фон выключен',
-                      style: muted,
-                    ),
+                    Text('Нажмите на звук, чтобы включить его', style: muted),
                   ],
                 ),
                 const SizedBox(height: 8),
@@ -224,12 +214,19 @@ class AtmosphereBar extends StatelessWidget {
         Icon(Icons.volume_up_rounded, size: 18, color: ink),
         const SizedBox(width: 8),
         Expanded(
-          child: GainSlider(
-            value: state.backgroundVolume,
-            label: t('Громкость атмосферы', 'Ambience volume'),
-            compact: true,
-            showValue: false,
-            onChanged: cubit.setBackgroundVolume,
+          // Дорожка в цвете сцены: чернила темы на тёмном небе не видны.
+          child: Theme(
+            data: WaloneDesign.theme(
+              ink.computeLuminance() > 0.5 ? Brightness.dark : Brightness.light,
+              accentColor: ink,
+            ).copyWith(colorScheme: theme.colorScheme.copyWith(primary: ink)),
+            child: GainSlider(
+              value: state.backgroundVolume,
+              label: t('Громкость атмосферы', 'Ambience volume'),
+              compact: true,
+              showValue: false,
+              onChanged: cubit.setBackgroundVolume,
+            ),
           ),
         ),
       ],
@@ -272,49 +269,42 @@ class AtmosphereBar extends StatelessWidget {
                 : ScenePanorama.sky(scene),
             borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
           ),
-          child: SliderTheme(
-            data: theme.sliderTheme.copyWith(
-              activeTrackColor: ink,
-              thumbColor: ink,
-              inactiveTrackColor: ink.withValues(alpha: 0.25),
-            ),
-            child: LayoutBuilder(
-              builder: (context, box) {
-                final wide = box.maxWidth >= 520;
-                return Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Row(
-                      children: [
-                        PlayKey(
-                          size: 48,
-                          playing: sounding,
-                          tooltip: sounding
-                              ? t('Выключить фон', 'Stop ambience')
-                              : t('Включить фон', 'Play ambience'),
-                          onPressed: on.isEmpty
-                              ? null
-                              : state.paused
-                              ? cubit.resume
-                              : cubit.toggleBackground,
-                        ),
-                        const SizedBox(width: 14),
-                        Expanded(child: name),
-                        if (wide) ...[
-                          const SizedBox(width: 16),
-                          Expanded(child: volume),
-                        ],
+          child: LayoutBuilder(
+            builder: (context, box) {
+              final wide = box.maxWidth >= 520;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  Row(
+                    children: [
+                      PlayKey(
+                        size: 48,
+                        playing: sounding,
+                        tooltip: sounding
+                            ? t('Выключить фон', 'Stop ambience')
+                            : t('Включить фон', 'Play ambience'),
+                        onPressed: on.isEmpty
+                            ? null
+                            : state.paused
+                            ? cubit.resume
+                            : cubit.toggleBackground,
+                      ),
+                      const SizedBox(width: 14),
+                      Expanded(child: name),
+                      if (wide) ...[
+                        const SizedBox(width: 16),
+                        Expanded(child: volume),
                       ],
-                    ),
-                    if (!wide) ...[const SizedBox(height: 8), volume],
-                    if (actions.isNotEmpty) ...[
-                      const SizedBox(height: 10),
-                      Wrap(spacing: 8, runSpacing: 8, children: actions),
                     ],
+                  ),
+                  if (!wide) ...[const SizedBox(height: 8), volume],
+                  if (actions.isNotEmpty) ...[
+                    const SizedBox(height: 10),
+                    Wrap(spacing: 8, runSpacing: 8, children: actions),
                   ],
-                );
-              },
-            ),
+                ],
+              );
+            },
           ),
         ),
         if (state.error case final error?)

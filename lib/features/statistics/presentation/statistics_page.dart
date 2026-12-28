@@ -522,10 +522,6 @@ class PeriodStatistics extends StatelessWidget {
               t('Концентрация', 'Focus'),
               time(focus),
               Icons.psychology_outlined,
-              note: t(
-                'Помидоро ${time(pomodoro)}, секундомер ${time(stopwatch)}',
-                'Pomodoro ${time(pomodoro)}, stopwatch ${time(stopwatch)}',
-              ),
             ),
             // На телефоне нажатия не считаются.
             if (keys > 0)
@@ -544,11 +540,28 @@ class PeriodStatistics extends StatelessWidget {
               );
               final width =
                   (box.maxWidth - gap * (columns - 1)) / columns - 0.01;
-              return Wrap(
-                spacing: gap,
-                runSpacing: gap,
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  for (final card in cards) SizedBox(width: width, child: card),
+                  Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final card in cards)
+                        SizedBox(width: width, child: card),
+                    ],
+                  ),
+                  if (focus > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        t(
+                          'Концентрация: помидоро ${time(pomodoro)}, секундомер ${time(stopwatch)}',
+                          'Focus: pomodoro ${time(pomodoro)}, stopwatch ${time(stopwatch)}',
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
                 ],
               );
             },
@@ -757,10 +770,9 @@ class _Goal extends StatelessWidget {
 }
 
 class _Metric extends StatelessWidget {
-  const _Metric(this.title, this.value, this.icon, {this.note});
+  const _Metric(this.title, this.value, this.icon);
   final String title;
   final String value;
-  final String? note;
   final IconData icon;
 
   @override
@@ -782,8 +794,6 @@ class _Metric extends StatelessWidget {
           fit: BoxFit.scaleDown,
           child: Text(value, style: Theme.of(context).textTheme.titleLarge),
         ),
-        if (note != null)
-          Text(note!, style: Theme.of(context).textTheme.bodySmall),
       ],
     ),
   );
