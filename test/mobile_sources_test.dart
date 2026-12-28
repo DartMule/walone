@@ -432,7 +432,8 @@ void main() {
     }
 
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.cloud_queue), findsNWidgets(2));
+    // Обычный онлайн-трек без значка, он только у скачанных и потерянных.
+    expect(find.byIcon(Icons.cloud_queue), findsNothing);
     await menu('Песня', 'Edit track…');
     await tester.enterText(
       find.widgetWithText(TextField, 'Track title'),

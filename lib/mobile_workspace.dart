@@ -38,6 +38,7 @@ import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/presentation/android_timer_controls.dart';
 import 'features/timer/presentation/sleep_timer_button.dart';
+import 'features/timer/presentation/sleep_timer_cubit.dart';
 import 'features/timer/presentation/timer_page.dart';
 
 import 'playback_session.dart';
@@ -180,12 +181,16 @@ class _Header extends StatelessWidget {
     required this.title,
     this.actions = const [],
     this.output = false,
+    this.sleep = true,
   });
   final String title;
   final List<Widget> actions;
 
   /// Куда выводится звук: только на iPhone.
   final bool output;
+
+  /// Показывать таймер сна и выключенным; в «Музыке» он есть в плеере.
+  final bool sleep;
 
   @override
   Widget build(BuildContext context) => SizedBox(
@@ -202,7 +207,8 @@ class _Header extends StatelessWidget {
         ),
         if (output && Platform.isIOS) const _AirPlayButton(),
         ...actions,
-        SleepTimerButton(russian: context.russian),
+        if (sleep || context.watch<SleepTimerCubit>().state != null)
+          SleepTimerButton(russian: context.russian),
         IconButton(
           tooltip: context.text('Профиль и устройства', 'Profile and devices'),
           onPressed: () => _openMenu(context),
@@ -425,11 +431,15 @@ class _LibraryState extends State<_Library> {
   /// Открытая полка: 1 — плейлисты, 2 — исполнители, 0 — список треков.
   int _shelf = 0;
 
+  /// Отмеченные долгим нажатием; пока они есть, нажатие отмечает следующие.
+  final _picked = <String>{};
+
   /// Шапка переезжает между списками вместе с полем поиска и его фокусом.
   final _header = GlobalKey();
 
   void _openShelf(int shelf) {
     setState(() {
+      _picked.clear();
       _search.clear();
       _found = null;
       _replacing = null;
@@ -528,6 +538,79 @@ class _LibraryState extends State<_Library> {
         ),
       ) ??
       false;
+
+  Widget _pickedBar(
+    MusicCubit music,
+    MusicLibrary library,
+    List<MusicTrack> tracks,
+  ) => Row(
+    children: [
+      IconButton(
+        tooltip: context.text('Закончить выделение', 'Cancel selection'),
+        onPressed: () => setState(_picked.clear),
+        icon: const Icon(Icons.close),
+      ),
+      Expanded(
+        child: Text(
+          context.text(
+            'Выбрано: ${_picked.length}',
+            'Selected: ${_picked.length}',
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+      ),
+      IconButton(
+        tooltip: context.text('Выделить все', 'Select all'),
+        onPressed: () =>
+            setState(() => _picked.addAll(tracks.map((t) => t.id))),
+        icon: const Icon(Icons.select_all),
+      ),
+      IconButton(
+        tooltip: context.text('Добавить в плейлист', 'Add to playlist'),
+        onPressed: library.playlists.isEmpty
+            ? null
+            : () async {
+                final id = await showDialog<String>(
+                  context: context,
+                  builder: (dialog) => SimpleDialog(
+                    title: Text(
+                      context.text('Добавить в плейлист', 'Add to playlist'),
+                    ),
+                    children: [
+                      for (final p in library.playlists)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(dialog, p.id),
+                          child: Text(p.name),
+                        ),
+                    ],
+                  ),
+                );
+                if (id == null) return;
+                await music.addToPlaylist({..._picked}, id);
+                if (mounted) setState(_picked.clear);
+              },
+        icon: const Icon(Icons.playlist_add),
+      ),
+      IconButton(
+        tooltip: context.text('Удалить из медиатеки', 'Delete from library'),
+        onPressed: () async {
+          if (!await _confirm(
+            context,
+            context.text(
+              'Удалить выбранные треки (${_picked.length}) из медиатеки и всех плейлистов? Удаление передастся при обмене.',
+              'Delete ${_picked.length} selected tracks from the library and all playlists? Deletion will sync.',
+            ),
+          )) {
+            return;
+          }
+          await music.removeTracks({..._picked});
+          if (mounted) setState(_picked.clear);
+        },
+        icon: const Icon(Icons.delete_outline),
+      ),
+    ],
+  );
 
   Future<void> _trackMenu(
     MusicTrack track,
@@ -678,13 +761,20 @@ class _LibraryState extends State<_Library> {
     final shelf = _shelf > 0;
     final query = _search.text.trim().toLowerCase();
     final all = kind > 0 ? library.tracksIn(playlist) : library.tracks;
-    final tracks = query.isEmpty
+    final matches = query.isEmpty
         ? all
         : all
               .where(
                 (t) => '${t.title} ${t.artist}'.toLowerCase().contains(query),
               )
               .toList();
+    // Своё сверху, но длинный список увёл бы выдачу из интернета за экран.
+    final tracks = _replacing != null
+        ? const <MusicTrack>[]
+        : _found != null
+        ? matches.take(5).toList()
+        : matches;
+    _picked.retainAll(library.tracks.map((t) => t.id));
     final sources = context.read<MobileSources?>();
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
@@ -699,18 +789,8 @@ class _LibraryState extends State<_Library> {
       children: [
         _Header(
           title: context.text('Музыка', 'Music'),
+          sleep: false,
           actions: [
-            IconButton(
-              tooltip: context.text('Обмен плейлистами', 'Share playlists'),
-              icon: const Icon(Icons.ios_share),
-              onPressed: busy
-                  ? null
-                  : () => showPlaylistExchange(
-                      context,
-                      music,
-                      russian: context.russian,
-                    ),
-            ),
             PopupMenuButton<String>(
               enabled: !busy,
               icon: const Icon(Icons.add),
@@ -724,6 +804,12 @@ class _LibraryState extends State<_Library> {
                   value: 'create',
                   child: Text(
                     context.text('Создать плейлист', 'Create playlist'),
+                  ),
+                ),
+                PopupMenuItem(
+                  value: 'exchange',
+                  child: Text(
+                    context.text('Обмен плейлистами', 'Share playlists'),
                   ),
                 ),
                 if (saved && !shelf)
@@ -742,6 +828,12 @@ class _LibraryState extends State<_Library> {
               onSelected: (action) async {
                 if (action == 'files') {
                   await _add(context);
+                } else if (action == 'exchange') {
+                  await showPlaylistExchange(
+                    context,
+                    music,
+                    russian: context.russian,
+                  );
                 } else if (action == 'delete') {
                   if (await _confirm(
                     context,
@@ -811,36 +903,37 @@ class _LibraryState extends State<_Library> {
             ),
           ),
         ),
-        SizedBox(
-          width: double.infinity,
-          child: SegmentedButton<int>(
-            showSelectedIcon: false,
-            segments: [
-              for (final (i, label) in [
-                context.text('Треки', 'Tracks'),
-                context.text('Плейлисты', 'Playlists'),
-                context.text('Исполнители', 'Artists'),
-              ].indexed)
-                ButtonSegment(
-                  value: i,
-                  label: Text(
-                    label,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
+        if (query.isEmpty && _picked.isEmpty)
+          SizedBox(
+            width: double.infinity,
+            child: SegmentedButton<int>(
+              showSelectedIcon: false,
+              segments: [
+                for (final (i, label) in [
+                  context.text('Треки', 'Tracks'),
+                  context.text('Плейлисты', 'Playlists'),
+                  context.text('Исполнители', 'Artists'),
+                ].indexed)
+                  ButtonSegment(
+                    value: i,
+                    label: Text(
+                      label,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                    ),
                   ),
-                ),
-            ],
-            selected: {shelf ? _shelf : kind},
-            // Повторное нажатие возвращает из плейлиста к полке.
-            emptySelectionAllowed: true,
-            onSelectionChanged: (value) {
-              final tab = value.firstOrNull ?? kind;
-              if (tab > 0) return _openShelf(tab);
-              setState(() => _shelf = 0);
-              if (kind > 0) music.select(allMusicID);
-            },
+              ],
+              selected: {shelf ? _shelf : kind},
+              // Повторное нажатие возвращает из плейлиста к полке.
+              emptySelectionAllowed: true,
+              onSelectionChanged: (value) {
+                final tab = value.firstOrNull ?? kind;
+                if (tab > 0) return _openShelf(tab);
+                setState(() => _shelf = 0);
+                if (kind > 0) music.select(allMusicID);
+              },
+            ),
           ),
-        ),
         const SizedBox(height: 8),
         if (_replacing case final old?)
           Container(
@@ -863,10 +956,12 @@ class _LibraryState extends State<_Library> {
             padding: const EdgeInsets.only(top: 4, bottom: 8),
             child: WaveCard(music: music, russian: context.russian),
           ),
-        if (!shelf && _found == null)
+        if (_picked.isNotEmpty)
+          _pickedBar(music, library, tracks)
+        else if (!shelf && _replacing == null)
           Row(
             children: [
-              if (kind > 0)
+              if (kind > 0 && query.isEmpty)
                 IconButton(
                   tooltip: context.text('Назад', 'Back'),
                   onPressed: () => _openShelf(kind),
@@ -885,8 +980,12 @@ class _LibraryState extends State<_Library> {
                       ),
                     Text(
                       context.text(
-                        trackCount(tracks.length),
-                        'Tracks: ${tracks.length}',
+                        query.isEmpty
+                            ? trackCount(matches.length)
+                            : 'В медиатеке: ${matches.length}',
+                        query.isEmpty
+                            ? 'Tracks: ${matches.length}'
+                            : 'In library: ${matches.length}',
                       ),
                       style: text.bodyMedium?.copyWith(
                         color: colors.onSurfaceVariant,
@@ -895,20 +994,17 @@ class _LibraryState extends State<_Library> {
                   ],
                 ),
               ),
-              if (tracks.isNotEmpty) ...[
-                IconButton(
-                  tooltip: context.text('Перемешать', 'Shuffle'),
-                  isSelected: shuffle,
-                  onPressed: () => music.configure(shuffle: !shuffle),
-                  icon: const Icon(Icons.shuffle),
-                ),
-                const SizedBox(width: 8),
-                PlayKey(
-                  size: 48,
-                  playing: playing,
-                  tooltip: playing
-                      ? context.text('Остановить список', 'Pause list')
-                      : context.text('Слушать список', 'Play list'),
+              if (tracks.isNotEmpty && query.isEmpty)
+                OutlinedButton.icon(
+                  icon: Icon(
+                    playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                    size: 20,
+                  ),
+                  label: Text(
+                    playing
+                        ? context.text('Пауза', 'Pause')
+                        : context.text('Слушать', 'Play'),
+                  ),
                   onPressed: () => playing
                       ? music.pause()
                       : library.playingID == playlist &&
@@ -923,10 +1019,31 @@ class _LibraryState extends State<_Library> {
                           playlistID: playlist,
                         ),
                 ),
-              ],
             ],
           ),
-        if (library.tracks.isEmpty)
+        if (library.tracks.isEmpty && query.isEmpty && !shelf) ...[
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 16),
+            child: Text(
+              context.text(
+                'Здесь появится ваша музыка. Найдите песню через поиск сверху, добавьте файлы или заберите медиатеку с компьютера.',
+                'Your music will appear here. Search for a song, add files or bring your library from a computer.',
+              ),
+              textAlign: TextAlign.center,
+            ),
+          ),
+          if (context.read<ProfileAccess?>() case final access?)
+            OutlinedButton.icon(
+              onPressed: () =>
+                  openDeviceSetup(context, access.backups, context.russian),
+              icon: const Icon(Icons.devices_rounded),
+              label: Text(
+                context.text('Подключить компьютер', 'Connect a computer'),
+              ),
+            ),
+          const SizedBox(height: 8),
+        ],
+        if (library.tracks.isEmpty && query.isEmpty && !shelf)
           FilledButton.icon(
             onPressed: busy ? null : () => _add(context),
             icon: const Icon(Icons.add),
@@ -947,7 +1064,9 @@ class _LibraryState extends State<_Library> {
       ],
     );
     final list = SliverList.builder(
-      itemCount: tracks.length + (query.isEmpty || sources == null ? 0 : 1),
+      itemCount:
+          tracks.length +
+          (query.isEmpty || sources == null || _found != null ? 0 : 1),
       itemBuilder: (context, i) {
         if (i == tracks.length) {
           return ListTile(
@@ -958,12 +1077,16 @@ class _LibraryState extends State<_Library> {
         }
         final track = tracks[i];
         final current = selected == track.id;
+        final picked = _picked.contains(track.id);
+        void pick() => setState(
+          () => picked ? _picked.remove(track.id) : _picked.add(track.id),
+        );
         void menu() =>
             _trackMenu(track, playlist, sortable: saved && query.isEmpty);
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: ListTile(
-            selected: current,
+            selected: current || picked,
             selectedTileColor: colors.primaryContainer,
             selectedColor: colors.onPrimaryContainer,
             contentPadding: const EdgeInsets.only(left: 8),
@@ -1007,8 +1130,10 @@ class _LibraryState extends State<_Library> {
                       color: colors.onSurfaceVariant,
                     ),
                   ),
-            onTap: () => music.play(trackID: track.id, playlistID: playlist),
-            onLongPress: busy ? null : menu,
+            onTap: _picked.isEmpty
+                ? () => music.play(trackID: track.id, playlistID: playlist)
+                : pick,
+            onLongPress: busy ? null : pick,
             trailing: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1018,11 +1143,14 @@ class _LibraryState extends State<_Library> {
                   loading: current && loading,
                   russian: context.russian,
                 ),
-                IconButton(
-                  tooltip: context.text('Действия с треком', 'Track actions'),
-                  onPressed: busy ? null : menu,
-                  icon: const Icon(Icons.more_vert),
-                ),
+                if (_picked.isNotEmpty)
+                  Checkbox(value: picked, onChanged: (_) => pick())
+                else
+                  IconButton(
+                    tooltip: context.text('Действия с треком', 'Track actions'),
+                    onPressed: busy ? null : menu,
+                    icon: const Icon(Icons.more_vert),
+                  ),
               ],
             ),
           ),
@@ -1082,6 +1210,16 @@ class _LibraryState extends State<_Library> {
                 : CustomScrollView(
                     slivers: [
                       ?head,
+                      list,
+                      SliverPadding(
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+                        sliver: SliverToBoxAdapter(
+                          child: Text(
+                            context.text('В интернете', 'Online'),
+                            style: text.titleSmall,
+                          ),
+                        ),
+                      ),
                       OnlineResults(
                         russian: context.russian,
                         results: _found!,
@@ -1099,10 +1237,12 @@ class _LibraryState extends State<_Library> {
     );
     // «Назад» закрывает поиск, потом плейлист, а не приложение.
     return PopScope(
-      canPop: query.isEmpty && (shelf || kind == 0),
+      canPop: query.isEmpty && _picked.isEmpty && (shelf || kind == 0),
       onPopInvokedWithResult: (popped, _) {
         if (popped) return;
-        if (query.isNotEmpty) {
+        if (_picked.isNotEmpty) {
+          setState(_picked.clear);
+        } else if (query.isNotEmpty) {
           _clearSearch();
         } else {
           _openShelf(kind);

@@ -188,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
     // Набор текста ищет только в медиатеке.
     expect(queries, isEmpty);
-    await tester.tap(find.text('В интернете'));
+    await tester.tap(find.text('Искать «запрос» в интернете'));
     await tester.pumpAndSettle();
     expect(queries, ['запрос']);
     for (var i = 0; i < 2; i++) {

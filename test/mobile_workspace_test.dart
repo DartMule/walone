@@ -500,6 +500,17 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Sunrise');
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ListTile, 'Sunrise'), findsOneWidget);
+    // При поиске видны только результаты.
+    expect(find.text('Плейлисты'), findsNothing);
+    await tester.tap(find.byTooltip('Очистить поиск'));
+    await tester.pumpAndSettle();
+    // Долгое нажатие отмечает трек, «Назад» снимает отметку.
+    await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 1'), findsNothing);
     await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
     // Телефон боком: поле сохраняет фокус, полка сбрасывает запрос.
@@ -513,6 +524,8 @@ void main() {
       tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
       isTrue,
     );
+    await tester.tap(find.byTooltip('Очистить поиск'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsOneWidget);
@@ -540,7 +553,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsNothing);
     expect(find.text('Sunrise'), findsWidgets);
-    await tester.tap(find.byTooltip('Обмен плейлистами'));
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Обмен плейлистами'));
     await tester.pumpAndSettle();
     expect(find.text('Получить плейлист'), findsOneWidget);
     expect(
