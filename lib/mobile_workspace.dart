@@ -16,7 +16,7 @@ import 'core/design_system.dart';
 import 'features/atmosphere/domain/atmosphere.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'features/atmosphere/presentation/atmosphere_page.dart'
-    show AmbientLayerCard;
+    show AmbientLayerCard, AtmosphereBar;
 import 'features/atmosphere/presentation/sound_scene.dart';
 import 'features/music/data/mobile_sources.dart';
 import 'features/music/data/online_audio.dart' show OnlineUnavailable;
@@ -1288,25 +1288,15 @@ class _Sounds extends StatelessWidget {
     final cubit = context.watch<AtmosphereCubit>();
     final state = cubit.state;
     final theme = Theme.of(context);
-    final on = state.mix.layers.values.where((layer) => layer.enabled).length;
-    final sounding = state.running && !state.paused && on > 0;
     final titles = context.russian ? ambientTitles : ambientTitlesEn;
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 4, 16, 16),
       children: [
-        _Header(
-          title: context.text('Атмосфера', 'Sounds'),
-          output: true,
-          actions: [
-            IconButton(
-              tooltip: context.text('Сохранить набор', 'Save preset'),
-              onPressed: () => _save(context),
-              icon: const Icon(Icons.add),
-            ),
-          ],
-        ),
+        _Header(title: context.text('Атмосфера', 'Sounds'), output: true),
+        const SizedBox(height: 8),
+        AtmosphereBar(russian: context.russian, onSave: () => _save(context)),
         if (state.presets.isNotEmpty) ...[
-          const SizedBox(height: 8),
+          const SizedBox(height: 16),
           SizedBox(
             height: 60,
             child: ListView.separated(
@@ -1354,38 +1344,7 @@ class _Sounds extends StatelessWidget {
             ),
           ),
         ],
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Text(
-              sounding
-                  ? context.text('Звучит: $on', 'Playing: $on')
-                  : context.text('Выбрано: $on', 'Selected: $on'),
-              style: theme.textTheme.titleSmall,
-            ),
-            Expanded(
-              child: Slider(
-                value: state.backgroundVolume,
-                semanticFormatterCallback: (v) => '${(v * 100).round()}%',
-                onChanged: cubit.setBackgroundVolume,
-              ),
-            ),
-            PlayKey(
-              size: 48,
-              playing: sounding,
-              tooltip: sounding
-                  ? context.text('Остановить фон', 'Stop ambience')
-                  : context.text('Включить фон', 'Play ambience'),
-              onPressed: on == 0
-                  ? null
-                  : state.paused
-                  ? cubit.resume
-                  : cubit.toggleBackground,
-            ),
-          ],
-        ),
-        if (state.error case final error?) Text(error),
-        const SizedBox(height: 12),
+        const SizedBox(height: 16),
         LayoutBuilder(
           builder: (context, box) {
             const gap = 16.0;

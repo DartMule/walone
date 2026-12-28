@@ -68,10 +68,16 @@ void main() {
     expect(find.byType(SoundScene), findsNWidgets(ambientTitles.length));
     expect(slider, findsNothing);
 
-    // Набор только с клавиатурой: фоновых звуков нет.
+    expect(find.text('Тишина'), findsOneWidget);
+    expect(find.text('Сохранить набор'), findsNothing);
+    await tap(find.descendant(of: rain, matching: find.byType(InkWell)));
+    expect(atmosphere.state.running, isTrue);
+    expect(slider, findsOneWidget);
+    expect(find.text('Свой микс'), findsOneWidget);
+
     await tester.tap(find.text('Сохранить набор'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Клавиатура');
+    await tester.enterText(find.byType(TextField), 'Проба');
     await tester.pump();
     await tap(find.text('Сохранить'));
     // Сохранение начинается после закрытия окна и пишет настоящий файл.
@@ -81,16 +87,11 @@ void main() {
       );
       await tester.pump();
     }
-    expect(atmosphere.state.presets.single.name, 'Клавиатура');
+    expect(atmosphere.state.presets.single.name, 'Проба');
     await tester.runAsync(
       () => atmosphere.deletePreset(atmosphere.state.presets.single.id),
     );
     await tester.pumpAndSettle();
-
-    await tap(find.descendant(of: rain, matching: find.byType(InkWell)));
-    expect(atmosphere.state.running, isTrue);
-    expect(slider, findsOneWidget);
-    expect(find.text('Звучит: 1'), findsOneWidget);
 
     // Звук, выбранный сразу после «Включить фон», не выключает его.
     await tester.runAsync(() async {
@@ -143,6 +144,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     ScenePanorama scene() => tester.widget(find.byType(ScenePanorama));
+    // Ряд звуков раскрывает кнопка с названием сцены.
+    await tester.tap(find.widgetWithText(TextButton, 'Дождь'));
+    await tester.pumpAndSettle();
     expect(timer.state.current.running, isFalse);
     expect((scene().id, scene().lit), ('rain', true));
     await tap(find.byKey(const ValueKey(('scene', 'wind'))));
