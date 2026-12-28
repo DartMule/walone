@@ -1044,11 +1044,22 @@ class MusicCubit extends Cubit<MusicState> {
       if (repository.library.track(track.id) == null) {
         throw StateError('Этого онлайн-трека больше нет в медиатеке');
       }
+      await repository.carryExtras(track.id, prepared.id);
       await accept(
         [prepared],
         playlistID: allMusicID,
         replacingOnline: track.id,
       );
+      // Без сети обложку уже не взять, поэтому недостающая загружается сразу.
+      if (repository.library.track(prepared.id) case final saved?) {
+        for (final large in [false, true]) {
+          unawaited(
+            repository.covers
+                .request(saved, large: large)
+                .whenComplete(() => repository.covers.release(saved)),
+          );
+        }
+      }
       // Играющий файл не трогаем: плеер ещё читает его.
       if (repository.library.trackID != prepared.id) {
         await repository.online.remove(track);

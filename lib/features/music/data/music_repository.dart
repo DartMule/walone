@@ -187,6 +187,24 @@ class MusicRepository {
       if (!track.online && !await File(pathFor(track)).exists()) track.id,
   };
 
+  /// Обложка и текст песни остаются с ней, когда у неё меняется ID.
+  Future<void> carryExtras(String from, String to) async {
+    for (final (folder, name) in [
+      (covers.directory, '.jpg'),
+      (covers.directory, '_large.jpg'),
+      (lyrics.directory, '.lrc'),
+    ]) {
+      try {
+        final file = File(p.join(folder.path, '$from$name'));
+        if (await file.exists()) {
+          await file.copy(p.join(folder.path, '$to$name'));
+        }
+      } on FileSystemException {
+        // Без них трек играет, а с сетью они загрузятся заново.
+      }
+    }
+  }
+
   /// Файл для плеера: онлайн-трек лежит в кэше, а не в медиатеке.
   String audioPath(MusicTrack track) =>
       track.online ? online.file(track).path : pathFor(track);

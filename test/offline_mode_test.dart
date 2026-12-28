@@ -122,6 +122,31 @@ void main() {
     expect(saved.any((t) => t.online), isFalse);
   });
 
+  test('Обложка и текст остаются у скачанного трека', () async {
+    // Обложку ищут только у настоящих номеров сервиса.
+    final track = online('a' * 22);
+    repository.online.loader = (_, target, _) => target.writeAsString('10');
+    await music.accept([track], playlistID: allMusicID);
+    final old = track.id;
+    for (final (folder, name) in [
+      (repository.covers.directory, '$old.jpg'),
+      (repository.covers.directory, '${old}_large.jpg'),
+      (repository.lyrics.directory, '$old.lrc'),
+    ]) {
+      await folder.create(recursive: true);
+      await File(p.join(folder.path, name)).writeAsString('[00:01.00]Слова');
+    }
+    await music.downloadAll([track]);
+    final saved = repository.library.tracks.single;
+    expect(saved.id, isNot(old));
+    for (final large in [false, true]) {
+      final cover = await repository.covers.request(saved, large: large);
+      repository.covers.release(saved);
+      expect(cover, isNotNull);
+    }
+    expect((await repository.lyrics.request(saved)).single.text, 'Слова');
+  });
+
   test('Остановка сохраняет скачанное', () async {
     final id = await playlist();
     final working = repository.online.loader!;
