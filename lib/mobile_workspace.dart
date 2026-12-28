@@ -62,7 +62,15 @@ class MobileWorkspace extends StatefulWidget {
 
 class _MobileWorkspaceState extends State<MobileWorkspace> {
   int index = 0;
+  final _library = GlobalKey<_LibraryState>();
   void select(int value) => setState(() => index = value);
+
+  void _findOther(MusicTrack track) {
+    select(1);
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => _library.currentState?._findOther(track),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -114,12 +122,12 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
                         russian: context.russian,
                         header: _Header(title: tabs[0].$3),
                       ),
-                      1 => const _Library(),
+                      1 => _Library(key: _library),
                       2 => const _Sounds(),
                       _ => const _Stats(),
                     },
                   ),
-                  if (wide) const _Player(),
+                  if (wide) _Player(onFindOther: _findOther),
                 ],
               ),
             ),
@@ -134,7 +142,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  const _Player(docked: true),
+                  _Player(docked: true, onFindOther: _findOther),
                   NavigationBar(
                     height: 68,
                     backgroundColor: Colors.transparent,
@@ -416,7 +424,7 @@ Future<void> _chooseFavorites(BuildContext context) async {
 }
 
 class _Library extends StatefulWidget {
-  const _Library();
+  const _Library({super.key});
   @override
   State<_Library> createState() => _LibraryState();
 }
@@ -483,6 +491,8 @@ class _LibraryState extends State<_Library> {
   });
 
   void _findOther(MusicTrack track) {
+    _picked.clear();
+    _shelf = 0;
     _replacing = track;
     _search.text = [
       ?track.artists.firstOrNull,
@@ -490,54 +500,6 @@ class _LibraryState extends State<_Library> {
     ].join(' ');
     _searchOnline();
   }
-
-  Future<void> _download(MusicTrack track) async {
-    final music = context.read<MusicCubit>();
-    final messenger = ScaffoldMessenger.of(context);
-    final failed = context.text('Не удалось скачать', 'Could not download');
-    final done = context.text('Скачано', 'Downloaded');
-    void say(String text) => messenger
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(text)));
-    say(
-      context.text(
-        'Скачиваем «${track.title}»…',
-        'Downloading “${track.title}”…',
-      ),
-    );
-    String result;
-    try {
-      await music.downloadOnline(track);
-      result = '$done: ${track.title}';
-    } catch (error) {
-      final reason = switch (error) {
-        OnlineUnavailable(:final message) ||
-        StateError(:final message) => '. $message',
-        _ => '',
-      };
-      result = '$failed: ${track.title}$reason';
-    }
-    if (messenger.mounted) say(result);
-  }
-
-  Future<bool> _confirm(BuildContext context, String message) async =>
-      await showDialog<bool>(
-        context: context,
-        builder: (ctx) => AlertDialog(
-          content: Text(message),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(ctx, false),
-              child: Text(context.text('Отмена', 'Cancel')),
-            ),
-            FilledButton(
-              onPressed: () => Navigator.pop(ctx, true),
-              child: Text(context.text('Удалить', 'Delete')),
-            ),
-          ],
-        ),
-      ) ??
-      false;
 
   Widget _pickedBar(
     MusicCubit music,
@@ -611,91 +573,6 @@ class _LibraryState extends State<_Library> {
       ),
     ],
   );
-
-  Future<void> _trackMenu(
-    MusicTrack track,
-    String playlist, {
-    required bool sortable,
-  }) async {
-    final music = context.read<MusicCubit>();
-    final action = await _showTrackMenu(
-      context,
-      track,
-      playlist,
-      sortable: sortable,
-      searchable: context.read<MobileSources?>() != null,
-    );
-    if (action == null || !mounted) return;
-    switch (action) {
-      case _TrackAction.create:
-        final name = await _askName(
-          context,
-          context.text('Название плейлиста', 'Playlist name'),
-          '',
-        );
-        if (name == null || name.isEmpty) return;
-        // Трек добавлен попутно: открытый список остаётся на экране.
-        if (!await music.createPlaylistWith(track.id, name)) return;
-        if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text(
-              context.text('Добавлено в «$name»', 'Added to “$name”'),
-            ),
-          ),
-        );
-      case _TrackAction.download:
-        await _download(track);
-      case _TrackAction.other:
-        _findOther(track);
-      case _TrackAction.edit:
-        final result = await showDialog<({String title, List<String> artists})>(
-          context: context,
-          builder: (_) => TrackEditDialog(
-            artists: music.state.library.artists,
-            track: track,
-            russian: context.russian,
-          ),
-        );
-        if (result != null) {
-          await music.editTracks(
-            {track.id},
-            title: result.title,
-            artists: result.artists,
-          );
-        }
-      case _TrackAction.remove:
-        await music.removeTrack(track.id, playlist);
-      case _TrackAction.delete:
-        if (await _confirm(
-          context,
-          track.online
-              ? context.text(
-                  'Удалить онлайн-трек «${track.title}»? У него нет файла, восстановить из корзины его нельзя. Удаление передастся при обмене.',
-                  'Delete online track “${track.title}”? It has no file and cannot be restored from trash. Deletion will sync.',
-                )
-              : context.text(
-                  'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
-                  'Move “${track.title}” to trash for 30 days? Deletion will sync.',
-                ),
-        )) {
-          await music.removeTracks({track.id});
-        }
-      case _TrackAction.up || _TrackAction.down:
-        // Пока лист был открыт, порядок мог измениться.
-        final index =
-            music.state.library
-                .playlist(playlist)
-                ?.trackIDs
-                .indexOf(track.id) ??
-            -1;
-        await music.reorder(
-          playlist,
-          index,
-          action == _TrackAction.up ? index - 1 : index + 2,
-        );
-    }
-  }
 
   Future<void> _add(BuildContext context) async {
     final music = context.read<MusicCubit>();
@@ -1081,8 +958,13 @@ class _LibraryState extends State<_Library> {
         void pick() => setState(
           () => picked ? _picked.remove(track.id) : _picked.add(track.id),
         );
-        void menu() =>
-            _trackMenu(track, playlist, sortable: saved && query.isEmpty);
+        void menu() => _trackMenu(
+          context,
+          track,
+          playlist,
+          onFindOther: _findOther,
+          sortable: saved && query.isEmpty,
+        );
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),
           child: ListTile(
@@ -1278,7 +1160,8 @@ void _openSources(
 );
 
 class _Player extends StatelessWidget {
-  const _Player({this.docked = false});
+  const _Player({required this.onFindOther, this.docked = false});
+  final ValueChanged<MusicTrack> onFindOther;
 
   /// Часть нижней панели, а не отдельная карточка.
   final bool docked;
@@ -1304,7 +1187,7 @@ class _Player extends StatelessWidget {
             : BorderRadius.circular(WaloneDesign.playerRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openPlayer(context),
+          onTap: () => _openPlayer(context, onFindOther),
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

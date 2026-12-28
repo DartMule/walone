@@ -1,20 +1,34 @@
 part of 'mobile_workspace.dart';
 
-void _openPlayer(BuildContext context) => unawaited(
-  NowPlaying.open(
-    context,
-    russian: context.russian,
-    output: Platform.isIOS
-        ? Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Flexible(child: _OutputTitle(context.text('Звук', 'Output'))),
-              const _AirPlayButton(),
-            ],
-          )
-        : null,
-  ),
-);
+void _openPlayer(BuildContext context, ValueChanged<MusicTrack> onFindOther) =>
+    unawaited(
+      NowPlaying.open(
+        context,
+        russian: context.russian,
+        menu: (track) => IconButton(
+          tooltip: context.text('Действия с треком', 'Track actions'),
+          onPressed: () => _trackMenu(
+            context,
+            track,
+            context.read<MusicCubit>().state.library.playingID ?? allMusicID,
+            onFindOther: (track) {
+              Navigator.pop(context);
+              onFindOther(track);
+            },
+          ),
+          icon: const Icon(Icons.more_horiz_rounded),
+        ),
+        output: Platform.isIOS
+            ? Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Flexible(child: _OutputTitle(context.text('Звук', 'Output'))),
+                  const _AirPlayButton(),
+                ],
+              )
+            : null,
+      ),
+    );
 
 class _AirPlayButton extends StatelessWidget {
   const _AirPlayButton();

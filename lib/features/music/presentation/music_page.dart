@@ -167,7 +167,8 @@ class MusicPageState extends State<MusicPage> {
     _search.clear();
   }
 
-  void _findOther(MusicTrack track) {
+  void findOther(MusicTrack track) {
+    _shelf = null;
     _replacing = track;
     _query = _search.text = [
       ?track.artists.firstOrNull,
@@ -965,7 +966,7 @@ class MusicPageState extends State<MusicPage> {
                           onSelect: (value) => _toggle(tracks, index, value),
                           index: index,
                           state: state,
-                          onFindOther: () => _findOther(tracks[index]),
+                          onFindOther: () => findOther(tracks[index]),
                         ),
                       ),
                     ),
@@ -1147,179 +1148,14 @@ class MusicTrackTile extends StatelessWidget {
                   child: Icon(Icons.drag_handle),
                 ),
               ),
-            PopupMenuButton<String>(
-              tooltip: 'Действия с треком',
-              icon: const Icon(Icons.more_horiz_rounded, size: 20),
-              enabled: !state.importing,
-              itemBuilder: (_) => [
-                if (onSelect != null && !selecting)
-                  DesktopMenuItem(
-                    value: 'select',
-                    label: 'Выбрать несколько',
-                    icon: Icons.checklist,
-                  ),
-                if (reorderable && index > 0)
-                  DesktopMenuItem(
-                    value: 'up',
-                    label: 'Переместить выше',
-                    icon: Icons.arrow_upward_rounded,
-                  ),
-                if (reorderable && index + 1 < playlist.trackIDs.length)
-                  DesktopMenuItem(
-                    value: 'down',
-                    label: 'Переместить ниже',
-                    icon: Icons.arrow_downward_rounded,
-                  ),
-                if (track.online)
-                  DesktopMenuItem(
-                    value: 'download',
-                    label: 'Скачать',
-                    icon: Icons.download_outlined,
-                  ),
-                if (track.online && onFindOther != null)
-                  DesktopMenuItem(
-                    value: 'other',
-                    label: 'Найти другую запись…',
-                    icon: Icons.swap_horiz,
-                  ),
-                DesktopMenuItem(
-                  value: 'playlists',
-                  label: 'Добавить в плейлист…',
-                  icon: Icons.playlist_add,
-                ),
-                DesktopMenuItem(
-                  value: 'edit',
-                  label: 'Изменить трек…',
-                  icon: Icons.edit_outlined,
-                ),
-                if (!track.online && state.library.isSavedPlaylist(playlist.id))
-                  DesktopMenuItem(
-                    value: 'split',
-                    label: 'Разделить на треки…',
-                    icon: Icons.content_cut_rounded,
-                  ),
-                const PopupMenuDivider(height: 9),
-                if (state.library.isSavedPlaylist(playlist.id))
-                  DesktopMenuItem(
-                    value: 'remove',
-                    label: 'Убрать из плейлиста',
-                    icon: Icons.playlist_remove,
-                  ),
-                DesktopMenuItem(
-                  value: 'delete',
-                  label: 'Удалить из медиатеки',
-                  icon: Icons.delete_outline_rounded,
-                  destructive: true,
-                ),
-              ],
-              onSelected: (action) async {
-                switch (action) {
-                  case 'playlists':
-                    final create = await showDialog<bool>(
-                      context: context,
-                      builder: (context) => WaloneDialog(
-                        title: const Text('Добавить в плейлист'),
-                        content: SizedBox(
-                          width: 440,
-                          child: SingleChildScrollView(
-                            child: PlaylistPicker(
-                              music: cubit,
-                              track: track,
-                              onCreate: () => Navigator.pop(context, true),
-                            ),
-                          ),
-                        ),
-                        actions: [
-                          FilledButton(
-                            onPressed: () => Navigator.pop(context),
-                            child: const Text('Готово'),
-                          ),
-                        ],
-                      ),
-                    );
-                    if (create != true || !context.mounted) return;
-                    final name = await showDialog<String>(
-                      context: context,
-                      builder: (_) => const NameDialog(title: 'Новый плейлист'),
-                    );
-                    if (name != null) {
-                      await cubit.createPlaylistWith(track.id, name);
-                    }
-                  case 'other':
-                    onFindOther!();
-                  case 'download':
-                    await context.read<ImportCubit>().downloadOnline({
-                      track.id,
-                    });
-                  case 'edit':
-                    final result =
-                        await showDialog<
-                          ({String title, List<String> artists})
-                        >(
-                          context: context,
-                          builder: (_) => TrackEditDialog(
-                            artists: state.library.artists,
-                            track: track,
-                          ),
-                        );
-                    if (result != null) {
-                      await cubit.editTracks(
-                        {track.id},
-                        title: result.title,
-                        artists: result.artists,
-                      );
-                    }
-                  case 'select':
-                    onSelect?.call(true);
-                  case 'up':
-                    await cubit.reorder(playlist.id, index, index - 1);
-                  case 'down':
-                    await cubit.reorder(playlist.id, index, index + 2);
-                  case 'remove':
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (_) => const ConfirmDialog(
-                        title: 'Убрать трек?',
-                        message: 'Трек останется в разделе «Все треки».',
-                      ),
-                    );
-                    if (confirmed == true) {
-                      await cubit.removeTrack(track.id, playlist.id);
-                    }
-                  case 'delete':
-                    final confirmed = await showDialog<bool>(
-                      context: context,
-                      builder: (_) => ConfirmDialog(
-                        title: 'Удалить «${track.title}» из медиатеки?',
-                        message: track.online
-                            ? 'Трек исчезнет из всех плейлистов. Файла у него нет, поэтому восстановить его из корзины нельзя. Удаление передастся при обмене.'
-                            : 'Трек исчезнет из всех плейлистов и переместится в корзину на 30 дней. Удаление передастся при обмене. Исходный файл останется.',
-                      ),
-                    );
-                    if (confirmed == true) {
-                      await cubit.removeTracks({track.id});
-                    }
-                  case 'split':
-                    await cubit.pause();
-                    if (!context.mounted) return;
-                    final importer = context.read<ImportCubit>();
-                    final atmosphere = context.read<AtmosphereCubit>();
-                    await showDialog<void>(
-                      context: context,
-                      builder: (_) => MultiBlocProvider(
-                        providers: [
-                          BlocProvider.value(value: cubit),
-                          BlocProvider.value(value: importer),
-                          BlocProvider.value(value: atmosphere),
-                        ],
-                        child: MusicSplitDialog(
-                          track: track,
-                          playlistID: playlist.id,
-                        ),
-                      ),
-                    );
-                }
-              },
+            TrackMenuButton(
+              track: track,
+              playlist: playlist,
+              index: index,
+              state: state,
+              reorderable: reorderable,
+              onSelect: selecting ? null : onSelect,
+              onFindOther: onFindOther,
             ),
           ],
         ),
@@ -1402,6 +1238,201 @@ class _MusicControls extends StatelessWidget {
   }
 }
 
+/// «•••» у трека: одно меню для строки списка и большого плеера.
+class TrackMenuButton extends StatelessWidget {
+  const TrackMenuButton({
+    super.key,
+    required this.track,
+    required this.playlist,
+    required this.state,
+    this.index = -1,
+    this.reorderable = false,
+    this.onSelect,
+    this.onFindOther,
+  });
+  final MusicTrack track;
+  final MusicPlaylist playlist;
+  final MusicState state;
+
+  /// Место в открытом списке; нужно только для перестановки.
+  final int index;
+  final bool reorderable;
+  final ValueChanged<bool>? onSelect;
+  final VoidCallback? onFindOther;
+
+  @override
+  Widget build(BuildContext context) {
+    final cubit = context.read<MusicCubit>();
+    return PopupMenuButton<String>(
+      tooltip: 'Действия с треком',
+      icon: const Icon(Icons.more_horiz_rounded, size: 20),
+      enabled: !state.importing,
+      itemBuilder: (_) => [
+        if (onSelect != null)
+          DesktopMenuItem(
+            value: 'select',
+            label: 'Выбрать несколько',
+            icon: Icons.checklist,
+          ),
+        if (reorderable && index > 0)
+          DesktopMenuItem(
+            value: 'up',
+            label: 'Переместить выше',
+            icon: Icons.arrow_upward_rounded,
+          ),
+        if (reorderable && index + 1 < playlist.trackIDs.length)
+          DesktopMenuItem(
+            value: 'down',
+            label: 'Переместить ниже',
+            icon: Icons.arrow_downward_rounded,
+          ),
+        if (track.online)
+          DesktopMenuItem(
+            value: 'download',
+            label: 'Скачать',
+            icon: Icons.download_outlined,
+          ),
+        if (track.online && onFindOther != null)
+          DesktopMenuItem(
+            value: 'other',
+            label: 'Найти другую запись…',
+            icon: Icons.swap_horiz,
+          ),
+        DesktopMenuItem(
+          value: 'playlists',
+          label: 'Добавить в плейлист…',
+          icon: Icons.playlist_add,
+        ),
+        DesktopMenuItem(
+          value: 'edit',
+          label: 'Изменить трек…',
+          icon: Icons.edit_outlined,
+        ),
+        if (!track.online && state.library.isSavedPlaylist(playlist.id))
+          DesktopMenuItem(
+            value: 'split',
+            label: 'Разделить на треки…',
+            icon: Icons.content_cut_rounded,
+          ),
+        const PopupMenuDivider(height: 9),
+        if (state.library.isSavedPlaylist(playlist.id))
+          DesktopMenuItem(
+            value: 'remove',
+            label: 'Убрать из плейлиста',
+            icon: Icons.playlist_remove,
+          ),
+        DesktopMenuItem(
+          value: 'delete',
+          label: 'Удалить из медиатеки',
+          icon: Icons.delete_outline_rounded,
+          destructive: true,
+        ),
+      ],
+      onSelected: (action) async {
+        switch (action) {
+          case 'playlists':
+            final create = await showDialog<bool>(
+              context: context,
+              builder: (context) => WaloneDialog(
+                title: const Text('Добавить в плейлист'),
+                content: SizedBox(
+                  width: 440,
+                  child: SingleChildScrollView(
+                    child: PlaylistPicker(
+                      music: cubit,
+                      track: track,
+                      onCreate: () => Navigator.pop(context, true),
+                    ),
+                  ),
+                ),
+                actions: [
+                  FilledButton(
+                    onPressed: () => Navigator.pop(context),
+                    child: const Text('Готово'),
+                  ),
+                ],
+              ),
+            );
+            if (create != true || !context.mounted) return;
+            final name = await showDialog<String>(
+              context: context,
+              builder: (_) => const NameDialog(title: 'Новый плейлист'),
+            );
+            if (name != null) {
+              await cubit.createPlaylistWith(track.id, name);
+            }
+          case 'other':
+            onFindOther!();
+          case 'download':
+            await context.read<ImportCubit>().downloadOnline({track.id});
+          case 'edit':
+            final result =
+                await showDialog<({String title, List<String> artists})>(
+                  context: context,
+                  builder: (_) => TrackEditDialog(
+                    artists: state.library.artists,
+                    track: track,
+                  ),
+                );
+            if (result != null) {
+              await cubit.editTracks(
+                {track.id},
+                title: result.title,
+                artists: result.artists,
+              );
+            }
+          case 'select':
+            onSelect?.call(true);
+          case 'up':
+            await cubit.reorder(playlist.id, index, index - 1);
+          case 'down':
+            await cubit.reorder(playlist.id, index, index + 2);
+          case 'remove':
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (_) => const ConfirmDialog(
+                title: 'Убрать трек?',
+                message: 'Трек останется в разделе «Все треки».',
+              ),
+            );
+            if (confirmed == true) {
+              await cubit.removeTrack(track.id, playlist.id);
+            }
+          case 'delete':
+            final confirmed = await showDialog<bool>(
+              context: context,
+              builder: (_) => ConfirmDialog(
+                title: 'Удалить «${track.title}» из медиатеки?',
+                message: track.online
+                    ? 'Трек исчезнет из всех плейлистов. Файла у него нет, поэтому восстановить его из корзины нельзя. Удаление передастся при обмене.'
+                    : 'Трек исчезнет из всех плейлистов и переместится в корзину на 30 дней. Удаление передастся при обмене. Исходный файл останется.',
+              ),
+            );
+            if (confirmed == true) {
+              await cubit.removeTracks({track.id});
+            }
+          case 'split':
+            await cubit.pause();
+            if (!context.mounted) return;
+            final importer = context.read<ImportCubit>();
+            final atmosphere = context.read<AtmosphereCubit>();
+            await showDialog<void>(
+              context: context,
+              builder: (_) => MultiBlocProvider(
+                providers: [
+                  BlocProvider.value(value: cubit),
+                  BlocProvider.value(value: importer),
+                  BlocProvider.value(value: atmosphere),
+                ],
+                child: MusicSplitDialog(track: track, playlistID: playlist.id),
+              ),
+            );
+        }
+      },
+    );
+  }
+}
+
 /// Перемотка со временем: слева прошло, справа длительность.
 class _MusicSeek extends StatelessWidget {
   const _MusicSeek({required this.track});
@@ -1444,6 +1475,7 @@ class MusicPlayerBar extends StatelessWidget {
     super.key,
     this.compact = false,
     this.onOpenLibrary,
+    this.onFindOther,
     this.trailing,
   });
 
@@ -1451,6 +1483,34 @@ class MusicPlayerBar extends StatelessWidget {
   final Widget? trailing;
   final bool compact;
   final VoidCallback? onOpenLibrary;
+
+  /// Искать в «Музыке» другую запись трека, открытого в большом плеере.
+  final ValueChanged<MusicTrack>? onFindOther;
+
+  void _openPlayer(BuildContext context, {bool queue = false}) =>
+      NowPlaying.open(
+        context,
+        queue: queue,
+        menu: (track) => BlocBuilder<MusicCubit, MusicState>(
+          buildWhen: _musicContentChanged,
+          builder: (context, state) {
+            final library = state.library;
+            return TrackMenuButton(
+              track: library.track(track.id) ?? track,
+              playlist:
+                  library.playlist(library.playingID) ??
+                  library.playlist(allMusicID)!,
+              state: state,
+              onFindOther: onFindOther == null
+                  ? null
+                  : () {
+                      Navigator.pop(context);
+                      onFindOther!(track);
+                    },
+            );
+          },
+        ),
+      );
   @override
   Widget build(BuildContext context) => BlocBuilder<MusicCubit, MusicState>(
     buildWhen: _musicContentChanged,
@@ -1584,7 +1644,7 @@ class MusicPlayerBar extends StatelessWidget {
               tooltip: 'Очередь',
               onPressed: track == null
                   ? null
-                  : () => NowPlaying.open(context, queue: true),
+                  : () => _openPlayer(context, queue: true),
               icon: const Icon(Icons.queue_music_rounded),
             ),
           ?trailing,
@@ -1703,7 +1763,7 @@ class MusicPlayerBar extends StatelessWidget {
       child: Semantics(
         button: true,
         child: InkWell(
-          onTap: () => NowPlaying.open(context),
+          onTap: () => _openPlayer(context),
           borderRadius: BorderRadius.circular(8),
           child: cover,
         ),

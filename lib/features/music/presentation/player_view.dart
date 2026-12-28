@@ -30,8 +30,12 @@ class PlayerView extends StatefulWidget {
     this.russian = true,
     this.output,
     this.queue = false,
+    this.menu,
   });
   final bool russian;
+
+  /// Кнопка «•••»; у песни волны, которой нет в медиатеке, её нет.
+  final Widget Function(MusicTrack track)? menu;
 
   /// Выбор вывода звука; есть только на iPhone.
   final Widget? output;
@@ -62,7 +66,7 @@ class _PlayerViewState extends State<PlayerView> {
                 SafeArea(
                   child: Column(
                     children: [
-                      _bar(context),
+                      _bar(context, library.track(track?.id)),
                       Expanded(
                         child: MediaQuery.withClampedTextScaling(
                           maxScaleFactor: 1.3,
@@ -86,7 +90,7 @@ class _PlayerViewState extends State<PlayerView> {
         },
       );
 
-  Widget _bar(BuildContext context) {
+  Widget _bar(BuildContext context, MusicTrack? track) {
     // Таймер тикает пять раз в секунду, цифры меняются раз.
     final timer = context.select(
       (TimerCubit? c) => switch (c?.state) {
@@ -112,9 +116,14 @@ class _PlayerViewState extends State<PlayerView> {
               overflow: TextOverflow.ellipsis,
             ),
           ),
-          if (widget.output case final output?)
-            Flexible(child: output)
-          else
+          if (widget.output case final output?) Flexible(child: output),
+          if (track != null && widget.menu != null)
+            // Меню и окна из него в обычной тёмной теме, а не в белой плеера.
+            Theme(
+              data: WaloneDesign.theme(Brightness.dark),
+              child: widget.menu!(track),
+            )
+          else if (widget.output == null)
             const SizedBox(width: 40),
         ],
       ),

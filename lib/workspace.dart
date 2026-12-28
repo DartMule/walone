@@ -21,6 +21,7 @@ import 'features/atmosphere/presentation/atmosphere_page.dart';
 import 'features/atmosphere/presentation/sound_scene.dart';
 import 'features/keyboard/presentation/keyboard_cubit.dart';
 import 'features/keyboard/presentation/keyboard_page.dart';
+import 'features/music/domain/music.dart';
 import 'features/music/data/mobile_sources.dart';
 import 'features/music/data/vk_session.dart';
 import 'features/music/data/web_library.dart';
@@ -29,7 +30,6 @@ import 'features/music/presentation/library_sync.dart';
 import 'features/music/presentation/music_dialogs.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_logo.dart';
-import 'features/music/domain/music.dart' show MusicLibrary;
 import 'features/music/presentation/music_page.dart';
 import 'features/music/presentation/playlist_shelf.dart' show PlaylistCover;
 import 'features/settings/presentation/settings_cubit.dart';
@@ -312,6 +312,13 @@ class _WorkspacePageState extends State<WorkspacePage>
     WidgetsBinding.instance.scheduleFrame();
   }
 
+  void _findOther(MusicTrack track) {
+    _selectSection(1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _musicPageKey.currentState?.findOther(track);
+    });
+  }
+
   @override
   void dispose() {
     _soundFocus.dispose();
@@ -369,6 +376,7 @@ class _WorkspacePageState extends State<WorkspacePage>
         player: compact
             ? CompactPlayer(
                 onExpand: togglePlayer,
+                onFindOther: _findOther,
                 onOpenLibrary: _openMusicLibrary,
                 onSectionSelected: _selectSection,
               )
@@ -434,6 +442,7 @@ class _WorkspacePageState extends State<WorkspacePage>
               const GlobalPauseNotice(),
               MusicPlayerBar(
                 onOpenLibrary: _openMusicLibrary,
+                onFindOther: _findOther,
                 trailing: TapRegion(
                   groupId: _SoundPanel,
                   child: _SoundButton(
@@ -1567,10 +1576,12 @@ class CompactPlayer extends StatelessWidget {
     super.key,
     required this.onExpand,
     this.onOpenLibrary,
+    this.onFindOther,
     required this.onSectionSelected,
   });
   final VoidCallback onExpand;
   final VoidCallback? onOpenLibrary;
+  final ValueChanged<MusicTrack>? onFindOther;
   final ValueChanged<int> onSectionSelected;
 
   @override
@@ -1619,6 +1630,7 @@ class CompactPlayer extends StatelessWidget {
             MusicPlayerBar(
               compact: true,
               onOpenLibrary: onOpenLibrary ?? () => onSectionSelected(1),
+              onFindOther: onFindOther,
             ),
             Padding(
               padding: const EdgeInsets.symmetric(vertical: 3),

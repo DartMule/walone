@@ -175,3 +175,136 @@ class _TrackMenu extends StatelessWidget {
     );
   }
 }
+
+/// Лист трека и выбранное в нём действие, из списка и из большого плеера.
+Future<void> _trackMenu(
+  BuildContext context,
+  MusicTrack track,
+  String playlist, {
+  required ValueChanged<MusicTrack> onFindOther,
+  bool sortable = false,
+}) async {
+  final music = context.read<MusicCubit>();
+  final action = await _showTrackMenu(
+    context,
+    track,
+    playlist,
+    sortable: sortable,
+    searchable: context.read<MobileSources?>() != null,
+  );
+  if (action == null || !context.mounted) return;
+  switch (action) {
+    case _TrackAction.create:
+      final name = await _askName(
+        context,
+        context.text('Название плейлиста', 'Playlist name'),
+        '',
+      );
+      if (name == null || name.isEmpty) return;
+      // Трек добавлен попутно: открытый список остаётся на экране.
+      if (!await music.createPlaylistWith(track.id, name)) return;
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text(
+            context.text('Добавлено в «$name»', 'Added to “$name”'),
+          ),
+        ),
+      );
+    case _TrackAction.download:
+      await _download(context, track);
+    case _TrackAction.other:
+      onFindOther(track);
+    case _TrackAction.edit:
+      final result = await showDialog<({String title, List<String> artists})>(
+        context: context,
+        builder: (_) => TrackEditDialog(
+          artists: music.state.library.artists,
+          track: track,
+          russian: context.russian,
+        ),
+      );
+      if (result != null) {
+        await music.editTracks(
+          {track.id},
+          title: result.title,
+          artists: result.artists,
+        );
+      }
+    case _TrackAction.remove:
+      await music.removeTrack(track.id, playlist);
+    case _TrackAction.delete:
+      if (await _confirm(
+        context,
+        track.online
+            ? context.text(
+                'Удалить онлайн-трек «${track.title}»? У него нет файла, восстановить из корзины его нельзя. Удаление передастся при обмене.',
+                'Delete online track “${track.title}”? It has no file and cannot be restored from trash. Deletion will sync.',
+              )
+            : context.text(
+                'Переместить «${track.title}» в корзину на 30 дней? Удаление передастся при обмене.',
+                'Move “${track.title}” to trash for 30 days? Deletion will sync.',
+              ),
+      )) {
+        await music.removeTracks({track.id});
+      }
+    case _TrackAction.up || _TrackAction.down:
+      // Пока лист был открыт, порядок мог измениться.
+      final index =
+          music.state.library.playlist(playlist)?.trackIDs.indexOf(track.id) ??
+          -1;
+      await music.reorder(
+        playlist,
+        index,
+        action == _TrackAction.up ? index - 1 : index + 2,
+      );
+  }
+}
+
+Future<void> _download(BuildContext context, MusicTrack track) async {
+  final music = context.read<MusicCubit>();
+  final messenger = ScaffoldMessenger.of(context);
+  final failed = context.text('Не удалось скачать', 'Could not download');
+  final done = context.text('Скачано', 'Downloaded');
+  void say(String text) => messenger
+    ..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text)));
+  say(
+    context.text(
+      'Скачиваем «${track.title}»…',
+      'Downloading “${track.title}”…',
+    ),
+  );
+  String result;
+  try {
+    await music.downloadOnline(track);
+    result = '$done: ${track.title}';
+  } catch (error) {
+    final reason = switch (error) {
+      OnlineUnavailable(:final message) ||
+      StateError(:final message) => '. $message',
+      _ => '',
+    };
+    result = '$failed: ${track.title}$reason';
+  }
+  if (messenger.mounted) say(result);
+}
+
+Future<bool> _confirm(BuildContext context, String message) async =>
+    await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, false),
+            child: Text(context.text('Отмена', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, true),
+            child: Text(context.text('Удалить', 'Delete')),
+          ),
+        ],
+      ),
+    ) ??
+    false;

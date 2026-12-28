@@ -17,6 +17,7 @@ import 'package:walone/features/music/data/soundcloud_audio.dart';
 import 'package:walone/features/music/data/web_library.dart';
 import 'package:walone/features/music/data/youtube_audio.dart';
 import 'package:walone/features/music/domain/music.dart';
+import 'package:walone/features/music/presentation/now_playing.dart';
 import 'package:walone/features/music/presentation/online_sources.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/mobile_workspace.dart';
@@ -462,6 +463,7 @@ void main() {
     await tester.runAsync(() => online.fetch(other));
     await tester.pump();
     expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
+
     await menu('Другое', 'Download');
     await until(() => all().any((t) => t.title == 'Другое' && !t.online));
     await until(() => find.text('Downloaded: Другое').evaluate().isNotEmpty);
@@ -474,6 +476,28 @@ void main() {
     await menu('Замена', 'Download');
     await until(() => find.textContaining('записи нет').evaluate().isNotEmpty);
     expect(all().singleWhere((t) => t.title == 'Замена').online, isTrue);
+
+    // «•••» в большом плеере ищет другую запись, хотя «Музыка» закрыта.
+    online.loader = (_, target, _) => target.writeAsString('200');
+    final kept = all().singleWhere((t) => t.title == 'Замена');
+    await tester.runAsync(
+      () => session.music.play(trackID: kept.id, playlistID: allMusicID),
+    );
+    await tester.pump();
+    await tester.tap(find.text('Focus').last);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Замена'));
+    await until(() => find.byType(NowPlaying).evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Track actions'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.tap(find.text('Find another version…'));
+    await until(() => find.byType(NowPlaying).evaluate().isEmpty);
+    expect(vk.asked.last, 'Автор Замена');
+    expect(find.textContaining('to replace “Замена”'), findsOneWidget);
+    await tester.tap(find.byTooltip('Clear search'));
+    await tester.runAsync(session.music.pause);
+    await tester.pump(const Duration(milliseconds: 400));
     // Очередь начата в тестовом времени: до закрытия её надо дождаться.
     var idle = false;
     await tester.runAsync(() async {
