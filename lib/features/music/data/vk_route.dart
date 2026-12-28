@@ -221,7 +221,7 @@ class VkRoute {
       }
       // Отмена могла прийти во время асинхронной установки ProxyController.
       if (_closed && !_diagnostic && !Platform.isAndroid) {
-        if (Platform.isWindows) {
+        if (configuring) {
           await _desktop.invokeMethod<void>('restoreVkProxy');
         }
         if (Platform.isMacOS) {
@@ -249,7 +249,7 @@ class VkRoute {
         }
         if (_closed) throw VkRouteError();
       } finally {
-        if (Platform.isWindows) {
+        if (configuring) {
           await _channel.invokeMethod<void>('restoreVkProxy');
         }
       }
