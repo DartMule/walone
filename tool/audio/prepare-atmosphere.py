@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Prepare offline ambience. Requires ffmpeg; downloads only when --download is set.
+"""Prepare offline ambience. Requires ffmpeg and macOS afconvert; downloads only when --download is set.
 
 Loop tails overlap their heads by up to one second (linear crossfade). Events use
 pitch-preserving time stretching and long faded tails. Noise uses deterministic seeds.
@@ -10,6 +10,7 @@ import hashlib
 import json
 from pathlib import Path
 import subprocess
+import tempfile
 import wave
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,9 +24,14 @@ def run(*args):
 
 
 def write(name, pcm):
-    with wave.open(str(OUTPUT / f'{name}.wav'), 'wb') as target:
-        target.setparams((2, 2, RATE, 0, 'NONE', 'not compressed'))
-        target.writeframes(pcm.tobytes())
+    with tempfile.TemporaryDirectory() as folder:
+        draft = Path(folder) / f'{name}.wav'
+        with wave.open(str(draft), 'wb') as target:
+            target.setparams((2, 2, RATE, 0, 'NONE', 'not compressed'))
+            target.writeframes(pcm.tobytes())
+        # afconvert stores the encoder delay, so players can loop without a gap.
+        subprocess.run(['afconvert', '-f', 'm4af', '-d', 'aac', '-b', '128000', '-q', '127',
+            str(draft), str(OUTPUT / f'{name}.m4a')], check=True)
 
 
 def prepare(source_dir, download, only=None):
