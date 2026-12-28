@@ -13,3 +13,5 @@ PRODUCT_BUNDLE_IDENTIFIER = dev.soyjanks.walone.flutter
 
 // The copyright displayed in application information
 PRODUCT_COPYRIGHT = Copyright © 2026 dev.soyjanks. All rights reserved.
+
+SWIFT_OBJC_BRIDGING_HEADER = $(SRCROOT)/../native/vk_route.h

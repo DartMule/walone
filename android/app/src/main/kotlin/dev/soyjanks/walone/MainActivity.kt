@@ -116,6 +116,9 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        if (!flutterEngine.plugins.has(VkRouteBridge::class.java)) {
+            flutterEngine.plugins.add(VkRouteBridge())
+        }
         share = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "dev.soyjanks.walone/share")
         share.setMethodCallHandler { call, result ->
             if (call.method == "directory") result.success(SharedAudio.directory(this).path)

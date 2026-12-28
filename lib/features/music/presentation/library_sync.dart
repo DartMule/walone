@@ -632,6 +632,7 @@ class SpotifySync extends LibrarySync {
 
 class VkSync extends LibrarySync {
   VkSync(super.importer, VkLibrary super.session, super.store, this.player) {
+    importer.vkPlayerPort = () => player.proxyPort;
     importer.vkAudio = _audio;
     importer.vkSignOut = signOut;
     importer.vkSearch = _search;
