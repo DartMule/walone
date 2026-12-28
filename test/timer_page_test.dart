@@ -62,6 +62,27 @@ void main() {
     await timer.close();
   });
 
+  testWidgets('Счётчики не исчезают, когда числа совпали с готовыми', (
+    tester,
+  ) async {
+    final timer = TimerCubit()..configure(workMinutes: 26);
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: timer,
+        child: const MaterialApp(home: TimerPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final less = find.byTooltip('Уменьшить: Работа, мин');
+    await tester.ensureVisible(less);
+    await tester.tap(less);
+    await tester.pumpAndSettle();
+    expect(timer.state.workMinutes, 25);
+    expect(less, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await timer.close();
+  });
+
   testWidgets('Без звука сцена в цвете, пока таймер идёт, лишних кадров нет', (
     tester,
   ) async {
