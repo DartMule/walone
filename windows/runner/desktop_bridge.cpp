@@ -1,4 +1,5 @@
 #include "desktop_bridge.h"
+#include "../../native/vk_route.h"
 
 #include <flutter/standard_method_codec.h>
 #include <dwmapi.h>
@@ -113,6 +114,48 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
   channel_->SetMethodCallHandler([this](const auto& call, auto result) {
     try {
       const auto& method = call.method_name();
+      if (method == "vkInterfaces") {
+        result->Success(flutter::EncodableValue(flutter::EncodableList{
+            flutter::EncodableValue(walone_vk_interface())}));
+        return;
+      }
+      if (method == "vkRelay") {
+        const auto& args = std::get<flutter::EncodableMap>(*call.arguments());
+        const auto port = std::get<int32_t>(args.at(flutter::EncodableValue("port")));
+        const auto index = std::get<int32_t>(args.at(flutter::EncodableValue("index")));
+        result->Success(flutter::EncodableValue(
+            walone_vk_relay(port, index, Text(args, "address").c_str(),
+                std::get<bool>(args.at(flutter::EncodableValue("confirm"))) ? 1 : 0)));
+        return;
+      }
+      constexpr auto key = L"WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS";
+      if (method == "restoreVkProxy") {
+        if (!SetEnvironmentVariableW(key, previous_webview_args_.empty()
+            ? nullptr : previous_webview_args_.c_str())) {
+          throw std::runtime_error("Не удалось восстановить параметры WebView2");
+        }
+        result->Success();
+        return;
+      }
+      if (method == "vkProxy") {
+        const auto port = std::get<int32_t>(*call.arguments());
+        const DWORD size = GetEnvironmentVariableW(key, nullptr, 0);
+        previous_webview_args_.resize(size);
+        if (size) {
+          const auto count = GetEnvironmentVariableW(key, previous_webview_args_.data(), size);
+          if (!count || count >= size) throw std::runtime_error("Ошибка параметров WebView2");
+          previous_webview_args_.resize(count);
+        }
+        const auto flags = L"--disable-quic --disable-background-networking "
+            L"--force-webrtc-ip-handling-policy=disable_non_proxied_udp "
+            L"--host-resolver-rules=\"MAP * ~NOTFOUND, EXCLUDE 127.0.0.1\" "
+            L"--proxy-bypass-list=<-loopback> --proxy-server=http://127.0.0.1:" +
+            std::to_wstring(port);
+        const bool ok = port > 0 && port <= 65535 &&
+            SetEnvironmentVariableW(key, flags.c_str()) != FALSE;
+        result->Success(flutter::EncodableValue(ok));
+        return;
+      }
       if (method == "initialize" || method == "status") {
         if (method == "initialize") RestoreTray();
         result->Success(flutter::EncodableValue(Status()));

@@ -54,6 +54,8 @@ internal object SiteWindows {
     }
 
     /** Окно входа не переживает экран, на котором открыто. */
+    fun closeAll() = pages.keys.toList().forEach(::closed)
+
     fun closeDialogs() = pages.filterValues { it.dialog != null }.keys.toList().forEach(::closed)
 
     @SuppressLint("SetJavaScriptEnabled")

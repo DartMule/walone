@@ -29,6 +29,7 @@
 		A1000AA0DD10000000000001 /* PrivacyInfo.xcprivacy in Resources */ = {isa = PBXBuildFile; fileRef = A1000AA0DD10000000000002 /* PrivacyInfo.xcprivacy */; };
 		33CC10F62044A3C60003C045 /* MainMenu.xib in Resources */ = {isa = PBXBuildFile; fileRef = 33CC10F42044A3C60003C045 /* MainMenu.xib */; };
 		33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 33CC11122044BFA00003C045 /* MainFlutterWindow.swift */; };
+		A1000BB0DD10000000000001 /* vk_route.cpp in Sources */ = {isa = PBXBuildFile; fileRef = A1000BB0DD10000000000002 /* vk_route.cpp */; };
 		78A318202AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage in Frameworks */ = {isa = PBXBuildFile; productRef = 78A3181F2AECB46A00862997 /* FlutterGeneratedPluginSwiftPackage */; };
 		AC0000000000000000000001 /* KeyboardBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000001 /* KeyboardBridge.swift */; };
 		AC0000000000000000000002 /* KeyboardAudio.swift in Sources */ = {isa = PBXBuildFile; fileRef = AB0000000000000000000002 /* KeyboardAudio.swift */; };
@@ -81,6 +82,7 @@
 		33CC10F52044A3C60003C045 /* Base */ = {isa = PBXFileReference; lastKnownFileType = file.xib; name = Base; path = Base.lproj/MainMenu.xib; sourceTree = "<group>"; };
 		33CC10F72044A3C60003C045 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; name = Info.plist; path = Runner/Info.plist; sourceTree = "<group>"; };
 		33CC11122044BFA00003C045 /* MainFlutterWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MainFlutterWindow.swift; sourceTree = "<group>"; };
+		A1000BB0DD10000000000002 /* vk_route.cpp */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.cpp.cpp; path = ../../native/vk_route.cpp; sourceTree = "<group>"; };
 		33CEB47222A05771004F2AC0 /* Flutter-Debug.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Debug.xcconfig"; sourceTree = "<group>"; };
 		33CEB47422A05771004F2AC0 /* Flutter-Release.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = "Flutter-Release.xcconfig"; sourceTree = "<group>"; };
 		33CEB47722A0578A004F2AC0 /* Flutter-Generated.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; name = "Flutter-Generated.xcconfig"; path = "ephemeral/Flutter-Generated.xcconfig"; sourceTree = "<group>"; };
@@ -187,6 +189,7 @@
 			children = (
 				33CC10F02044A3C60003C045 /* AppDelegate.swift */,
 				33CC11122044BFA00003C045 /* MainFlutterWindow.swift */,
+				A1000BB0DD10000000000002 /* vk_route.cpp */,
 				AB0000000000000000000002 /* KeyboardAudio.swift */,
 				AB0000000000000000000003 /* AudioOutputMonitor.swift */,
 				AB0000000000000000000004 /* SensorExperiment.swift */,
@@ -384,6 +387,7 @@
 			buildActionMask = 2147483647;
 			files = (
 				33CC11132044BFA00003C045 /* MainFlutterWindow.swift in Sources */,
+				A1000BB0DD10000000000001 /* vk_route.cpp in Sources */,
 				AC0000000000000000000002 /* KeyboardAudio.swift in Sources */,
 				AC0000000000000000000003 /* AudioOutputMonitor.swift in Sources */,
 				AC0000000000000000000004 /* SensorExperiment.swift in Sources */,

@@ -9,19 +9,39 @@ import 'package:uuid/uuid.dart';
 
 import '../domain/import.dart';
 import 'music_process.dart';
+import 'vk_route.dart';
 import 'web_library.dart';
 
 class VkSession {
   VkSession(
     this.directory, {
     Future<Webview> Function(CreateConfiguration)? createView,
+    this._createRoute = VkRoute.new,
   }) : _createView =
            createView ??
            ((configuration) =>
                WebviewWindow.create(configuration: configuration));
   final Directory directory;
   final Future<Webview> Function(CreateConfiguration) _createView;
+  final VkRoute Function() _createRoute;
+  VkRoute? _route;
+  Future<void>? _opening;
   Webview? _view;
+
+  int get proxyPort => _route?.port ?? (throw VkRouteError());
+
+  bool _routeFailed = false;
+  void ensureRoute() {
+    if (_routeFailed) throw VkRouteError();
+  }
+
+  Future<void> checkAccess() async {
+    ensureRoute();
+    final route = _route;
+    if (route == null) throw VkRouteError();
+    await route.checkAccess();
+  }
+
   bool _closed = false;
   bool _loginCompleted = false;
   Timer? _loginTimer;
@@ -112,9 +132,34 @@ class VkSession {
         ].any((host) => uri.host == host || uri.host.endsWith('.$host'));
   }
 
-  Future<void> open() async {
-    if (_view != null) {
+  Future<void> open() =>
+      _opening ??= _open().whenComplete(() => _opening = null);
+
+  Future<void> _open() async {
+    final route = _route ??= _createRoute();
+    _routeFailed = false;
+    route.onFailure = () {
+      if (!identical(_route, route)) return;
+      _routeFailed = true;
+      dispose();
+    };
+    try {
+      await route.check();
+      if (!identical(_route, route)) throw VkRouteError();
+      await _openWindow(route);
+    } catch (_) {
+      if (identical(_route, route)) dispose();
+      rethrow;
+    }
+  }
+
+  Future<void> _openWindow(VkRoute route) async {
+    final existing = _view;
+    if (existing != null) {
+      await route.verify(VkWindow(existing));
+      if (!identical(_view, existing)) throw VkRouteError();
       if (_loginCompleted) return;
+      existing.launch('https://vk.ru/');
       _watchLogin(_view!);
       await _setLoginVisible(_view!, true);
       await _view!.bringToForeground();
@@ -126,16 +171,24 @@ class VkSession {
         'Установите Microsoft Edge WebView2 Runtime для входа VK',
       );
     }
-    final view = await _createView(
-      CreateConfiguration(
-        title: 'Вход VK — Walone',
-        windowWidth: 1000,
-        windowHeight: 760,
-        titleBarHeight: 0,
-        userDataFolderWindows: p.join(directory.path, 'VK-WebView2'),
-        denyCameraAndMicrophone: true,
-      ),
-    );
+    late final Webview view;
+    await route.create(() async {
+      view = await _createView(
+        CreateConfiguration(
+          title: 'Вход VK — Walone',
+          windowWidth: 1000,
+          windowHeight: 760,
+          titleBarHeight: 0,
+          userDataFolderWindows: p.join(directory.path, 'VK-WebView2'),
+          denyCameraAndMicrophone: true,
+        ),
+      );
+      return VkWindow(view);
+    });
+    if (!identical(_route, route)) {
+      view.close();
+      throw VkRouteError();
+    }
     _view = view;
     _closed = false;
     _loginCompleted = false;
@@ -155,6 +208,8 @@ class VkSession {
         if (identical(_view, view)) {
           _loginTimer?.cancel();
           _view = null;
+          _route = null;
+          route.close();
           _closed = true;
         }
       }),
@@ -162,10 +217,7 @@ class VkSession {
   }
 
   Future<void> forget() async {
-    _loginTimer?.cancel();
-    _view?.close();
-    _view = null;
-    _loginCompleted = false;
+    dispose();
     if (Platform.isMacOS) {
       // На macOS у всех окон общие данные: вход в Spotify не трогаем.
       await const MethodChannel('dev.soyjanks.walone/desktop')
@@ -184,6 +236,7 @@ class VkSession {
     MusicProcess worker, {
     Duration timeout = const Duration(seconds: 60),
   }) async {
+    ensureRoute();
     final view = _view;
     if (view == null || _closed) {
       throw StateError('Откройте «Войти в VK» и завершите вход');
@@ -200,6 +253,7 @@ class VkSession {
     try {
       while (DateTime.now().isBefore(deadline)) {
         worker.check();
+        ensureRoute();
         if (_closed) throw StateError('Окно VK закрыто');
         final raw = await view.evaluateJavaScript(
           'JSON.stringify(window[$key] || null)',
@@ -226,7 +280,10 @@ class VkSession {
     MusicProcess worker, {
     int limit = 500,
   }) async {
+    worker.check();
     await open();
+    worker.check();
+    ensureRoute();
     final view = _view!;
     if (!link.playlist) {
       final script = await rootBundle.loadString(
@@ -242,6 +299,7 @@ class VkSession {
     // VK восстанавливает данные сессии и после завершения навигации WebView.
     while (DateTime.now().isBefore(deadline)) {
       worker.check();
+      ensureRoute();
       if (_closed) throw StateError('Окно VK закрыто');
       await Future<void>.delayed(const Duration(milliseconds: 250));
       if (view.isNavigating.value) continue;
@@ -253,6 +311,7 @@ class VkSession {
       }
     }
     worker.check();
+    ensureRoute();
     if (!signedIn) {
       _loginCompleted = false;
       _watchLogin(view);
@@ -299,6 +358,7 @@ class VkSession {
       }, worker);
 
   Future<void> cancel() async {
+    if (_opening != null) dispose();
     try {
       await _view?.evaluateJavaScript(
         'window.__waloneVKCancelled = true; window.__waloneVKRequest?.abort(); null;',
@@ -314,6 +374,8 @@ class VkSession {
   }
 
   void dispose() {
+    final route = _route;
+    _route = null;
     _loginTimer?.cancel();
     _loginTimer = null;
     final view = _view;
@@ -321,5 +383,6 @@ class VkSession {
     _closed = true;
     _loginCompleted = false;
     view?.close();
+    route?.close();
   }
 }

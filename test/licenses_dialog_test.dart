@@ -42,14 +42,17 @@ void main() {
     scope.controller.selectAll();
     expect(scope.controller.getText(), contains('CC BY 4.0'));
 
-    final scrollable = find.descendant(
-      of: find.byType(SingleChildScrollView).last,
+    final scrollable = find.ancestor(
+      of: find.byType(MarkdownWidget),
       matching: find.byType(Scrollable),
     );
-    await tester.drag(
-      find.byType(SingleChildScrollView).last,
-      const Offset(0, -300),
+    expect(scrollable, findsOneWidget);
+    expect(
+      tester.getRect(scrollable).right -
+          tester.getRect(find.byType(MarkdownWidget)).right,
+      greaterThanOrEqualTo(16),
     );
+    await tester.drag(scrollable, const Offset(0, -300));
     await tester.pumpAndSettle();
     expect(
       tester.state<ScrollableState>(scrollable).position.pixels,
