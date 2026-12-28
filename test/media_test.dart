@@ -1917,7 +1917,13 @@ void main() {
       });
       await settle();
       expect(find.textContaining('До '), findsOneWidget);
-      expect(find.text('Выбрано: 1, все звуки на паузе'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AtmosphereBar),
+          matching: find.text('На паузе'),
+        ),
+        findsOneWidget,
+      );
       expect(music.state.playing, isFalse);
       expect(atmosphere.state.mix.layers['rain']!.enabled, isTrue);
       final levels = [
