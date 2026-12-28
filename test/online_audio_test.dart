@@ -1085,6 +1085,18 @@ void main() {
     await importer.close();
   });
 
+  test('Два быстрых нажатия на сердечко заводят один плейлист', () async {
+    final track = online('a');
+    await music.accept([track], playlistID: allMusicID);
+    final before = repository.library.playlists.length;
+    await Future.wait([
+      for (var i = 0; i < 2; i++)
+        music.toggleLike(track.id, name: likedPlaylistName),
+    ]);
+    expect(repository.library.playlists, hasLength(before + 1));
+    expect(repository.library.liked!.trackIDs, isEmpty);
+  });
+
   test('Скачивание не повторяется и не затирает выбранную запись', () async {
     final track = online('a');
     final gate = Completer<void>();

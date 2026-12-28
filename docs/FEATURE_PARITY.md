@@ -10,7 +10,7 @@
 | Клавиатура | Все 20 наборов, поиск, выбор, история, предварительное прослушивание и 4 группы клавиш | keyboard_test, keyboard_catalog_test, keyboard_native_test |
 | Пробная печать | Восстановлено текстовое поле; текст не пишется в хранилище | keyboard_test |
 | Звук клавиш | Swift-аудиодвижок в macos/Runner на macOS; Raw Input/XAudio2 на Windows, громкость, выключатель, счётчик, игнорирование autorepeat | keyboard_test, keyboard_native_test; Windows требует отдельной сборки |
-| Атмосфера | 10 источников, 14 WAV, циклы и редкие голоса, отдельные уровни | check_migration.py, media_test, tool/audio/check-atmosphere-clips.py |
+| Атмосфера | 10 источников, 14 файлов AAC, циклы и редкие голоса, отдельные уровни | check_migration.py, media_test, tool/audio/check-atmosphere-clips.py |
 | Наборы | Создать, обновить, переименовать, удалить, применить и отменить; клавиатура входит в набор | media_test |
 | Общий звук | Master, пауза, таймер 15/30/60 минут, прерывание при сне/смене выхода | media_test, settings_test; физический выход требует ручной приёмки |
 | Музыка | Плейлисты, копии, SHA-256, очередь/позиция, shuffle/repeat, reorder, удаление неиспользуемых копий | media_test |

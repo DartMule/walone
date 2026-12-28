@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -131,7 +130,7 @@ class _PlayerViewState extends State<PlayerView> {
       final panel = switch (_panel) {
         null => null,
         _Panel.lyrics when track != null => LyricsView(
-          key: ValueKey(track.id),
+          key: ValueKey((track.id, track.title, track.artist)),
           track: track,
           russian: widget.russian,
         ),
@@ -675,7 +674,7 @@ class _Queue extends StatelessWidget {
 }
 
 /// Мягкие пятна в цветах обложки плывут под музыку и замирают на паузе.
-class LivingBackdrop extends StatefulWidget {
+class LivingBackdrop extends StatelessWidget {
   const LivingBackdrop({
     super.key,
     required this.colors,
@@ -685,53 +684,20 @@ class LivingBackdrop extends StatefulWidget {
   final bool running;
 
   @override
-  State<LivingBackdrop> createState() => _LivingBackdropState();
-}
-
-class _LivingBackdropState extends State<LivingBackdrop>
-    with SingleTickerProviderStateMixin {
-  late final _phase = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 48),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(LivingBackdrop old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    if (!widget.running || MediaQuery.disableAnimationsOf(context)) {
-      _phase.stop();
-    } else if (!_phase.isAnimating) {
-      unawaited(_phase.repeat());
-    }
-  }
-
-  @override
-  void dispose() {
-    _phase.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) => RepaintBoundary(
-    child: AnimatedSwitcher(
-      duration: MediaQuery.disableAnimationsOf(context)
-          ? Duration.zero
-          : const Duration(milliseconds: 1200),
-      layoutBuilder: (child, previous) =>
-          Stack(fit: StackFit.expand, children: [...previous, ?child]),
-      child: CustomPaint(
-        key: ValueKey(Object.hashAll(widget.colors)),
-        painter: _BlobPainter(_phase, widget.colors),
+    child: Looping(
+      duration: const Duration(seconds: 48),
+      running: running,
+      builder: (context, phase) => AnimatedSwitcher(
+        duration: MediaQuery.disableAnimationsOf(context)
+            ? Duration.zero
+            : const Duration(milliseconds: 1200),
+        layoutBuilder: (child, previous) =>
+            Stack(fit: StackFit.expand, children: [...previous, ?child]),
+        child: CustomPaint(
+          key: ValueKey(Object.hashAll(colors)),
+          painter: _BlobPainter(phase, colors),
+        ),
       ),
     ),
   );
