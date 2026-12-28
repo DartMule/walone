@@ -185,6 +185,7 @@ class MusicWave {
   }
 
   Future<void> _extend() async {
+    if (music.offline.value) return;
     loading.value = true;
     try {
       final tracks = await _pick();

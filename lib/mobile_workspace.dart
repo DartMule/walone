@@ -504,7 +504,7 @@ class _LibraryState extends State<_Library> {
           [
             russian ? 'Скачано: $saved.' : 'Downloaded: $saved.',
             if (failed > 0)
-              russian ? 'Не найдено: $failed.' : 'Not found: $failed.',
+              russian ? 'Не удалось: $failed.' : 'Failed: $failed.',
             ?error,
           ].join(' '),
         ),
@@ -727,7 +727,8 @@ class _LibraryState extends State<_Library> {
         : _found != null && !_allMatches
         ? matches.take(5).toList()
         : matches;
-    _picked.retainAll(library.tracks.map((t) => t.id));
+    // Скрытое не остаётся отмеченным: иначе попало бы под удаление.
+    _picked.retainAll(music.visible(library.tracks).map((t) => t.id));
     final sources = context.read<MobileSources?>();
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;

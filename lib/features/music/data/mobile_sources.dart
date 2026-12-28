@@ -208,6 +208,9 @@ class MobileSources {
         throw OnlineUnavailable('получен неполный фрагмент');
       }
       await audio.rename(target.path);
+    } on FileSystemException {
+      worker.check();
+      throw StorageFailure();
     } on IOException {
       worker.check();
       throw ImportTemporaryFailure(

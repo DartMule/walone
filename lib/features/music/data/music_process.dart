@@ -19,6 +19,12 @@ class ImportTemporaryFailure extends StateError {
   ImportTemporaryFailure(super.message);
 }
 
+/// Файл не записался: другая песня или другой сервис не помогут.
+class StorageFailure extends StateError {
+  StorageFailure()
+    : super('Не удалось сохранить файл. Проверьте свободное место.');
+}
+
 class ImportRateLimited extends StateError {
   ImportRateLimited([
     super.message = 'Сервис ограничил число запросов. Повторите импорт позже. Уже добавленные треки сохранены.',
@@ -362,6 +368,10 @@ class MusicProcess {
         );
       }
       if (code != 0 || exceeded) {
+        if (diagnostic.contains('no space left on device') ||
+            diagnostic.contains('not enough space on the disk')) {
+          throw StorageFailure();
+        }
         if (RegExp(
           r'http(?: error)?[: ]+429\b|status(?: code)?[: =]+429\b|too many requests',
         ).hasMatch(diagnostic)) {

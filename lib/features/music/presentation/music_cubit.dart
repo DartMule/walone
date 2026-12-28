@@ -1017,28 +1017,39 @@ class MusicCubit extends Cubit<MusicState> {
     ];
     if (_downloading != null || ids.isEmpty) return null;
     final worker = _downloading = MusicProcess();
-    var saved = 0, failed = 0;
+    var saved = 0, failed = 0, refused = 0;
     String? error;
     try {
       for (final (i, id) in ids.indexed) {
-        if (worker.cancelled) break;
+        // Один отказ бывает и у отдельной записи, два подряд — это уже связь.
+        if (worker.cancelled || refused == 2) break;
         downloads.value = (done: i, total: ids.length);
         final track = repository.library.track(id);
         if (track == null || !track.online) continue;
         try {
           await downloadOnline(track, worker: worker);
           saved++;
+          refused = 0;
+          error = null;
         } on ImportCancelled {
           break;
         } on ImportTemporaryFailure catch (failure) {
-          // Без связи не загрузятся и остальные.
+          failed++;
+          refused++;
           error = failure.message;
-          break;
         } on ImportRateLimited catch (failure) {
           error = failure.message;
           break;
+        } on StorageFailure catch (failure) {
+          error = failure.message;
+          break;
+        } on FileSystemException {
+          error = StorageFailure().message;
+          break;
         } catch (_) {
           failed++;
+          refused = 0;
+          error = null;
         }
       }
     } finally {
@@ -1553,7 +1564,7 @@ class MusicCubit extends Cubit<MusicState> {
         _intent = false;
         networkLost.value =
             failure is ImportTemporaryFailure ||
-            failure is IOException ||
+            failure is IOException && failure is! FileSystemException ||
             failure is TimeoutException;
         throw failure is StateError ? failure.message : failure;
       });

@@ -719,7 +719,8 @@ class MusicPageState extends State<MusicPage> {
         : savedPlaylist
         ? _Tab.playlists
         : _Tab.artists;
-    _selected.retainAll(library.tracks.map((t) => t.id));
+    // Скрытое не остаётся отмеченным: иначе попало бы под удаление.
+    _selected.retainAll(cubit.visible(library.tracks).map((t) => t.id));
     final query = _query.trim().toLowerCase();
     final whole = library.tracksIn(playlist.id);
     final offline = cubit.offline.value;

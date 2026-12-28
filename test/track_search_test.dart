@@ -288,6 +288,13 @@ void main() {
     await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
     await tester.pumpAndSettle();
     expect(find.text('Закончить выделение'), findsOneWidget);
+    // Скрытое режимом «Только скачанное» не остаётся отмеченным.
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+    await tester.runAsync(() => music.setOffline(true));
+    await tester.pumpAndSettle();
+    await tester.runAsync(() => music.setOffline(false));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 0'), findsOneWidget);
     // Плейлист открыт из бокового меню.
     await tester.runAsync(
       () => music.select(music.repository.library.playlists.single.id),

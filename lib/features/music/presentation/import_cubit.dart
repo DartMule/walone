@@ -1362,7 +1362,7 @@ class ImportCubit extends Cubit<ImportState> {
   }
 
   /// Сохраняет онлайн-треки файлами: они остаются на своих местах в плейлистах.
-  Future<void> downloadOnline(Set<String> ids) => _run((worker, root) async {
+  Future<void> downloadOnline(Set<String> ids) => _run((worker, _) async {
     final repository = music.repository;
     final tracks = repository.library.tracks
         .where((t) => t.online && ids.contains(t.id))
@@ -1374,24 +1374,18 @@ class ImportCubit extends Cubit<ImportState> {
       worker.check();
       final track = tracks[i];
       _status('Скачиваем ${i + 1} из ${tracks.length}: ${track.title}');
-      final file = File(p.join(root.path, track.filename));
       try {
-        if (await repository.online.ready(track)) {
-          await repository.online.file(track).copy(file.path);
-        } else {
-          await loadOnline(track, file, worker);
-        }
-        await music.saveOnline(track, file, check: worker.check);
+        await music.downloadOnline(track, worker: worker);
         saved++;
       } on ImportCancelled {
         rethrow;
       } on ImportRateLimited {
         rethrow;
+      } on StorageFailure {
+        rethrow;
       } catch (error) {
         worker.check();
         failures.add(error is StateError ? error.message : '$error');
-      } finally {
-        if (await file.exists()) await file.delete();
       }
     }
     if (saved == 0) throw StateError(failures.take(5).join('\n'));

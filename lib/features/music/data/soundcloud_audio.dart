@@ -103,6 +103,7 @@ class SoundcloudAudio {
     } catch (error) {
       worker.check();
       if (error is StateError) rethrow;
+      if (error is FileSystemException) throw StorageFailure();
       throw ImportTemporaryFailure(
         error is IOException || error is TimeoutException
             ? 'Нет связи с SoundCloud. Проверьте интернет и повторите.'

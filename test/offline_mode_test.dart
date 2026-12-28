@@ -6,6 +6,7 @@ import 'package:path/path.dart' as p;
 import 'package:walone/features/music/data/music_process.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/data/online_audio.dart';
+import 'package:walone/features/music/data/source_chain.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/music/presentation/offline_bar.dart';
@@ -106,12 +107,11 @@ void main() {
     final asked = <String>[];
     repository.online.loader = (track, target, worker) {
       asked.add(track.title);
-      if (track.title == 'b') throw OnlineUnavailable('Не найдено');
-      if (track.title == 'c') throw ImportTemporaryFailure('Нет связи');
+      if (track.title != 'a') throw ImportTemporaryFailure('Нет связи');
       return working(track, target, worker);
     };
     final first = await music.downloadAll(repository.library.tracksIn(id));
-    expect(first, (saved: 1, failed: 1, error: 'Нет связи'));
+    expect(first, (saved: 1, failed: 2, error: 'Нет связи'));
     expect(asked, ['a', 'b', 'c']);
     expect(music.downloads.value, isNull);
     repository.online.loader = working;
@@ -120,6 +120,41 @@ void main() {
     final saved = repository.library.tracksIn(id);
     expect(saved.map((t) => t.title), ['a', 'b', 'c', 'd']);
     expect(saved.any((t) => t.online), isFalse);
+  });
+
+  test('Песня, которую сервис не отдаёт, не мешает остальным', () async {
+    final id = await playlist();
+    final working = repository.online.loader!;
+    repository.online.loader = (track, target, worker) {
+      // Так YouTube отвечает и на запись с ограничением по возрасту.
+      if (track.title == 'b') throw ImportTemporaryFailure('Отказ');
+      return working(track, target, worker);
+    };
+    final result = await music.downloadAll(repository.library.tracksIn(id));
+    expect(result, (saved: 3, failed: 1, error: null));
+  });
+
+  test('Без места на диске загрузка встаёт сразу и говорит почему', () async {
+    final id = await playlist();
+    final asked = <String>[];
+    // Настоящая цепочка источников: второй сервис места не добавит.
+    repository.online.loader = (track, target, worker) =>
+        loadFromSources(repository.online, track, worker, {
+          for (final source in AudioSource.values)
+            source: () async {
+              asked.add('${track.title} ${source.name}');
+              throw const FileSystemException('No space left on device');
+            },
+        }, advice: '');
+    final result = await music.downloadAll(repository.library.tracksIn(id));
+    expect(asked, hasLength(1));
+    expect(result!.error, contains('свободное место'));
+    await music.play(trackID: tracks[0].id, playlistID: id);
+    while (music.state.loading) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    expect(music.state.error, contains('свободное место'));
+    expect(music.networkLost.value, isFalse);
   });
 
   test('Обложка и текст остаются у скачанного трека', () async {
