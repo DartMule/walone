@@ -93,6 +93,8 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
       ),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 720;
+    // Контекст всего экрана: мини-плеер при повороте создаётся заново.
+    void open() => _openPlayer(context, _findOther);
     final scaffold = Scaffold(
       body: SafeArea(
         // Сцена «Фокуса» заходит под строку состояния.
@@ -127,7 +129,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
                       _ => const _Stats(),
                     },
                   ),
-                  if (wide) _Player(onFindOther: _findOther),
+                  if (wide) _Player(onOpen: open),
                 ],
               ),
             ),
@@ -142,7 +144,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _Player(docked: true, onFindOther: _findOther),
+                  _Player(docked: true, onOpen: open),
                   NavigationBar(
                     height: 68,
                     backgroundColor: Colors.transparent,
@@ -1181,8 +1183,8 @@ void _openSources(
 );
 
 class _Player extends StatelessWidget {
-  const _Player({required this.onFindOther, this.docked = false});
-  final ValueChanged<MusicTrack> onFindOther;
+  const _Player({required this.onOpen, this.docked = false});
+  final VoidCallback onOpen;
 
   /// Часть нижней панели, а не отдельная карточка.
   final bool docked;
@@ -1208,7 +1210,7 @@ class _Player extends StatelessWidget {
             : BorderRadius.circular(WaloneDesign.playerRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openPlayer(context, onFindOther),
+          onTap: onOpen,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
