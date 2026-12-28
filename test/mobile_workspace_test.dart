@@ -94,6 +94,10 @@ void main() {
   );
 
   testWidgets('Навигация телефона и планшета без клавиатуры', (tester) async {
+    // Фон плеера движется всё время, и pumpAndSettle не дождался бы покоя.
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(disableAnimations: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
     final players = <FakeAudio>[];
     final session = (await tester.runAsync(
       () async => PlaybackSession(
@@ -180,7 +184,7 @@ void main() {
     await tester.tap(find.text('Sunrise'));
     await tester.pumpAndSettle();
     expect(find.byTooltip('Свернуть'), findsOneWidget);
-    expect(find.text('02:00'), findsOneWidget);
+    expect(find.text('2:00'), findsOneWidget);
     await tester.tap(find.byTooltip('Таймер сна'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Своё время'));
@@ -294,9 +298,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Очередь'));
     await tester.pumpAndSettle();
-    expect(find.byType(BottomSheet), findsOneWidget);
-    await tester.tapAt(const Offset(20, 20));
-    await tester.pumpAndSettle();
+    expect(find.widgetWithText(ListTile, 'Sunrise'), findsOneWidget);
     await tester.tap(find.byTooltip('Свернуть'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Музыка'));

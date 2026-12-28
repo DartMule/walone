@@ -375,6 +375,18 @@ class MusicCubit extends Cubit<MusicState> {
     return true;
   }
 
+  /// Сердечко: первое нажатие заводит плейлист [name].
+  Future<void> toggleLike(String trackID, {required String name}) async {
+    final liked = state.library.liked;
+    if (liked == null) {
+      await createPlaylistWith(trackID, name);
+    } else if (liked.trackIDs.contains(trackID)) {
+      await removeTrack(trackID, liked.id);
+    } else {
+      await addToPlaylist({trackID}, liked.id);
+    }
+  }
+
   Future<void> artistPlaylist(String artist) => _run(() async {
     if (_importing) return;
     final library = repository.library;

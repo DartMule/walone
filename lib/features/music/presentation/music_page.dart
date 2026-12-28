@@ -1374,54 +1374,6 @@ class _MusicSeek extends StatelessWidget {
   }
 }
 
-/// Перемотка, кнопки и громкость для плеера на всё окно.
-class MusicTransport extends StatelessWidget {
-  const MusicTransport({super.key});
-
-  @override
-  Widget build(BuildContext context) => BlocBuilder<MusicCubit, MusicState>(
-    buildWhen: _musicContentChanged,
-    builder: (context, state) => Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        _MusicSeek(track: state.library.queued(state.library.trackID)),
-        const SizedBox(height: 8),
-        _MusicControls(state: state),
-        const SizedBox(height: 8),
-        const SizedBox(width: 220, child: _MusicVolume(iconSize: 16)),
-      ],
-    ),
-  );
-}
-
-class _MusicVolume extends StatelessWidget {
-  const _MusicVolume({required this.iconSize});
-  final double iconSize;
-
-  @override
-  Widget build(BuildContext context) => Row(
-    children: [
-      Icon(Icons.volume_down_rounded, size: iconSize),
-      const SizedBox(width: 4),
-      Expanded(
-        child: BlocSelector<MusicCubit, MusicState, double>(
-          selector: (state) => state.library.volume,
-          builder: (context, volume) => GainSlider(
-            value: volume,
-            label: 'Громкость музыки',
-            compact: true,
-            showValue: false,
-            onChanged: (value) =>
-                context.read<MusicCubit>().configure(volume: value),
-          ),
-        ),
-      ),
-      const SizedBox(width: 4),
-      Icon(Icons.volume_up_rounded, size: iconSize),
-    ],
-  );
-}
-
 class MusicPlayerBar extends StatelessWidget {
   const MusicPlayerBar({
     super.key,
