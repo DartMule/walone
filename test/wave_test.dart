@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:walone/core/design_system.dart';
@@ -112,6 +113,43 @@ void main() {
         ),
         ['новая'],
       );
+    });
+
+    test('Своя песня из радио идёт после двух новых, недавняя отдыхает', () {
+      final own = [
+        for (final title in ['своя', 'недавняя', 'чужая радио'])
+          MusicTrack.online(
+            key: 'spotify:$title',
+            title: title,
+            artists: ['Я $title'],
+            duration: 200,
+          ),
+      ];
+      final radio = [
+        song('недавняя', artist: 'Я недавняя'),
+        song('1'),
+        song('своя', artist: 'Я своя'),
+        song('2'),
+        song('3'),
+      ];
+      final library = MusicLibrary(tracks: own);
+      final known = MusicWave.familiar(
+        [radio],
+        library: library,
+        resting: {own[1].id},
+      );
+      expect(known, [own[0]]);
+      final fresh = MusicWave.mix([radio], library: library);
+      expect(MusicWave.blend(fresh, known).map((t) => t.title), [
+        '1',
+        '2',
+        'своя',
+        '3',
+      ]);
+      expect(MusicWave.blend([], known), known);
+      // Тот же исполнитель рядом с собой не встаёт.
+      final same = song('ещё', artist: 'Автор 3');
+      expect(MusicWave.blend(fresh, [same]), fresh);
     });
 
     test('Исполнитель не повторяется подряд, пропуски его отодвигают', () {
@@ -231,6 +269,26 @@ void main() {
       expect(library().queued(library().trackID)!.online, isTrue);
     });
 
+    test('Своя песня играет в волне, удалённая уходит из очереди', () async {
+      final radio = [
+        song('1'),
+        song('2'),
+        song('Своя', artist: 'Я'),
+        song('3'),
+      ];
+      music.wave.radio = (_) async => radio;
+      await music.wave.start();
+      expect(library().wave.map((t) => t.title), ['1', '2', 'Своя', '3']);
+      await music.next();
+      await music.next();
+      expect(current().id, own.id);
+      await music.next();
+      expect(library().tracks, [own]);
+      await music.removeTracks({own.id});
+      expect(library().wave.map((t) => t.title), ['1', '2', '3']);
+      expect(library().playingID, waveMusicID);
+    });
+
     test('Пропущенная песня не возвращается и после перезапуска', () async {
       await music.wave.start();
       final skipped = current();
@@ -305,7 +363,10 @@ void main() {
             stream: music.stream,
             builder: (_, _) => Column(
               children: [
-                WaveButton(music: music),
+                BlocProvider.value(
+                  value: music,
+                  child: WaveCard(music: music),
+                ),
                 WaveLike(music: music, library: music.state.library),
               ],
             ),

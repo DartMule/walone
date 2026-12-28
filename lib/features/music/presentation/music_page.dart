@@ -742,11 +742,6 @@ class MusicPageState extends State<MusicPage> {
                 runSpacing: 4,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (query.isEmpty &&
-                      opened == _Tab.tracks &&
-                      all.isNotEmpty &&
-                      !_selecting)
-                    IntrinsicWidth(child: WaveButton(music: cubit)),
                   if (query.isEmpty && opened == _Tab.tracks)
                     Text(_summary(all), style: muted)
                   else if (query.isNotEmpty)
@@ -876,6 +871,21 @@ class MusicPageState extends State<MusicPage> {
               controller: _scroll,
               slivers: [
                 if (!pinned) SliverToBoxAdapter(child: header),
+                // Уходит вместе со списком: шапка остаётся низкой.
+                if (_shelf == null &&
+                    query.isEmpty &&
+                    opened == _Tab.tracks &&
+                    all.isNotEmpty &&
+                    !_selecting)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      WaloneDesign.pagePadding,
+                      0,
+                      WaloneDesign.pagePadding,
+                      12,
+                    ),
+                    sliver: SliverToBoxAdapter(child: WaveCard(music: cubit)),
+                  ),
                 if (_shelf case final shelf?)
                   PlaylistShelf(
                     music: cubit,

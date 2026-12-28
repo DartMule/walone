@@ -420,6 +420,9 @@ class MusicCubit extends Cubit<MusicState> {
             else
               p,
         ],
+        wave: playlistID == null
+            ? library.wave.where((t) => !ids.contains(t.id)).toList()
+            : null,
         trackID: stops ? null : library.trackID,
         position: stops ? 0 : library.position,
       ),
@@ -448,6 +451,7 @@ class MusicCubit extends Cubit<MusicState> {
           for (final list in library.playlists)
             list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
         ],
+        wave: [for (final track in library.wave) next[track.id] ?? track],
         trackID: library.trackID == null ? null : swap(library.trackID!),
       ),
       replaced: next.keys.toSet(),
@@ -521,6 +525,10 @@ class MusicCubit extends Cubit<MusicState> {
           for (final list in library.playlists)
             list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
         ],
+        wave: {
+          for (final track in library.wave)
+            swap(track.id): merged[swap(track.id)] ?? track,
+        }.values.toList(),
         trackID: library.trackID == null ? null : swap(library.trackID!),
         position: stops ? 0 : library.position,
       ),

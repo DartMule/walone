@@ -863,9 +863,9 @@ class _LibraryState extends State<_Library> {
             kind == 0 &&
             query.isEmpty &&
             tracks.isNotEmpty)
-          SizedBox(
-            width: double.infinity,
-            child: WaveButton(music: music, russian: context.russian),
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: WaveCard(music: music, russian: context.russian),
           ),
         if (!shelf && _found == null)
           Row(

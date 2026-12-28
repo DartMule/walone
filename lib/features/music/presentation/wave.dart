@@ -13,8 +13,8 @@ import 'music_cubit.dart';
 /// Похожие песни на [seed], самые близкие впереди.
 typedef WaveRadio = Future<List<MusicTrack>> Function(MusicTrack seed);
 
-/// «Моя волна»: бесконечная очередь новых песен, похожих на медиатеку.
-/// Песни живут только в очереди, в медиатеку их добавляет [like].
+/// «Моя волна»: бесконечная очередь новых песен вперемешку со своими.
+/// Новые живут только в очереди, в медиатеку их добавляет [like].
 class MusicWave {
   MusicWave(this.music, File file) : _store = JsonStore(file);
   final MusicCubit music;
@@ -130,7 +130,12 @@ class MusicWave {
 
   /// Пользователь переключил песню волны, прослушав [position] секунд.
   void skipped(MusicTrack track, double position) {
-    if (music.repository.library.tracks.any((t) => t.id == track.id)) return;
+    if (music.repository.library.tracks.any((t) => t.id == track.id)) {
+      // Своя песня только отдыхает: позже она вернётся.
+      _heard.addAll(songKeys(track));
+      _save();
+      return;
+    }
     _hidden.addAll(songKeys(track));
     // Дослушанная почти до конца песня не говорит против исполнителя.
     if (position < _enough(track)) {
@@ -200,17 +205,28 @@ class MusicWave {
     ]);
     final answered = radios.nonNulls.toList();
     if (answered.isEmpty && failure != null) throw failure!;
-    return mix(
-      answered,
-      library: library,
-      avoid: {
-        ..._heard,
-        ..._hidden,
-        if (playing(library))
-          for (final track in library.wave) ...songKeys(track),
-      },
-      skips: _skips,
-      count: _batch,
+    final queued = {
+      ..._heard,
+      if (playing(library))
+        for (final track in library.wave) ...songKeys(track),
+    };
+    return blend(
+      mix(
+        answered,
+        library: library,
+        avoid: {...queued, ..._hidden},
+        skips: _skips,
+      ),
+      familiar(
+        answered,
+        library: library,
+        avoid: queued,
+        // Недавнее отдыхает, но не вся маленькая медиатека сразу.
+        resting: {
+          ?library.trackID,
+          ..._played.take(min(100, library.tracks.length ~/ 2)),
+        },
+      ),
     );
   }
 
@@ -223,6 +239,52 @@ class MusicWave {
     return {
       for (final artist in track.artists) '$title\n${artist.toLowerCase()}',
     };
+  }
+
+  /// Свои песни, которые [radios] тоже считают похожими: они подходят к новым.
+  static List<MusicTrack> familiar(
+    List<List<MusicTrack>> radios, {
+    required MusicLibrary library,
+    Set<String> avoid = const {},
+    Set<String> resting = const {},
+  }) {
+    final own = {
+      for (final track in library.tracks)
+        if (!resting.contains(track.id))
+          for (final key in songKeys(track)) key: track,
+    };
+    final scores = <MusicTrack, double>{};
+    for (final radio in radios) {
+      for (final (rank, song) in radio.indexed) {
+        final keys = songKeys(song);
+        if (keys.any(avoid.contains)) continue;
+        final track = keys.map((key) => own[key]).nonNulls.firstOrNull;
+        if (track == null) continue;
+        scores[track] = (scores[track] ?? 0) + 1 / (rank + 10);
+      }
+    }
+    return scores.keys.toList()
+      ..sort((a, b) => scores[b]!.compareTo(scores[a]!));
+  }
+
+  /// После каждых двух новых песен идёт своя, если она не повторяет
+  /// исполнителя соседних. Без новых волна играет одни свои.
+  static List<MusicTrack> blend(List<MusicTrack> fresh, List<MusicTrack> own) {
+    if (fresh.isEmpty) return own.take(_batch).toList();
+    final rest = own.toList();
+    final result = <MusicTrack>[];
+    for (final (i, track) in fresh.indexed) {
+      result.add(track);
+      if (i.isEven) continue;
+      final near = {
+        for (final other in result.skip(max(0, result.length - 3)))
+          _artist(other),
+        if (i + 1 < fresh.length) _artist(fresh[i + 1]),
+      };
+      final index = rest.indexWhere((t) => !near.contains(_artist(t)));
+      if (index >= 0) result.add(rest.removeAt(index));
+    }
+    return result;
   }
 
   /// Смешивает [radios]: чем больше списков и чем выше в них песня, тем раньше
