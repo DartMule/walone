@@ -1,0 +1,7 @@
+cmake_minimum_required(VERSION 3.22.1)
+project(walone_route LANGUAGES CXX)
+set(NATIVE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../../../../../native")
+add_library(walone_route SHARED bridge.cpp "${NATIVE_DIR}/vk_route.cpp")
+target_include_directories(walone_route PRIVATE "${NATIVE_DIR}")
+target_compile_features(walone_route PRIVATE cxx_std_17)
+target_link_libraries(walone_route PRIVATE android)

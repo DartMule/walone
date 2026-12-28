@@ -242,6 +242,7 @@ class _ExchangeState extends State<_Exchange> {
                   SizedBox(
                     height: 150,
                     child: ListView.builder(
+                      padding: const EdgeInsets.only(right: 16),
                       primary: false,
                       itemCount: offer.tracks.length,
                       itemBuilder: (_, i) {
