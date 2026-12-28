@@ -120,6 +120,12 @@ void main() {
   ) async {
     await start(tester);
     final opened = music.state.library.selectedID;
+    // Плейлист появляется сразу с песней, и на миг не открывается.
+    final seen = <(String?, int?)>{};
+    final states = music.stream.listen((s) {
+      seen.add((s.library.selectedID, s.library.liked?.trackIDs.length));
+    });
+    addTearDown(states.cancel);
     await tap(tester, find.byTooltip('В любимые'));
     await until(
       tester,
@@ -127,7 +133,8 @@ void main() {
     );
     expect(music.state.library.liked?.name, 'Любимые треки');
     expect(music.state.library.liked?.trackIDs, [track.id]);
-    expect(music.state.library.selectedID, opened);
+    expect(seen.map((s) => s.$1).toSet(), {opened});
+    expect(seen.map((s) => s.$2), isNot(contains(0)));
     await tap(tester, find.byTooltip('Убрать из любимых'));
     await until(tester, () => music.state.library.liked!.trackIDs.isEmpty);
     expect(music.state.library.liked?.trackIDs, isEmpty);
