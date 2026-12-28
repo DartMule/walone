@@ -2017,8 +2017,9 @@ void main() {
       );
       expect(music.state.playing, isTrue);
       final master = atmosphere.state.master;
-      expect(find.byTooltip('Случайный порядок'), findsOneWidget);
-      expect(find.byTooltip('Повтор выключен'), findsOneWidget);
+      // В узком окне они только в большом плеере.
+      expect(find.byTooltip('Случайный порядок'), findsNothing);
+      expect(find.byTooltip('Повтор выключен'), findsNothing);
       await openSound();
       expect(
         find.byWidgetPredicate(

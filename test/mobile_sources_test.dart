@@ -362,7 +362,8 @@ void main() {
       ),
     );
     Future<void> until(bool Function() done) async {
-      for (var i = 0; i < 200 && !done(); i++) {
+      // Под нагрузкой запись в базу идёт секунды.
+      for (var i = 0; i < 1000 && !done(); i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );

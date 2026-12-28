@@ -1663,7 +1663,16 @@ class MusicPlayerBar extends StatelessWidget {
                   child: Row(
                     children: [
                       Expanded(child: name),
-                      if (roomy) ?like,
+                      if (roomy) ...[
+                        _MusicPosition(
+                          builder: (context, position) =>
+                              TrackTime(track == null ? 0 : position),
+                        ),
+                        const Text(' / '),
+                        TrackTime(track?.duration ?? 0),
+                        const SizedBox(width: 8),
+                        ?like,
+                      ],
                       const SizedBox(width: 8),
                       if (roomy)
                         controls
