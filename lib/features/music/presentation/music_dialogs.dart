@@ -88,6 +88,7 @@ class MusicImportBar extends StatelessWidget {
                   ConstrainedBox(
                     constraints: const BoxConstraints(maxHeight: 112),
                     child: SingleChildScrollView(
+                      padding: const EdgeInsets.only(right: 16),
                       child: SelectableText(
                         state.error ?? state.status,
                         style: TextStyle(
@@ -341,236 +342,234 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
           title: const Text('Импорт музыки'),
           content: SizedBox(
             width: 540,
-            child: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Вставьте ссылку на запись или плейлист',
-                    style: theme.textTheme.bodyLarge,
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Вставьте ссылку на запись или плейлист',
+                  style: theme.textTheme.bodyLarge,
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _link,
+                  enabled: !state.busy,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  onChanged: _changed,
+                  decoration: InputDecoration(
+                    labelText: 'HTTPS-ссылка',
+                    hintText: 'https://…',
+                    prefixIcon: const Icon(Icons.link),
+                    errorText: _linkError,
+                    errorMaxLines: 3,
                   ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _link,
-                    enabled: !state.busy,
-                    keyboardType: TextInputType.url,
-                    autocorrect: false,
-                    onChanged: _changed,
-                    decoration: InputDecoration(
-                      labelText: 'HTTPS-ссылка',
-                      hintText: 'https://…',
-                      prefixIcon: const Icon(Icons.link),
-                      errorText: _linkError,
-                      errorMaxLines: 3,
-                    ),
-                  ),
+                ),
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final (provider, label, icon) in const [
+                      (
+                        ImportProvider.youtube,
+                        'YouTube',
+                        Icons.smart_display_outlined,
+                      ),
+                      (
+                        ImportProvider.soundcloud,
+                        'SoundCloud',
+                        Icons.cloud_outlined,
+                      ),
+                      (ImportProvider.vk, 'VK', Icons.music_note_outlined),
+                      (
+                        ImportProvider.spotify,
+                        'Spotify',
+                        Icons.library_music_outlined,
+                      ),
+                    ])
+                      ChoiceChip(
+                        avatar: Icon(icon, size: 18),
+                        label: Text(label),
+                        selected: _provider == provider,
+                        onSelected: state.busy
+                            ? null
+                            : (_) {
+                                if (_link.text.trim().isEmpty) {
+                                  cubit.clearResult();
+                                  setState(() => _provider = provider);
+                                  unawaited(_checkTools());
+                                } else {
+                                  _changed(_link.text);
+                                }
+                              },
+                      ),
+                  ],
+                ),
+                const SizedBox(height: 6),
+                Text(
+                  'Источник определяется автоматически по ссылке',
+                  style: theme.textTheme.bodySmall,
+                ),
+                const SizedBox(height: 16),
+                Text(switch (_provider) {
+                  ImportProvider.youtube => 'Плейлист сохранится отдельным списком. В одиночном видео главы и таймкоды станут треками.',
+                  ImportProvider.soundcloud => 'Трек добавится в открытый плейлист. Альбом, плейлист или треки исполнителя сохранятся отдельным списком. Для всех доступных загрузок профиля укажите лимит 0; репосты не включаются.',
+                  ImportProvider.spotify => 'Записи из Spotify будут найдены на SoundCloud. Проверяются название, исполнители, версия и длительность; приоритет получают совпадающие профили, затем популярность. Неподходящие записи и превью пропускаются.',
+                  ImportProvider.vk => 'Войдите в VK и вставьте ссылку на трек, плейлист или «Мою музыку» (https://vk.com/music). Для входа и загрузки Walone проверяет прямой выход через Wi-Fi или Ethernet в обход VPN на компьютере. VK и DNS-сервис Cloudflare могут видеть ваш IP. Если проверка не пройдёт, импорт остановится.',
+                }),
+                if (_provider == ImportProvider.youtube) ...[
                   const SizedBox(height: 12),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final (provider, label, icon) in const [
-                        (
-                          ImportProvider.youtube,
-                          'YouTube',
-                          Icons.smart_display_outlined,
-                        ),
-                        (
-                          ImportProvider.soundcloud,
-                          'SoundCloud',
-                          Icons.cloud_outlined,
-                        ),
-                        (ImportProvider.vk, 'VK', Icons.music_note_outlined),
-                        (
-                          ImportProvider.spotify,
-                          'Spotify',
-                          Icons.library_music_outlined,
-                        ),
-                      ])
-                        ChoiceChip(
-                          avatar: Icon(icon, size: 18),
-                          label: Text(label),
-                          selected: _provider == provider,
-                          onSelected: state.busy
-                              ? null
-                              : (_) {
-                                  if (_link.text.trim().isEmpty) {
-                                    cubit.clearResult();
-                                    setState(() => _provider = provider);
-                                    unawaited(_checkTools());
-                                  } else {
-                                    _changed(_link.text);
-                                  }
-                                },
-                        ),
-                    ],
+                  DesktopSelect<String>(
+                    value: _youtubeBrowser,
+                    hint: 'Браузер для входа в YouTube',
+                    items: const {
+                      '': 'Без cookies браузера',
+                      ...youtubeBrowsers,
+                    },
+                    onChanged: state.busy
+                        ? null
+                        : (value) {
+                            cubit.clearResult();
+                            setState(() => _youtubeBrowser = value);
+                          },
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Источник определяется автоматически по ссылке',
+                    'Если YouTube просит проверку «не бот», откройте видео в браузере, войдите и пройдите проверку. Выберите этот браузер и повторите импорт. Его cookies будут использованы только для этого импорта. macOS может запросить доступ к Связке ключей или данным браузера.',
                     style: theme.textTheme.bodySmall,
                   ),
-                  const SizedBox(height: 16),
-                  Text(switch (_provider) {
-                    ImportProvider.youtube => 'Плейлист сохранится отдельным списком. В одиночном видео главы и таймкоды станут треками.',
-                    ImportProvider.soundcloud => 'Трек добавится в открытый плейлист. Альбом, плейлист или треки исполнителя сохранятся отдельным списком. Для всех доступных загрузок профиля укажите лимит 0; репосты не включаются.',
-                    ImportProvider.spotify => 'Записи из Spotify будут найдены на SoundCloud. Проверяются название, исполнители, версия и длительность; приоритет получают совпадающие профили, затем популярность. Неподходящие записи и превью пропускаются.',
-                    ImportProvider.vk => 'Для импорта войдите в VK. Можно вставить ссылку на трек, плейлист или раздел «Моя музыка»: https://vk.com/music.',
-                  }),
-                  if (_provider == ImportProvider.youtube) ...[
-                    const SizedBox(height: 12),
-                    DesktopSelect<String>(
-                      value: _youtubeBrowser,
-                      hint: 'Браузер для входа в YouTube',
-                      items: const {
-                        '': 'Без cookies браузера',
-                        ...youtubeBrowsers,
-                      },
-                      onChanged: state.busy
-                          ? null
-                          : (value) {
-                              cubit.clearResult();
-                              setState(() => _youtubeBrowser = value);
-                            },
-                    ),
-                    const SizedBox(height: 6),
-                    Text(
-                      'Если YouTube просит проверку «не бот», откройте видео в браузере, войдите и пройдите проверку. Выберите этот браузер и повторите импорт. Его cookies будут использованы только для этого импорта. macOS может запросить доступ к Связке ключей или данным браузера.',
-                      style: theme.textTheme.bodySmall,
-                    ),
-                  ],
-                  if (_provider == ImportProvider.spotify)
-                    CheckboxListTile(
-                      contentPadding: EdgeInsets.zero,
-                      controlAffinity: ListTileControlAffinity.leading,
-                      value: _online,
-                      onChanged: state.busy
-                          ? null
-                          : (value) => setState(() => _online = value ?? false),
-                      title: const Text('Слушать онлайн, не сохранять файлы'),
-                      subtitle: const Text(
-                        'Запись ищется при запуске трека: сначала на SoundCloud, затем на YouTube. Нужен интернет. Недавние треки хранятся в кэше, его размер задаётся в настройках.',
-                      ),
-                    ),
-                  if (_provider == ImportProvider.vk)
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        TextButton.icon(
-                          onPressed: state.busy ? null : cubit.login,
-                          icon: const Icon(Icons.login),
-                          label: const Text('Войти в VK'),
-                        ),
-                        TextButton(
-                          onPressed: state.busy ? null : cubit.forget,
-                          child: const Text('Удалить вход VK'),
-                        ),
-                      ],
-                    ),
-                  const SizedBox(height: 16),
-                  TextField(
-                    controller: _limit,
-                    enabled: !state.busy,
-                    keyboardType: TextInputType.number,
-                    onChanged: (_) => setState(() => _limitError = null),
-                    decoration: InputDecoration(
-                      labelText: 'Максимум треков',
-                      helperText:
-                          'Первые N треков из списка. 0 — импортировать всё.',
-                      errorText: _limitError,
+                ],
+                if (_provider == ImportProvider.spotify)
+                  CheckboxListTile(
+                    contentPadding: EdgeInsets.zero,
+                    controlAffinity: ListTileControlAffinity.leading,
+                    value: _online,
+                    onChanged: state.busy
+                        ? null
+                        : (value) => setState(() => _online = value ?? false),
+                    title: const Text('Слушать онлайн, не сохранять файлы'),
+                    subtitle: const Text(
+                      'Запись ищется при запуске трека: сначала на SoundCloud, затем на YouTube. Нужен интернет. Недавние треки хранятся в кэше, его размер задаётся в настройках.',
                     ),
                   ),
-                  const SizedBox(height: 20),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.surfaceContainerHighest,
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Компоненты для импорта',
-                          style: theme.textTheme.titleSmall,
-                        ),
-                        const SizedBox(height: 10),
-                        if (_checking)
-                          const Text('Проверяем компоненты…')
-                        else ...[
-                          for (final name in needed)
-                            Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 4),
-                              child: _toolRow(name, state.busy),
-                            ),
-                          const SizedBox(height: 8),
-                          Wrap(
-                            spacing: 8,
-                            runSpacing: 8,
-                            children: [
-                              if (!ready)
-                                FilledButton.tonalIcon(
-                                  onPressed: state.busy
-                                      ? null
-                                      : () async {
-                                          await cubit.installTools(
-                                            _provider,
-                                            spotifyPlaylist: _spotifyPlaylist,
-                                          );
-                                          if (mounted) await _checkTools();
-                                        },
-                                  icon: const Icon(Icons.download),
-                                  label: const Text('Скачать недостающее'),
-                                ),
-                              TextButton.icon(
-                                onPressed: state.busy || _checking
-                                    ? null
-                                    : () => _checkTools(force: true),
-                                icon: const Icon(Icons.refresh),
-                                label: const Text('Проверить снова'),
-                              ),
-                            ],
+                if (_provider == ImportProvider.vk)
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      TextButton.icon(
+                        onPressed: state.busy ? null : cubit.login,
+                        icon: const Icon(Icons.login),
+                        label: const Text('Войти в VK'),
+                      ),
+                      TextButton(
+                        onPressed: state.busy ? null : cubit.forget,
+                        child: const Text('Удалить вход VK'),
+                      ),
+                    ],
+                  ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _limit,
+                  enabled: !state.busy,
+                  keyboardType: TextInputType.number,
+                  onChanged: (_) => setState(() => _limitError = null),
+                  decoration: InputDecoration(
+                    labelText: 'Максимум треков',
+                    helperText:
+                        'Первые N треков из списка. 0 — импортировать всё.',
+                    errorText: _limitError,
+                  ),
+                ),
+                const SizedBox(height: 20),
+                Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: theme.colorScheme.surfaceContainerHighest,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Компоненты для импорта',
+                        style: theme.textTheme.titleSmall,
+                      ),
+                      const SizedBox(height: 10),
+                      if (_checking)
+                        const Text('Проверяем компоненты…')
+                      else ...[
+                        for (final name in needed)
+                          Padding(
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            child: _toolRow(name, state.busy),
                           ),
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            if (!ready)
+                              FilledButton.tonalIcon(
+                                onPressed: state.busy
+                                    ? null
+                                    : () async {
+                                        await cubit.installTools(
+                                          _provider,
+                                          spotifyPlaylist: _spotifyPlaylist,
+                                        );
+                                        if (mounted) await _checkTools();
+                                      },
+                                icon: const Icon(Icons.download),
+                                label: const Text('Скачать недостающее'),
+                              ),
+                            TextButton.icon(
+                              onPressed: state.busy || _checking
+                                  ? null
+                                  : () => _checkTools(force: true),
+                              icon: const Icon(Icons.refresh),
+                              label: const Text('Проверить снова'),
+                            ),
+                          ],
+                        ),
+                        Text(
+                          'Компоненты сохраняются в папке Walone на этом компьютере.',
+                          style: theme.textTheme.bodySmall,
+                        ),
+                        if (Platform.isMacOS && _tools['ffmpeg'] != true)
                           Text(
-                            'Компоненты сохраняются в папке Walone на этом компьютере.',
+                            'FFmpeg: нативная сборка для вашего Mac от ffmpeg.martin-riedl.de.',
                             style: theme.textTheme.bodySmall,
                           ),
-                          if (Platform.isMacOS && _tools['ffmpeg'] != true)
-                            Text(
-                              'FFmpeg: нативная сборка для вашего Mac от ffmpeg.martin-riedl.de.',
-                              style: theme.textTheme.bodySmall,
-                            ),
-                        ],
-                        if (_checkError != null)
-                          Text(
-                            _checkError!,
-                            style: TextStyle(color: theme.colorScheme.error),
-                          ),
                       ],
+                      if (_checkError != null)
+                        Text(
+                          _checkError!,
+                          style: TextStyle(color: theme.colorScheme.error),
+                        ),
+                    ],
+                  ),
+                ),
+                if (imported) ...[
+                  const SizedBox(height: 12),
+                  const Text('Эта ссылка уже импортирована.'),
+                ],
+                if (state.busy) ...[
+                  const SizedBox(height: 16),
+                  const LinearProgressIndicator(),
+                ],
+                if (state.error != null || state.status.isNotEmpty) ...[
+                  const SizedBox(height: 12),
+                  SelectableText(
+                    state.error ?? state.status,
+                    style: TextStyle(
+                      color: state.error == null
+                          ? null
+                          : theme.colorScheme.error,
                     ),
                   ),
-                  if (imported) ...[
-                    const SizedBox(height: 12),
-                    const Text('Эта ссылка уже импортирована.'),
-                  ],
-                  if (state.busy) ...[
-                    const SizedBox(height: 16),
-                    const LinearProgressIndicator(),
-                  ],
-                  if (state.error != null || state.status.isNotEmpty) ...[
-                    const SizedBox(height: 12),
-                    SelectableText(
-                      state.error ?? state.status,
-                      style: TextStyle(
-                        color: state.error == null
-                            ? null
-                            : theme.colorScheme.error,
-                      ),
-                    ),
-                  ],
                 ],
-              ),
+              ],
             ),
           ),
           actions: [
@@ -755,77 +754,75 @@ class _MusicSplitDialogState extends State<MusicSplitDialog> {
             title: const Text('Разделить на треки'),
             content: SizedBox(
               width: 640,
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(widget.track.title),
-                    Text(
-                      '${timeLabel(_position)} / ${timeLabel(widget.track.duration)}',
-                    ),
-                    GainSlider(
-                      value: _position,
-                      max: widget.track.duration,
-                      label: 'Позиция записи',
-                      live: false,
-                      onChanged: _ready && !importing.busy
-                          ? (value) => _audio.seek(
-                              Duration(microseconds: (value * 1000000).round()),
-                            )
-                          : null,
-                    ),
-                    Wrap(
-                      spacing: 8,
-                      children: [
-                        OutlinedButton(
-                          onPressed: _ready && !importing.busy
-                              ? () => _playing ? _pause() : _play()
-                              : null,
-                          child: Text(_playing ? 'Пауза' : 'Послушать запись'),
-                        ),
-                        TextButton(
-                          onPressed: importing.busy || !_ready
-                              ? null
-                              : () => setState(() {
-                                  _marks.text +=
-                                      '${_marks.text.isEmpty ? '' : '\n'}${timeLabel(_position)} Трек ${sections.length + 1}';
-                                }),
-                          child: const Text('Поставить границу'),
-                        ),
-                      ],
-                    ),
-                    const SizedBox(height: 12),
-                    TextField(
-                      controller: _marks,
-                      enabled: !importing.busy,
-                      minLines: 5,
-                      maxLines: 10,
-                      onChanged: (_) => setState(() {}),
-                      decoration: const InputDecoration(
-                        labelText: 'Таймкоды и названия',
-                        hintText: '0:00 Первый трек\n3:20 Второй трек',
-                      ),
-                    ),
-                    const SizedBox(height: 8),
-                    const Text(
-                      'Все фрагменты готовятся до сохранения. Исходник заменится только в выбранном плейлисте.',
-                    ),
-                    if (parseError != null) Text(parseError),
-                    for (final section in sections.take(30))
-                      TextButton(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(widget.track.title),
+                  Text(
+                    '${timeLabel(_position)} / ${timeLabel(widget.track.duration)}',
+                  ),
+                  GainSlider(
+                    value: _position,
+                    max: widget.track.duration,
+                    label: 'Позиция записи',
+                    live: false,
+                    onChanged: _ready && !importing.busy
+                        ? (value) => _audio.seek(
+                            Duration(microseconds: (value * 1000000).round()),
+                          )
+                        : null,
+                  ),
+                  Wrap(
+                    spacing: 8,
+                    children: [
+                      OutlinedButton(
                         onPressed: _ready && !importing.busy
-                            ? () => _play(section: section)
+                            ? () => _playing ? _pause() : _play()
                             : null,
-                        child: Text(
-                          '${timeLabel(section.start)} — ${section.title}',
-                        ),
+                        child: Text(_playing ? 'Пауза' : 'Послушать запись'),
                       ),
-                    if (_error != null) Text(_error!),
-                    if (importing.busy) const LinearProgressIndicator(),
-                    SelectableText(importing.error ?? importing.status),
-                  ],
-                ),
+                      TextButton(
+                        onPressed: importing.busy || !_ready
+                            ? null
+                            : () => setState(() {
+                                _marks.text +=
+                                    '${_marks.text.isEmpty ? '' : '\n'}${timeLabel(_position)} Трек ${sections.length + 1}';
+                              }),
+                        child: const Text('Поставить границу'),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: _marks,
+                    enabled: !importing.busy,
+                    minLines: 5,
+                    maxLines: 10,
+                    onChanged: (_) => setState(() {}),
+                    decoration: const InputDecoration(
+                      labelText: 'Таймкоды и названия',
+                      hintText: '0:00 Первый трек\n3:20 Второй трек',
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const Text(
+                    'Все фрагменты готовятся до сохранения. Исходник заменится только в выбранном плейлисте.',
+                  ),
+                  if (parseError != null) Text(parseError),
+                  for (final section in sections.take(30))
+                    TextButton(
+                      onPressed: _ready && !importing.busy
+                          ? () => _play(section: section)
+                          : null,
+                      child: Text(
+                        '${timeLabel(section.start)} — ${section.title}',
+                      ),
+                    ),
+                  if (_error != null) Text(_error!),
+                  if (importing.busy) const LinearProgressIndicator(),
+                  SelectableText(importing.error ?? importing.status),
+                ],
               ),
             ),
             actions: [
@@ -875,22 +872,20 @@ class ArtistMatchDialog extends StatelessWidget {
     title: const Text('Совпадение исполнителя'),
     content: SizedBox(
       width: 420,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              '«$name» отличается от сохранённого имени только регистром. Выбор применяется ко всем трекам с таким именем в этом импорте.',
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '«$name» отличается от сохранённого имени только регистром. Выбор применяется ко всем трекам с таким именем в этом импорте.',
+          ),
+          for (final match in matches)
+            ListTile(
+              title: Text(match),
+              subtitle: const Text('Привязать к сохранённому исполнителю'),
+              onTap: () => Navigator.pop(context, match),
             ),
-            for (final match in matches)
-              ListTile(
-                title: Text(match),
-                subtitle: const Text('Привязать к сохранённому исполнителю'),
-                onTap: () => Navigator.pop(context, match),
-              ),
-          ],
-        ),
+        ],
       ),
     ),
     actions: [
@@ -953,69 +948,67 @@ class _TrackEditDialogState extends State<TrackEditDialog> {
     ),
     content: SizedBox(
       width: 420,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (widget.track != null) ...[
-              TextField(
-                controller: _title,
-                decoration: InputDecoration(
-                  labelText: _t('Название трека', 'Track title'),
-                  errorText: _error,
-                ),
-              ),
-              const SizedBox(height: 16),
-            ],
-            if (_artists.isNotEmpty) ...[
-              Align(
-                alignment: Alignment.centerLeft,
-                child: Wrap(
-                  spacing: 8,
-                  runSpacing: 8,
-                  children: [
-                    for (final name in _artists)
-                      InputChip(
-                        label: Text(name),
-                        deleteButtonTooltipMessage: _t(
-                          'Убрать исполнителя $name',
-                          'Remove artist $name',
-                        ),
-                        onDeleted: () => setState(() => _artists.remove(name)),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 12),
-            ],
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (widget.track != null) ...[
             TextField(
-              controller: _artist,
-              onSubmitted: _addArtist,
+              controller: _title,
               decoration: InputDecoration(
-                labelText: _t('Добавить исполнителя', 'Add artist'),
-                helperText: _t(
-                  'Одно имя за раз. Enter или кнопка + добавляет в список.',
-                  'One name at a time. Enter or + adds it to the list.',
-                ),
-                helperMaxLines: 2,
-                suffixIcon: IconButton(
-                  tooltip: _t('Добавить исполнителя', 'Add artist'),
-                  onPressed: () => _addArtist(_artist.text),
-                  icon: const Icon(Icons.add),
-                ),
+                labelText: _t('Название трека', 'Track title'),
+                errorText: _error,
               ),
             ),
-            if (widget.artists.isNotEmpty) ...[
-              const SizedBox(height: 12),
-              DesktopSelect<String>(
-                value: null,
-                hint: _t('Сохранённые исполнители', 'Saved artists'),
-                items: {for (final a in widget.artists) a: a},
-                onChanged: _addArtist,
-              ),
-            ],
+            const SizedBox(height: 16),
           ],
-        ),
+          if (_artists.isNotEmpty) ...[
+            Align(
+              alignment: Alignment.centerLeft,
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final name in _artists)
+                    InputChip(
+                      label: Text(name),
+                      deleteButtonTooltipMessage: _t(
+                        'Убрать исполнителя $name',
+                        'Remove artist $name',
+                      ),
+                      onDeleted: () => setState(() => _artists.remove(name)),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 12),
+          ],
+          TextField(
+            controller: _artist,
+            onSubmitted: _addArtist,
+            decoration: InputDecoration(
+              labelText: _t('Добавить исполнителя', 'Add artist'),
+              helperText: _t(
+                'Одно имя за раз. Enter или кнопка + добавляет в список.',
+                'One name at a time. Enter or + adds it to the list.',
+              ),
+              helperMaxLines: 2,
+              suffixIcon: IconButton(
+                tooltip: _t('Добавить исполнителя', 'Add artist'),
+                onPressed: () => _addArtist(_artist.text),
+                icon: const Icon(Icons.add),
+              ),
+            ),
+          ),
+          if (widget.artists.isNotEmpty) ...[
+            const SizedBox(height: 12),
+            DesktopSelect<String>(
+              value: null,
+              hint: _t('Сохранённые исполнители', 'Saved artists'),
+              items: {for (final a in widget.artists) a: a},
+              onChanged: _addArtist,
+            ),
+          ],
+        ],
       ),
     ),
     actions: [

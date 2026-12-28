@@ -263,6 +263,17 @@ void main() {
     expect(worker.renders, 1);
     final track = repository.library.tracks.single;
     expect(track.sourceID, 'vk:1_2');
+    expect(
+      worker.calls.single,
+      containsAllInOrder([
+        '-protocol_whitelist',
+        'https,tls,tcp,crypto,httpproxy',
+        '-http_proxy',
+        'http://127.0.0.1:32123',
+        '-tls_verify',
+        '1',
+      ]),
+    );
     expect(repository.library.playlists, hasLength(2));
     for (final playlist in repository.library.playlists) {
       expect(playlist.trackIDs, [track.id]);
@@ -309,6 +320,24 @@ void main() {
       expect(worker.renders, 1);
     },
   );
+
+  test('Потеря маршрута при скачивании останавливает плейлист VK', () async {
+    final worker = FakeProcess()..failAt = 1;
+    final vk = FakeVkSession(root)
+      ..offline = true
+      ..extraTracks.add({'ownerID': '1', 'id': '3', 'duration': 11});
+    final importer = ImportCubit(
+      music,
+      vk,
+      toolFinder: (name) async => name,
+      workerFactory: () => worker,
+    );
+    addTearDown(importer.close);
+    await importer.remote(ImportProvider.vk, 'https://vk.ru/music');
+    expect(worker.renders, 1);
+    expect(importer.state.error, contains('прямое подключение'));
+    expect(repository.library.tracks, isEmpty);
+  });
 
   test('Изменение лимита VK дополняет «Мою музыку» без дублей', () async {
     final worker = FakeProcess();
