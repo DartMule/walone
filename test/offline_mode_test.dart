@@ -169,7 +169,11 @@ void main() {
       ]) {
         repository.online.loader = (_, _, _) => Future.error(error);
         await music.play(trackID: tracks[0].id, playlistID: id);
-        await pumpEventQueue();
+        // Поиск записи читает диск: ждём его конца, а не числа шагов.
+        while (music.state.loading) {
+          await Future<void>.delayed(const Duration(milliseconds: 5));
+        }
+        expect(music.state.error, isNotNull);
         expect(music.networkLost.value, lost);
       }
       await music.setOffline(true);
