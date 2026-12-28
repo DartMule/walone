@@ -17,6 +17,7 @@ def stage_sources(stage):
     paths = subprocess.check_output([
         "git", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
         "--", ".fvmrc", ".metadata", "pubspec.yaml", "pubspec.lock", "ios", "lib", "assets",
+        "native/vk_route.cpp", "native/vk_route.h",
     ], cwd=ROOT).decode().split("\0")
     for path in filter(None, paths):
         source = ROOT / path

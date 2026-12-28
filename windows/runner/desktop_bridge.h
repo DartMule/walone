@@ -31,6 +31,7 @@ class DesktopBridge {
   flutter::EncodableMap Status();
   std::wstring StartupCommand();
   void SetLaunchAtLogin(bool enabled);
+  std::wstring previous_webview_args_;
   HWND window_;
   std::function<void()> quit_;
   std::unique_ptr<flutter::MethodChannel<flutter::EncodableValue>> channel_;
