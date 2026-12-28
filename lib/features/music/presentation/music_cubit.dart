@@ -554,6 +554,10 @@ class MusicCubit extends Cubit<MusicState> {
     var done = false;
     await _run(() async {
       if (_importing) throw StateError('Дождитесь окончания импорта');
+      // Готовый файл прежней записи затёр бы выбранную.
+      if (_saves.containsKey(id)) {
+        throw StateError('Дождитесь окончания загрузки');
+      }
       final library = repository.library;
       final old = library.track(id);
       if (old == null || !old.online) {
@@ -907,7 +911,14 @@ class MusicCubit extends Cubit<MusicState> {
 
   /// Скачивает онлайн-трек: дальше он играет из файла и не вытесняется.
   /// Своя загрузка вместо `online.fetch`: ту отменяет переключение треков.
-  Future<void> downloadOnline(MusicTrack track) async {
+  /// Повторный вызов ждёт ту же загрузку.
+  Future<void> downloadOnline(MusicTrack track) =>
+      _saves[track.id] ??= _download(track).whenComplete(() {
+        _saves.remove(track.id);
+      });
+  final _saves = <String, Future<void>>{};
+
+  Future<void> _download(MusicTrack track) async {
     final folder = await Directory.systemTemp.createTemp('walone-download-');
     try {
       final file = File(p.join(folder.path, track.filename));

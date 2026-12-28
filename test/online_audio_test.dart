@@ -1085,6 +1085,25 @@ void main() {
     await importer.close();
   });
 
+  test('Скачивание не повторяется и не затирает выбранную запись', () async {
+    final track = online('a');
+    final gate = Completer<void>();
+    var loads = 0;
+    repository.online.loader = (_, target, _) async {
+      loads++;
+      await gate.future;
+      await target.writeAsString('10');
+    };
+    await music.accept([track], playlistID: allMusicID);
+    final first = music.downloadOnline(track);
+    final second = music.downloadOnline(track);
+    expect(await music.replaceOnline(track.id, online('b')), isFalse);
+    gate.complete();
+    await Future.wait([first, second]);
+    expect(loads, 1);
+    expect(repository.library.tracks.single.online, isFalse);
+  });
+
   test('Скачанный во время поиска трек начинает играть из файла', () async {
     final track = online('a');
     final gate = Completer<void>();

@@ -1159,6 +1159,8 @@ class MusicTrackTile extends StatelessWidget {
               onSelected: (action) async {
                 switch (action) {
                   case 'playlists':
+                    // Строка исчезает, если снять отметку открытого плейлиста.
+                    final host = Navigator.of(context).context;
                     final create = await showDialog<bool>(
                       context: context,
                       builder: (context) => WaloneDialog(
@@ -1181,9 +1183,9 @@ class MusicTrackTile extends StatelessWidget {
                         ],
                       ),
                     );
-                    if (create != true || !context.mounted) return;
+                    if (create != true || !host.mounted) return;
                     final name = await showDialog<String>(
-                      context: context,
+                      context: host,
                       builder: (_) => const NameDialog(title: 'Новый плейлист'),
                     );
                     if (name != null) {
