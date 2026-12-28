@@ -11,11 +11,11 @@ void main() {
   late List<Uri> asked;
   late void Function(HttpRequest request) answer;
 
-  MusicTrack song({double duration = 100}) => MusicTrack.online(
+  MusicTrack song({String title = 'Song'}) => MusicTrack.online(
     key: 'itunes:1',
-    title: 'Song',
+    title: title,
     artists: ['Author'],
-    duration: duration,
+    duration: 100,
   );
   void json(HttpRequest request, Object? body, [int status = 200]) =>
       request.response
@@ -51,6 +51,10 @@ void main() {
     expect(TrackLyrics.current(lines, 0), -1);
     expect(TrackLyrics.current(lines, 11), 1);
     expect(TrackLyrics.current(lines, 90), 3);
+    final moved = TrackLyrics.parse(
+      '[offset:+500]\n[00:00.20] A\n[00:02.00] B',
+    );
+    expect(moved.map((l) => l.at), [0, 1.5]);
     final plain = TrackLyrics.parse('One\n\nTwo\n\n');
     expect(plain.map((l) => l.text), ['One', '', 'Two']);
     expect(TrackLyrics.current(plain, 50), -1);
@@ -64,6 +68,17 @@ void main() {
     answer = (r) => json(r, null, 500);
     expect((await source().request(track)).single.at, 1);
     expect(asked, hasLength(1));
+  });
+
+  test('После исправления названия текст ищется заново', () async {
+    answer = (r) =>
+        json(r, {'plainLyrics': r.uri.queryParameters['track_name']});
+    final lyrics = source();
+    final track = song(title: 'Wrong');
+    expect((await lyrics.request(track)).single.text, 'wrong');
+    final fixed = track.copyWith(title: 'Right');
+    expect(fixed.id, track.id);
+    expect((await lyrics.request(fixed)).single.text, 'right');
   });
 
   test('У другой версии песни берутся слова без разметки', () async {

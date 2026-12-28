@@ -63,13 +63,15 @@ void main() {
       track = await music.repository.prepareFile(file.path);
       await music.accept([track], playlistID: allMusicID);
       await Directory('${root.path}/LyricsCache').create();
-      await File('${root.path}/LyricsCache/${track.id}.lrc').writeAsString(
-        [
-          for (var i = 0; i < 20; i++)
-            '[00:${'${i * 3}'.padLeft(2, '0')}.00] Строка $i подлиннее, чтобы '
-                'переносилась',
-        ].join('\n'),
-      );
+      await music.repository.lyrics
+          .file(track)
+          .writeAsString(
+            [
+              for (var i = 0; i < 20; i++)
+                '[00:${'${i * 3}'.padLeft(2, '0')}.00] Строка $i подлиннее, чтобы '
+                    'переносилась',
+            ].join('\n'),
+          );
       await music.play(trackID: track.id, playlistID: allMusicID);
     });
     addTearDown(() async {

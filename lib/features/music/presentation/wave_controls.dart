@@ -105,7 +105,15 @@ class WaveCard extends StatelessWidget {
                   SizedBox(
                     height: 48,
                     width: double.infinity,
-                    child: _WaveLines(music: music, running: active),
+                    child: RepaintBoundary(
+                      child: Looping(
+                        duration: const Duration(seconds: 14),
+                        running: active,
+                        builder: (_, phase) => CustomPaint(
+                          painter: _WavePainter(phase, music.visualization),
+                        ),
+                      ),
+                    ),
                   ),
                 ],
               );
@@ -136,56 +144,6 @@ class WaveCard extends StatelessWidget {
 }
 
 /// Линии волны: в тишине замирают, под музыку плывут и растут с громкостью.
-class _WaveLines extends StatefulWidget {
-  const _WaveLines({required this.music, required this.running});
-  final MusicCubit music;
-  final bool running;
-
-  @override
-  State<_WaveLines> createState() => _WaveLinesState();
-}
-
-class _WaveLinesState extends State<_WaveLines>
-    with SingleTickerProviderStateMixin {
-  late final _phase = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 14),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    _sync();
-  }
-
-  @override
-  void didUpdateWidget(_WaveLines old) {
-    super.didUpdateWidget(old);
-    _sync();
-  }
-
-  void _sync() {
-    if (!widget.running || MediaQuery.disableAnimationsOf(context)) {
-      _phase.stop();
-    } else if (!_phase.isAnimating) {
-      _phase.repeat();
-    }
-  }
-
-  @override
-  void dispose() {
-    _phase.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => RepaintBoundary(
-    child: CustomPaint(
-      painter: _WavePainter(_phase, widget.music.visualization),
-    ),
-  );
-}
-
 class _WavePainter extends CustomPainter {
   _WavePainter(this.phase, this.bars) : super(repaint: phase);
   final Animation<double> phase;

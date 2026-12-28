@@ -1215,6 +1215,8 @@ class MusicTrackTile extends StatelessWidget {
               onSelected: (action) async {
                 switch (action) {
                   case 'playlists':
+                    // Строка исчезает, если снять отметку открытого плейлиста.
+                    final host = Navigator.of(context).context;
                     final create = await showDialog<bool>(
                       context: context,
                       builder: (context) => WaloneDialog(
@@ -1237,9 +1239,9 @@ class MusicTrackTile extends StatelessWidget {
                         ],
                       ),
                     );
-                    if (create != true || !context.mounted) return;
+                    if (create != true || !host.mounted) return;
                     final name = await showDialog<String>(
-                      context: context,
+                      context: host,
                       builder: (_) => const NameDialog(title: 'Новый плейлист'),
                     );
                     if (name != null) {
@@ -1382,13 +1384,7 @@ class _MusicControls extends StatelessWidget {
         MusicRepeat.track => 'Повтор трека',
       },
       isSelected: library.repeatMode != MusicRepeat.off,
-      onPressed: () => cubit.configure(
-        repeatMode: switch (library.repeatMode) {
-          MusicRepeat.off => MusicRepeat.playlist,
-          MusicRepeat.playlist => MusicRepeat.track,
-          MusicRepeat.track => MusicRepeat.off,
-        },
-      ),
+      onPressed: () => cubit.configure(repeatMode: library.repeatMode.next),
       icon: Icon(
         library.repeatMode == MusicRepeat.track
             ? Icons.repeat_one_rounded
