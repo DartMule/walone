@@ -284,22 +284,24 @@ class MusicWave {
       ..sort((a, b) => scores[b]!.compareTo(scores[a]!));
   }
 
-  /// После каждых двух новых песен идёт своя, если она не повторяет
-  /// исполнителя соседних. Без новых волна играет одни свои.
+  /// После двух новых песен идёт своя. Если рядом тот же исполнитель, она
+  /// ждёт следующей песни. Без новых волна играет одни свои.
   static List<MusicTrack> blend(List<MusicTrack> fresh, List<MusicTrack> own) {
     if (fresh.isEmpty) return own.take(_batch).toList();
     final rest = own.toList();
     final result = <MusicTrack>[];
+    var since = 0;
     for (final (i, track) in fresh.indexed) {
       result.add(track);
-      if (i.isEven) continue;
+      if (++since < 2) continue;
       final near = {
-        for (final other in result.skip(max(0, result.length - 3)))
-          _artist(other),
+        for (final other in result.skip(result.length - 2)) _artist(other),
         if (i + 1 < fresh.length) _artist(fresh[i + 1]),
       };
       final index = rest.indexWhere((t) => !near.contains(_artist(t)));
-      if (index >= 0) result.add(rest.removeAt(index));
+      if (index < 0) continue;
+      result.add(rest.removeAt(index));
+      since = 0;
     }
     return result;
   }

@@ -150,6 +150,11 @@ void main() {
       // Тот же исполнитель рядом с собой не встаёт.
       final same = song('ещё', artist: 'Автор 3');
       expect(MusicWave.blend(fresh, [same]), fresh);
+      // Занятое место не пропадает: песня встаёт, как только сможет.
+      expect(
+        MusicWave.blend([...fresh, song('4'), song('5')], [same]).indexOf(same),
+        5,
+      );
     });
 
     test('Исполнитель не повторяется подряд, пропуски его отодвигают', () {
