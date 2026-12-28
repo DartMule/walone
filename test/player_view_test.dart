@@ -29,6 +29,15 @@ void main() {
     }
   }
 
+  /// Запись в базу на загруженной машине идёт дольше любой заданной паузы.
+  Future<void> until(WidgetTester tester, bool Function() done) async {
+    for (var i = 0; i < 100 && !done(); i++) {
+      await settle(tester);
+    }
+    expect(done(), isTrue);
+    await settle(tester);
+  }
+
   Future<void> tap(WidgetTester tester, Finder target) async {
     // Запись в базу идёт в реальном времени, поэтому и нажатие тоже.
     await tester.runAsync(() => tester.tap(target));
@@ -113,10 +122,15 @@ void main() {
     await start(tester);
     final opened = music.state.library.selectedID;
     await tap(tester, find.byTooltip('В любимые'));
+    await until(
+      tester,
+      () => music.state.library.liked?.trackIDs.isNotEmpty ?? false,
+    );
     expect(music.state.library.liked?.name, 'Любимые треки');
     expect(music.state.library.liked?.trackIDs, [track.id]);
     expect(music.state.library.selectedID, opened);
     await tap(tester, find.byTooltip('Убрать из любимых'));
+    await until(tester, () => music.state.library.liked!.trackIDs.isEmpty);
     expect(music.state.library.liked?.trackIDs, isEmpty);
     expect(music.state.library.tracks, hasLength(1));
   });
