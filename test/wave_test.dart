@@ -325,6 +325,26 @@ void main() {
       expect(music.state.playing, isTrue);
     });
 
+    test('Медленное радио не задерживает волну', () async {
+      await music.accept([
+        for (var i = 0; i < 4; i++)
+          MusicTrack.online(
+            key: 'spotify:$i',
+            title: 'Своя $i',
+            artists: ['Я'],
+            duration: 100,
+          ),
+      ], playlistID: allMusicID);
+      final slow = Completer<List<MusicTrack>>();
+      music.wave
+        ..patience = const Duration(milliseconds: 20)
+        ..radio = (_) =>
+            asked++ < 2 ? Future.value([song('$asked')]) : slow.future;
+      await music.wave.start();
+      expect(library().wave, hasLength(2));
+      slow.complete([song('поздняя')]);
+    });
+
     test('Выбранный во время подбора трек важнее волны', () async {
       final answer = Completer<List<MusicTrack>>();
       music.wave.radio = (_) => answer.future;

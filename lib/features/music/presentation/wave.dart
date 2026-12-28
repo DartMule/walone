@@ -22,6 +22,9 @@ class MusicWave {
   WaveRadio radio = TrackSearch.radio;
   Random random = Random();
 
+  /// Сколько ждать остальные радио, когда ответили два.
+  Duration patience = const Duration(seconds: 3);
+
   final loading = ValueNotifier(false);
 
   /// Почему волна не началась, по-русски и по-английски.
@@ -193,17 +196,31 @@ class MusicWave {
     // Одно место всегда за случайным треком: иначе волна замкнётся на недавнем.
     final seeds = {...recent.take(_seeds - 1), ...others}.take(_seeds).toList();
     Object? failure;
-    final radios = await Future.wait([
-      for (final seed in seeds)
-        radio(seed).then<List<MusicTrack>?>(
-          (tracks) => tracks,
-          onError: (Object error) {
-            failure = error;
-            return null;
-          },
-        ),
-    ]);
-    final answered = radios.nonNulls.toList();
+    final radios = <List<MusicTrack>>[];
+    final ready = Completer<void>();
+    void finish() {
+      if (!ready.isCompleted) ready.complete();
+    }
+
+    // Двух ответов хватает для начала: медленные ждём недолго.
+    Timer? late;
+    unawaited(
+      Future.wait([
+        for (final seed in seeds)
+          radio(seed).then(
+            (tracks) {
+              radios.add(tracks);
+              if (radios.length == 2) late = Timer(patience, finish);
+            },
+            onError: (Object error) {
+              failure = error;
+            },
+          ),
+      ]).whenComplete(finish),
+    );
+    await ready.future;
+    late?.cancel();
+    final answered = radios.toList();
     if (answered.isEmpty && failure != null) throw failure!;
     final queued = {
       ..._heard,

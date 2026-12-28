@@ -85,6 +85,9 @@ abstract final class TrackSearch {
     return request;
   }
 
+  /// Через VPN ответ в сотни килобайт идёт и 20 секунд.
+  static const _radioLimit = Duration(seconds: 25);
+
   /// Радио YouTube Music: песни, похожие на [seed]. Пусто, если её там нет.
   static Future<List<MusicTrack>> radio(MusicTrack seed) async {
     final client = HttpClient()
@@ -97,9 +100,7 @@ abstract final class TrackSearch {
         'playlistId': 'RDAMVM$id',
         'isAudioOnly': true,
       });
-      return parseRadio(
-        await _read(request).timeout(const Duration(seconds: 12)),
-      );
+      return parseRadio(await _read(request).timeout(_radioLimit));
     } finally {
       client.close(force: true);
     }
@@ -118,7 +119,7 @@ abstract final class TrackSearch {
         'artists': seed.artists,
         'duration': seed.duration,
       }),
-    ).timeout(const Duration(seconds: 12));
+    ).timeout(_radioLimit);
     final artists = {for (final name in seed.artists) name.toLowerCase()};
     // Чужая песня увела бы волну в сторону.
     return found
