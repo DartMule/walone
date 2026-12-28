@@ -366,6 +366,43 @@ void main() {
     },
   );
 
+  test(
+    'Кнопки шторки перемешивают и повторяют, их вид меняется сразу',
+    () async {
+      List<String> icons() => [
+        for (final c in controls.playbackState.value.controls.skip(3))
+          c.androidIcon.split('/').last,
+      ];
+      expect(icons(), ['media_shuffle', 'media_repeat']);
+      await controls.customAction('shuffle');
+      expect(session.music.state.library.shuffle, isTrue);
+      expect(icons(), ['media_shuffle_on', 'media_repeat']);
+      for (final (mode, icon) in [
+        (MusicRepeat.playlist, 'media_repeat_on'),
+        (MusicRepeat.track, 'media_repeat_one'),
+        (MusicRepeat.off, 'media_repeat'),
+      ]) {
+        await controls.customAction('repeat');
+        expect(session.music.state.library.repeatMode, mode);
+        expect(icons().last, icon);
+      }
+      // Значки ищутся по имени: опечатка видна только на телефоне.
+      for (final name in [
+        for (final kind in ['shuffle', 'repeat']) ...[kind, '${kind}_on'],
+        'repeat_one',
+        'like',
+        'liked',
+      ]) {
+        expect(
+          File('android/app/src/main/res/drawable/media_$name.xml')
+              .existsSync(),
+          isTrue,
+          reason: name,
+        );
+      }
+    },
+  );
+
   test('Системные команды перематывают трек и переключают очередь', () async {
     expect(controls.mediaItem.value?.duration, const Duration(minutes: 1));
     await controls.seek(const Duration(seconds: 11));
