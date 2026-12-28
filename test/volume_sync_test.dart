@@ -209,7 +209,7 @@ void main() {
         );
       }
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Звук').last);
+      await tester.tap(find.byTooltip('Громкость звуков'));
       await tester.pumpAndSettle();
       Finder sliders() => find.byWidgetPredicate(
         (widget) => widget is GainSlider && widget.label == label,

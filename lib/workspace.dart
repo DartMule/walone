@@ -29,7 +29,9 @@ import 'features/music/presentation/library_sync.dart';
 import 'features/music/presentation/music_dialogs.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_logo.dart';
+import 'features/music/domain/music.dart' show MusicLibrary;
 import 'features/music/presentation/music_page.dart';
+import 'features/music/presentation/playlist_shelf.dart' show PlaylistCover;
 import 'features/settings/presentation/settings_cubit.dart';
 import 'features/settings/presentation/settings_page.dart';
 import 'features/settings/data/windows_updates.dart';
@@ -362,6 +364,8 @@ class _WorkspacePageState extends State<WorkspacePage>
         timer: context.read<TimerCubit>(),
         music: context.read<MusicCubit>(),
         settings: _settings,
+        // Узкому списку рядом с широким меню не хватало места.
+        rail: !compact && constraints.maxWidth < 1100,
         player: compact
             ? CompactPlayer(
                 onExpand: togglePlayer,
@@ -497,7 +501,11 @@ class WorkspaceSidebar extends StatelessWidget {
     this.timer,
     this.music,
     this.settings,
+    this.rail = false,
   });
+
+  /// Только значки с подсказками.
+  final bool rail;
   final SettingsCubit? settings;
   final MusicCubit? music;
   final TimerCubit? timer;
@@ -505,8 +513,98 @@ class WorkspaceSidebar extends StatelessWidget {
   final ValueChanged<int> onSelected;
   final Widget? player;
 
+  List<Widget> _updates(BuildContext context) => [
+    if (Platform.isWindows) const WindowsUpdateButton(),
+    if (Platform.isMacOS)
+      BlocBuilder<SettingsCubit, SettingsState>(
+        bloc: settings,
+        builder: (context, state) => state.updateVersion == null
+            ? const SizedBox.shrink()
+            : IconButton(
+                tooltip: state.updateReady
+                    ? 'Обновить и перезапустить'
+                    : 'Обновить до ${state.updateVersion}',
+                onPressed: () => settings!.command('checkForUpdates'),
+                color: Theme.of(context).colorScheme.onSurfaceVariant,
+                style: IconButton.styleFrom(
+                  shape: const CircleBorder(),
+                  minimumSize: const Size.square(36),
+                  padding: const EdgeInsets.all(8),
+                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                ),
+                iconSize: 18,
+                icon: const Icon(Icons.arrow_circle_up_rounded),
+              ),
+      ),
+  ];
+
+  Widget _rail(BuildContext context) {
+    final theme = Theme.of(context);
+    Widget destination(int index) => Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+      child: _SidebarDestination(
+        id: _destinations[index].id,
+        title: _destinations[index].title,
+        active: selected == _destinations[index].id,
+        onSelected: onSelected,
+        rail: true,
+      ),
+    );
+    return Container(
+      width: 64,
+      decoration: BoxDecoration(
+        border: Border(
+          right: BorderSide(
+            color: theme.colorScheme.outlineVariant,
+            width: 0.5,
+          ),
+        ),
+      ),
+      child: Column(
+        children: [
+          Padding(
+            padding: EdgeInsets.fromLTRB(
+              0,
+              12 + MediaQuery.paddingOf(context).top,
+              0,
+              12,
+            ),
+            child: music == null
+                ? const Icon(Icons.graphic_eq_rounded, size: 27)
+                : MusicLogo(music: music!),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              child: Column(
+                children: [
+                  destination(0),
+                  // Идущий таймер виден и в узком меню.
+                  if (timer != null && selected != 4)
+                    BlocSelector<TimerCubit, TimerState, String?>(
+                      bloc: timer,
+                      selector: (state) => state.current.running
+                          ? shortTimerTime(state.time)
+                          : null,
+                      builder: (context, time) => time == null
+                          ? const SizedBox.shrink()
+                          : Text(time, style: theme.textTheme.labelSmall),
+                    ),
+                  for (var i = 1; i < 5; i++) destination(i),
+                ],
+              ),
+            ),
+          ),
+          if (settings != null) ..._updates(context),
+          destination(5),
+          const SizedBox(height: 8),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    if (rail) return _rail(context);
     final theme = Theme.of(context);
     final tileHeight = (MediaQuery.textScalerOf(context).scale(14) * 1.5 + 16)
         .clamp(48.0, double.infinity);
@@ -527,30 +625,7 @@ class WorkspaceSidebar extends StatelessWidget {
               ? Row(
                   children: [
                     Expanded(child: tile),
-                    if (Platform.isWindows) const WindowsUpdateButton(),
-                    if (Platform.isMacOS)
-                      BlocBuilder<SettingsCubit, SettingsState>(
-                        bloc: settings,
-                        builder: (context, state) => state.updateVersion == null
-                            ? const SizedBox.shrink()
-                            : IconButton(
-                                tooltip: state.updateReady
-                                    ? 'Обновить и перезапустить'
-                                    : 'Обновить до ${state.updateVersion}',
-                                onPressed: () =>
-                                    settings!.command('checkForUpdates'),
-                                color: theme.colorScheme.onSurfaceVariant,
-                                style: IconButton.styleFrom(
-                                  shape: const CircleBorder(),
-                                  minimumSize: const Size.square(36),
-                                  padding: const EdgeInsets.all(8),
-                                  tapTargetSize:
-                                      MaterialTapTargetSize.shrinkWrap,
-                                ),
-                                iconSize: 18,
-                                icon: const Icon(Icons.arrow_circle_up_rounded),
-                              ),
-                      ),
+                    ..._updates(context),
                   ],
                 )
               : tile,
@@ -671,7 +746,13 @@ class WorkspaceSidebar extends StatelessWidget {
                                   child: Align(
                                     alignment: Alignment.bottomCenter,
                                     child: player == null
-                                        ? const SizedBox.shrink()
+                                        ? music == null
+                                              ? const SizedBox.shrink()
+                                              : _SidebarPlaylists(
+                                                  music: music!,
+                                                  active: selected == 1,
+                                                  onOpen: () => onSelected(1),
+                                                )
                                         : Padding(
                                             padding: const EdgeInsets.all(10),
                                             child: FrostedPanel(
@@ -726,8 +807,10 @@ class _SidebarDestination extends StatefulWidget {
     required this.active,
     required this.onSelected,
     required this.title,
+    this.rail = false,
   });
 
+  final bool rail;
   final int id;
   final bool active;
   final String title;
@@ -769,6 +852,34 @@ class _SidebarDestinationState extends State<_SidebarDestination>
   @override
   Widget build(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
+    void open() {
+      _animate();
+      widget.onSelected(widget.id);
+    }
+
+    final icon = AnimatedBuilder(
+      animation: _motion,
+      builder: (context, child) => CustomPaint(
+        size: const Size.square(22),
+        painter: SidebarIconPainter(
+          destination: widget.id,
+          progress: _motion.value,
+          color: widget.active ? colors.primary : colors.onSurfaceVariant,
+        ),
+      ),
+    );
+    if (widget.rail) {
+      return IconButton(
+        tooltip: widget.title,
+        isSelected: widget.active,
+        style: IconButton.styleFrom(
+          fixedSize: const Size.square(48),
+          backgroundColor: widget.active ? colors.primaryContainer : null,
+        ),
+        onPressed: open,
+        icon: icon,
+      );
+    }
     return ListTile(
       selected: widget.active,
       selectedTileColor: Colors.transparent,
@@ -787,23 +898,85 @@ class _SidebarDestinationState extends State<_SidebarDestination>
           fontWeight: widget.active ? FontWeight.w600 : FontWeight.w400,
         ),
       ),
-      onTap: () {
-        _animate();
-        widget.onSelected(widget.id);
-      },
-      leading: AnimatedBuilder(
-        animation: _motion,
-        builder: (context, child) => CustomPaint(
-          size: const Size.square(22),
-          painter: SidebarIconPainter(
-            destination: widget.id,
-            progress: _motion.value,
-            color: widget.active ? colors.primary : colors.onSurfaceVariant,
-          ),
-        ),
-      ),
+      onTap: open,
+      leading: icon,
     );
   }
+}
+
+/// Плейлисты под разделами: открываются одним нажатием.
+class _SidebarPlaylists extends StatelessWidget {
+  const _SidebarPlaylists({
+    required this.music,
+    required this.active,
+    required this.onOpen,
+  });
+  final MusicCubit music;
+  final bool active;
+  final VoidCallback onOpen;
+
+  @override
+  Widget build(
+    BuildContext context,
+  ) => BlocSelector<MusicCubit, MusicState, MusicLibrary>(
+    bloc: music,
+    selector: (state) => state.library,
+    builder: (context, library) {
+      if (library.playlists.isEmpty) return const SizedBox.shrink();
+      final theme = Theme.of(context);
+      final byID = {for (final t in library.tracks) t.id: t};
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(22, 10, 16, 4),
+            child: Text('Плейлисты', style: theme.textTheme.labelMedium),
+          ),
+          Expanded(
+            child: ListView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              itemExtent: 44,
+              itemCount: library.playlists.length,
+              itemBuilder: (context, i) {
+                final playlist = library.playlists[i];
+                return Material(
+                  type: MaterialType.transparency,
+                  child: ListTile(
+                    dense: true,
+                    visualDensity: VisualDensity.compact,
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 8),
+                    horizontalTitleGap: 10,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(
+                        WaloneDesign.controlRadius,
+                      ),
+                    ),
+                    selected: active && library.selectedID == playlist.id,
+                    selectedTileColor: theme.colorScheme.primaryContainer,
+                    leading: PlaylistCover(
+                      covers: music.repository.covers,
+                      tracks: playlist.trackIDs.map((id) => byID[id]).nonNulls,
+                      size: 28,
+                    ),
+                    title: Text(
+                      playlist.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                    onTap: () {
+                      music.select(playlist.id);
+                      onOpen();
+                    },
+                  ),
+                );
+              },
+            ),
+          ),
+        ],
+      );
+    },
+  );
 }
 
 class _SidebarBrand extends StatelessWidget {
@@ -1124,34 +1297,14 @@ class _SoundButton extends StatelessWidget {
             ? state.mix
             : null,
         builder: (context, mix) {
-          final scheme = Theme.of(context).colorScheme;
           return Tooltip(
             message: 'Громкость звуков',
-            child: TextButton(
+            child: IconButton(
               onPressed: onPressed,
-              style: TextButton.styleFrom(
-                backgroundColor: open
-                    ? scheme.primaryContainer
-                    : scheme.surfaceContainerHigh,
-                foregroundColor: scheme.onSurface,
-                minimumSize: const Size(0, 44),
-                padding: EdgeInsets.fromLTRB(mix == null ? 12 : 6, 0, 12, 0),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
-                ),
-              ),
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (mix != null) ...[
-                    MixCover(mix: mix, size: 32),
-                    const SizedBox(width: 8),
-                  ],
-                  const Text('Звук'),
-                  const SizedBox(width: 8),
-                  const Icon(Icons.tune_rounded, size: 18),
-                ],
-              ),
+              isSelected: open,
+              icon: mix == null
+                  ? const Icon(Icons.tune_rounded)
+                  : MixCover(mix: mix, size: 28),
             ),
           );
         },

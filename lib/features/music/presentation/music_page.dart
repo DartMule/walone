@@ -17,6 +17,7 @@ import 'music_cubit.dart';
 import 'music_dialogs.dart';
 import 'now_playing.dart';
 import 'online_results.dart';
+import 'player_view.dart' show LikeButton;
 import 'track_cover.dart';
 import 'wave.dart';
 import 'wave_controls.dart';
@@ -856,8 +857,10 @@ class MusicPageState extends State<MusicPage> {
                 children: [
                   tabs,
                   if (_shelf == null && opened == _Tab.tracks) ...[
-                    Text(_summary(all), style: muted),
                     if (all.isNotEmpty) listen,
+                    // В узком окне подпись заняла бы отдельную строку.
+                    if (MediaQuery.sizeOf(context).width >= 640)
+                      Text(_summary(all), style: muted),
                   ],
                 ],
               ),
@@ -1327,8 +1330,15 @@ class MusicTrackTile extends StatelessWidget {
 
 /// Кнопки управления, общие для панели и плеера на всё окно.
 class _MusicControls extends StatelessWidget {
-  const _MusicControls({required this.state, this.compact = false});
+  const _MusicControls({
+    required this.state,
+    this.compact = false,
+    this.brief = false,
+  });
   final MusicState state;
+
+  /// Без порядка и повтора: в узком окне они есть в большом плеере.
+  final bool brief;
   final bool compact;
 
   @override
@@ -1387,7 +1397,7 @@ class _MusicControls extends StatelessWidget {
     );
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: [shuffle, previous, play, next, repeat],
+      children: [if (!brief) shuffle, previous, play, next, if (!brief) repeat],
     );
   }
 }
@@ -1562,9 +1572,39 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         ],
       );
-      final end = Row(
+      // У песни волны своё сердечко стоит на месте «Перемешать».
+      final like = track == null || MusicWave.playing(library)
+          ? null
+          : LikeButton(library: library, track: track);
+      Widget end({required bool volume, required bool queue}) => Row(
         mainAxisSize: MainAxisSize.min,
-        children: [?trailing, const SleepTimerButton(russian: true)],
+        children: [
+          if (queue)
+            IconButton(
+              tooltip: 'Очередь',
+              onPressed: track == null
+                  ? null
+                  : () => NowPlaying.open(context, queue: true),
+              icon: const Icon(Icons.queue_music_rounded),
+            ),
+          ?trailing,
+          const SleepTimerButton(russian: true),
+          if (volume) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.volume_up_rounded, size: 18),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 104,
+              child: GainSlider(
+                value: library.volume,
+                label: 'Громкость музыки',
+                compact: true,
+                showValue: false,
+                onChanged: (value) => cubit.configure(volume: value),
+              ),
+            ),
+          ],
+        ],
       );
       return Material(
         color: scheme.surface,
@@ -1581,39 +1621,60 @@ class MusicPlayerBar extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    SizedBox(width: 250, child: name),
-                    const SizedBox(width: 24),
+                    SizedBox(
+                      width: box.maxWidth >= 1200 ? 250 : 200,
+                      child: name,
+                    ),
+                    ?like,
+                    const SizedBox(width: 16),
                     controls,
                     const SizedBox(width: 16),
                     Expanded(child: _MusicSeek(track: track)),
-                    const SizedBox(width: 24),
-                    end,
+                    const SizedBox(width: 16),
+                    end(volume: box.maxWidth >= 1100, queue: true),
                   ],
                 ),
               );
             }
-            // Узкое окно: перемотка уходит во вторую строку.
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
+            // Узкое окно: перемотка тонкой линией над единственной строкой.
+            final roomy = box.maxWidth >= 640;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 16,
+                  child: _MusicPosition(
+                    builder: (context, position) => GainSlider(
+                      value: track == null ? 0 : position,
+                      max: track?.duration ?? 1,
+                      label: 'Позиция',
+                      live: false,
+                      compact: true,
+                      showValue: false,
+                      onChanged: track == null || track.duration <= 0
+                          ? null
+                          : cubit.seek,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  child: Row(
                     children: [
                       Expanded(child: name),
+                      if (roomy) ?like,
                       const SizedBox(width: 8),
-                      controls,
+                      if (roomy)
+                        controls
+                      else
+                        _MusicControls(state: state, brief: true),
+                      const SizedBox(width: 8),
+                      end(volume: false, queue: roomy),
                     ],
                   ),
-                  Row(
-                    children: [
-                      Expanded(child: _MusicSeek(track: track)),
-                      const SizedBox(width: 8),
-                      end,
-                    ],
-                  ),
-                ],
-              ),
+                ),
+              ],
             );
           },
         ),
