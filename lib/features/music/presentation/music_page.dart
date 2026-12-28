@@ -1319,13 +1319,7 @@ class _MusicControls extends StatelessWidget {
         MusicRepeat.track => 'Повтор трека',
       },
       isSelected: library.repeatMode != MusicRepeat.off,
-      onPressed: () => cubit.configure(
-        repeatMode: switch (library.repeatMode) {
-          MusicRepeat.off => MusicRepeat.playlist,
-          MusicRepeat.playlist => MusicRepeat.track,
-          MusicRepeat.track => MusicRepeat.off,
-        },
-      ),
+      onPressed: () => cubit.configure(repeatMode: library.repeatMode.next),
       icon: Icon(
         library.repeatMode == MusicRepeat.track
             ? Icons.repeat_one_rounded
