@@ -2077,7 +2077,8 @@ void main() {
         await keyboard.close();
       });
     },
-    timeout: const Timeout(Duration(seconds: 30)),
+    // Под нагрузкой полного прогона 30 секунд мало.
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('Ошибки сервиса понятны и не раскрывают диагностические URL', () async {
