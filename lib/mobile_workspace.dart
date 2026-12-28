@@ -12,6 +12,7 @@ import 'package:flutter/services.dart'
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
+import 'core/appearance.dart' show WaloneGlassHost;
 import 'core/design_system.dart';
 import 'features/atmosphere/domain/atmosphere.dart';
 import 'features/atmosphere/presentation/atmosphere_cubit.dart';
@@ -35,7 +36,11 @@ import 'features/music/presentation/playlist_shelf.dart';
 import 'features/music/presentation/track_cover.dart';
 import 'features/music/presentation/wave_controls.dart';
 import 'features/statistics/domain/activity.dart';
+import 'features/settings/presentation/settings_page.dart'
+    show AppearanceSettings;
 import 'features/statistics/presentation/statistics_cubit.dart';
+import 'features/statistics/presentation/statistics_page.dart'
+    show PeriodPicker, PeriodStatistics, TopPlaylists, WeekBars;
 import 'features/timer/presentation/android_timer_controls.dart';
 import 'features/timer/presentation/sleep_timer_button.dart';
 import 'features/timer/presentation/sleep_timer_cubit.dart';
@@ -230,6 +235,8 @@ class _Header extends StatelessWidget {
 void _openMenu(BuildContext context) {
   final access = context.read<ProfileAccess?>();
   final favorites = context.read<PlaybackSession?>() != null;
+  final sources = context.read<MobileSources?>();
+  final themed = WaloneGlassHost.maybeOf(context) != null;
   showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
@@ -246,6 +253,25 @@ void _openMenu(BuildContext context) {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
+              if (themed)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.palette_outlined),
+                  title: Text(context.text('Вид', 'Appearance')),
+                  subtitle: Text(
+                    context.text('Тема и цвет', 'Theme and accent colour'),
+                  ),
+                  onTap: go(() => _openAppearance(context)),
+                ),
+              if (sources != null)
+                ListTile(
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.library_music_outlined),
+                  title: Text(
+                    context.text('Источники музыки', 'Music sources'),
+                  ),
+                  onTap: go(() => _openSources(context, sources)),
+                ),
               if (access != null) ...[
                 ListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1138,6 +1164,23 @@ class _LibraryState extends State<_Library> {
     );
   }
 }
+
+void _openAppearance(BuildContext context) => Navigator.push<void>(
+  context,
+  MaterialPageRoute(
+    builder: (context) => Scaffold(
+      appBar: AppBar(title: Text(context.text('Вид', 'Appearance'))),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.all(12),
+          children: [
+            AppearanceSettings(russian: context.russian, depth: false),
+          ],
+        ),
+      ),
+    ),
+  ),
+);
 
 void _openSources(
   BuildContext context,

@@ -19,14 +19,12 @@ import 'workspace.dart';
 
 Future<void> main(List<String> arguments) async {
   WidgetsFlutterBinding.ensureInitialized();
-  if (Platform.isIOS || Platform.isAndroid) {
-    runApp(const WaloneApp(mobile: true));
-    return;
-  }
-  if (runWebViewTitleBarWidget(arguments)) return;
+  final mobile = Platform.isIOS || Platform.isAndroid;
+  if (!mobile && runWebViewTitleBarWidget(arguments)) return;
   final directory = await JsonStore.applicationDirectory();
   runApp(
     WaloneApp(
+      mobile: mobile,
       appearanceStore: JsonStore(File('${directory.path}/appearance.json')),
     ),
   );
@@ -74,8 +72,19 @@ class _WaloneAppState extends State<WaloneApp> {
         debugShowCheckedModeBanner: false,
         localizationsDelegates: GlobalMaterialLocalizations.delegates,
         supportedLocales: const [Locale('en'), Locale('ru')],
-        theme: WaloneDesign.theme(Brightness.light),
-        darkTheme: WaloneDesign.theme(Brightness.dark),
+        builder: (context, child) => WaloneGlassHost(
+          flat: true,
+          store: widget.appearanceStore,
+          onThemeModeChanged: _setThemeMode,
+          onAccentColorChanged: _setAccentColor,
+          child: child!,
+        ),
+        theme: WaloneDesign.theme(Brightness.light, accentColor: _accentColor),
+        darkTheme: WaloneDesign.theme(
+          Brightness.dark,
+          accentColor: _accentColor,
+        ),
+        themeMode: _themeMode,
         home: const WorkspaceHost(mobile: true),
       );
     }

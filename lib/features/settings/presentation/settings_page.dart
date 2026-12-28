@@ -28,8 +28,14 @@ class _SettingsPageState extends State<SettingsPage> {
       0;
   static const _storageKey = 'settings-section';
 
+  /// В узком окне: открыт раздел, а не список.
+  bool _inside = false;
+
   void _open(int section) {
-    setState(() => _section = section);
+    setState(() {
+      _section = section;
+      _inside = true;
+    });
     PageStorage.maybeOf(context)
         ?.writeState(context, section, identifier: _storageKey);
   }
@@ -48,20 +54,19 @@ class _SettingsPageState extends State<SettingsPage> {
         final sections = <(String, List<Widget>)>[
           ('Вид', const [AppearanceSettings()]),
           (
-            'Откуда брать звук',
-            const [OnlineSourcesSettings(), MusicStorageSettings()],
-          ),
-          if (context.read<SpotifySync?>() != null)
-            (
-              'Аккаунты',
-              const [
+            'Источники музыки',
+            [
+              if (context.read<SpotifySync?>() != null) ...const [
                 LibrarySyncSettings<SpotifySync>(),
                 LibrarySyncSettings<VkSync>(),
               ],
-            ),
+              const OnlineSourcesSettings(),
+              const MusicStorageSettings(),
+            ],
+          ),
           if (access != null)
             (
-              'Устройства',
+              'Мои устройства',
               [
                 SectionCard(
                   child: ListTile(
@@ -83,7 +88,7 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             ),
           (
-            'Запуск и трей',
+            'Запуск и фон',
             [
               SectionCard(
                 child: Column(
@@ -235,24 +240,56 @@ class _SettingsPageState extends State<SettingsPage> {
         ];
         return LayoutBuilder(
           builder: (context, box) {
-            // В узком окне всё подряд: списку разделов нет места.
+            final current = _section.clamp(0, sections.length - 1);
+            // В узком окне сначала список, потом сам раздел.
             if (box.maxWidth < 720) {
               return ListView(
-                key: const PageStorageKey('settings-all'),
+                key: PageStorageKey(
+                  _inside ? 'settings-$current' : 'settings-list',
+                ),
                 padding: padding,
-                children: [
-                  ?error,
-                  for (final (title, items) in sections) ...[
-                    Padding(
-                      padding: const EdgeInsets.only(top: 8, bottom: 12),
-                      child: Text(title, style: theme.textTheme.titleLarge),
-                    ),
-                    ...cards(items),
-                  ],
-                ],
+                children: _inside
+                    ? [
+                        Row(
+                          children: [
+                            IconButton(
+                              tooltip: 'Все настройки',
+                              onPressed: () => setState(() => _inside = false),
+                              icon: const Icon(Icons.arrow_back_rounded),
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Text(
+                                sections[current].$1,
+                                style: theme.textTheme.titleLarge,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 12),
+                        ?error,
+                        ...cards(sections[current].$2),
+                      ]
+                    : [
+                        ?error,
+                        SectionCard(
+                          child: Column(
+                            children: [
+                              for (final (i, (title, _)) in sections.indexed)
+                                ListTile(
+                                  contentPadding: EdgeInsets.zero,
+                                  title: Text(title),
+                                  trailing: const Icon(
+                                    Icons.chevron_right_rounded,
+                                  ),
+                                  onTap: () => _open(i),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
               );
             }
-            final current = _section.clamp(0, sections.length - 1);
             return Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -315,7 +352,11 @@ class _SettingsPageState extends State<SettingsPage> {
 }
 
 class AppearanceSettings extends StatelessWidget {
-  const AppearanceSettings({super.key});
+  const AppearanceSettings({super.key, this.russian = true, this.depth = true});
+  final bool russian;
+
+  /// Глубина панелей и системный цвет: только на компьютере.
+  final bool depth;
 
   @override
   Widget build(BuildContext context) {
@@ -334,7 +375,7 @@ class AppearanceSettings extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
-            'Тема приложения',
+            russian ? 'Тема приложения' : 'App theme',
             style: Theme.of(context).textTheme.titleMedium,
           ),
           const SizedBox(height: 8),
@@ -355,7 +396,9 @@ class AppearanceSettings extends StatelessWidget {
                         ThemeMode.light,
                         ThemeMode.dark,
                       ];
-                      const labels = ['Системная', 'Светлая', 'Тёмная'];
+                      final labels = russian
+                          ? const ['Системная', 'Светлая', 'Тёмная']
+                          : const ['System', 'Light', 'Dark'];
                       final width = constraints.maxWidth / modes.length;
                       return Stack(
                         children: [
@@ -438,48 +481,50 @@ class AppearanceSettings extends StatelessWidget {
             ),
           ),
           const SizedBox(height: 20),
-          const ThemeColors(),
-          const SizedBox(height: 20),
-          Text(
-            'Материал интерфейса',
-            style: Theme.of(context).textTheme.titleMedium,
-          ),
-          const SizedBox(height: 8),
-          const Text(
-            'Глубина меняет материал, кромку и тени панелей. В тёмной теме объёмные поверхности светлее.',
-          ),
-          if (appearance.systemAvailable)
-            CheckboxListTile(
-              contentPadding: EdgeInsets.zero,
-              controlAffinity: ListTileControlAffinity.leading,
-              title: const Text('Автоматически по материалу macOS'),
-              value: appearance.followsSystem,
-              onChanged: appearance.ready
-                  ? (value) => appearance.followSystem(value!)
-                  : null,
+          ThemeColors(russian: russian, system: depth),
+          if (depth) ...[
+            const SizedBox(height: 20),
+            Text(
+              'Материал интерфейса',
+              style: Theme.of(context).textTheme.titleMedium,
             ),
-          const SizedBox(height: 12),
-          const Text('Глубина интерфейса'),
-          GainSlider(
-            label: 'Глубина интерфейса',
-            value: value,
-            live: true,
-            onChanged: enabled ? appearance.setTransparency : null,
-          ),
-          const Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-            children: [Text('Плоско'), Text('Объёмно')],
-          ),
-          const SizedBox(height: 8),
-          Text(
-            appearance.reduceTransparency
-                ? 'В системе отключена прозрачность. Эффекты объёма отключены; ваше значение сохранено.'
-                : highContrast
-                ? 'В системе включён повышенный контраст. Эффекты объёма отключены; ваше значение сохранено.'
-                : appearance.followsSystem
-                ? 'Управляется macOS'
-                : 'Изменения применяются сразу и сохраняются автоматически.',
-          ),
+            const SizedBox(height: 8),
+            const Text(
+              'Глубина меняет материал, кромку и тени панелей. В тёмной теме объёмные поверхности светлее.',
+            ),
+            if (appearance.systemAvailable)
+              CheckboxListTile(
+                contentPadding: EdgeInsets.zero,
+                controlAffinity: ListTileControlAffinity.leading,
+                title: const Text('Автоматически по материалу macOS'),
+                value: appearance.followsSystem,
+                onChanged: appearance.ready
+                    ? (value) => appearance.followSystem(value!)
+                    : null,
+              ),
+            const SizedBox(height: 12),
+            const Text('Глубина интерфейса'),
+            GainSlider(
+              label: 'Глубина интерфейса',
+              value: value,
+              live: true,
+              onChanged: enabled ? appearance.setTransparency : null,
+            ),
+            const Row(
+              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+              children: [Text('Плоско'), Text('Объёмно')],
+            ),
+            const SizedBox(height: 8),
+            Text(
+              appearance.reduceTransparency
+                  ? 'В системе отключена прозрачность. Эффекты объёма отключены; ваше значение сохранено.'
+                  : highContrast
+                  ? 'В системе включён повышенный контраст. Эффекты объёма отключены; ваше значение сохранено.'
+                  : appearance.followsSystem
+                  ? 'Управляется macOS'
+                  : 'Изменения применяются сразу и сохраняются автоматически.',
+            ),
+          ],
           if (appearance.error != null)
             Text(
               appearance.error!,

@@ -3,7 +3,11 @@ import 'package:flutter/material.dart';
 import '../../../core/widgets.dart';
 
 class ThemeColors extends StatelessWidget {
-  const ThemeColors({super.key});
+  const ThemeColors({super.key, this.russian = true, this.system = true});
+  final bool russian;
+
+  /// Можно ли взять цвет у системы.
+  final bool system;
 
   @override
   Widget build(BuildContext context) {
@@ -14,17 +18,21 @@ class ThemeColors extends StatelessWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Text('Цветовая тема', style: Theme.of(context).textTheme.titleMedium),
-        CheckboxListTile(
-          contentPadding: EdgeInsets.zero,
-          controlAffinity: ListTileControlAffinity.leading,
-          title: const Text('Использовать системный цвет'),
-          value: appearance.useSystemAccentColor,
-          onChanged: appearance.ready
-              ? (value) => appearance.setUseSystemAccentColor(value!)
-              : null,
+        Text(
+          russian ? 'Цветовая тема' : 'Accent colour',
+          style: Theme.of(context).textTheme.titleMedium,
         ),
-        if (!appearance.useSystemAccentColor) ...[
+        if (system)
+          CheckboxListTile(
+            contentPadding: EdgeInsets.zero,
+            controlAffinity: ListTileControlAffinity.leading,
+            title: const Text('Использовать системный цвет'),
+            value: appearance.useSystemAccentColor,
+            onChanged: appearance.ready
+                ? (value) => appearance.setUseSystemAccentColor(value!)
+                : null,
+          ),
+        if (!system || !appearance.useSystemAccentColor) ...[
           const SizedBox(height: 8),
           Wrap(
             spacing: 6,
@@ -82,6 +90,7 @@ class ThemeColors extends StatelessWidget {
                             context: context,
                             builder: (_) => _CustomColorDialog(
                               initial: appearance.accentColor,
+                              russian: russian,
                             ),
                           );
                           if (color != null && appearance.mounted) {
@@ -92,14 +101,16 @@ class ThemeColors extends StatelessWidget {
                   icon: Icon(
                     custom ? Icons.check_circle : Icons.palette_outlined,
                   ),
-                  label: const Text('Свой цвет'),
+                  label: Text(russian ? 'Свой цвет' : 'Custom'),
                 ),
               ),
             ],
           ),
           const SizedBox(height: 8),
-          const Text(
-            'Цвет кнопок, выделения и переключателей. Сохраняется автоматически.',
+          Text(
+            russian
+                ? 'Цвет кнопок, выделения и переключателей. Сохраняется автоматически.'
+                : 'Colour of buttons, selection and switches. Saved automatically.',
           ),
         ],
       ],
@@ -108,8 +119,9 @@ class ThemeColors extends StatelessWidget {
 }
 
 class _CustomColorDialog extends StatefulWidget {
-  const _CustomColorDialog({required this.initial});
+  const _CustomColorDialog({required this.initial, required this.russian});
   final Color initial;
+  final bool russian;
 
   @override
   State<_CustomColorDialog> createState() => _CustomColorDialogState();
@@ -119,6 +131,7 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
   late HSVColor _color = HSVColor.fromColor(widget.initial);
   late final _hex = TextEditingController(text: _hexValue(widget.initial));
   bool _valid = true;
+  String t(String ru, String en) => widget.russian ? ru : en;
 
   String _hexValue(Color color) =>
       color.toARGB32().toRadixString(16).substring(2).toUpperCase();
@@ -144,7 +157,7 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
       accentColor: _color.toColor(),
     );
     return WaloneDialog(
-      title: const Text('Свой цвет'),
+      title: Text(t('Свой цвет', 'Custom colour')),
       content: SizedBox(
         width: 320,
         child: Column(
@@ -163,7 +176,7 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
                   const SizedBox(width: 12),
                   Expanded(
                     child: Text(
-                      'Предпросмотр',
+                      t('Предпросмотр', 'Preview'),
                       style: TextStyle(
                         color: preview.colorScheme.onPrimaryContainer,
                       ),
@@ -182,26 +195,26 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
               ),
             ),
             const SizedBox(height: 16),
-            const Text('Оттенок'),
+            Text(t('Оттенок', 'Hue')),
             Slider(
               semanticFormatterCallback: (value) =>
-                  'Оттенок: ${value.round()}°',
+                  '${t('Оттенок', 'Hue')}: ${value.round()}°',
               activeColor: HSVColor.fromAHSV(1, _color.hue, 1, 1).toColor(),
               value: _color.hue,
               max: 360,
               onChanged: (value) => _update(_color.withHue(value)),
             ),
-            const Text('Насыщенность'),
+            Text(t('Насыщенность', 'Saturation')),
             Slider(
               semanticFormatterCallback: (value) =>
-                  'Насыщенность: ${(value * 100).round()}%',
+                  '${t('Насыщенность', 'Saturation')}: ${(value * 100).round()}%',
               value: _color.saturation,
               onChanged: (value) => _update(_color.withSaturation(value)),
             ),
-            const Text('Яркость'),
+            Text(t('Яркость', 'Brightness')),
             Slider(
               semanticFormatterCallback: (value) =>
-                  'Яркость: ${(value * 100).round()}%',
+                  '${t('Яркость', 'Brightness')}: ${(value * 100).round()}%',
               value: _color.value,
               onChanged: (value) => _update(_color.withValue(value)),
             ),
@@ -213,8 +226,13 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
               decoration: InputDecoration(
                 labelText: 'HEX',
                 hintText: '#007AFF',
-                errorText: _valid ? null : 'Введите 6 символов: 0–9, A–F',
-                helperText: 'Например, #8B65CC',
+                errorText: _valid
+                    ? null
+                    : t(
+                        'Введите 6 символов: 0–9, A–F',
+                        'Enter 6 characters: 0–9, A–F',
+                      ),
+                helperText: t('Например, #8B65CC', 'For example, #8B65CC'),
               ),
               onChanged: (value) {
                 final hex = value.trim().replaceFirst(RegExp(r'^#'), '');
@@ -234,13 +252,13 @@ class _CustomColorDialogState extends State<_CustomColorDialog> {
       actions: [
         TextButton(
           onPressed: () => Navigator.of(context).pop(),
-          child: const Text('Отмена'),
+          child: Text(t('Отмена', 'Cancel')),
         ),
         FilledButton(
           onPressed: _valid
               ? () => Navigator.of(context).pop(_color.toColor())
               : null,
-          child: const Text('Применить'),
+          child: Text(t('Применить', 'Apply')),
         ),
       ],
     );

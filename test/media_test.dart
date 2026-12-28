@@ -1640,6 +1640,9 @@ void main() {
         ),
       );
       await settle();
+      // В узком окне сначала список разделов.
+      await tester.tap(find.widgetWithText(ListTile, 'Запуск и фон'));
+      await settle();
       final settingsPosition = tester
           .state<ScrollableState>(
             find
