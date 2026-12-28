@@ -1,0 +1,102 @@
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:walone/features/music/data/track_lyrics.dart';
+import 'package:walone/features/music/domain/music.dart';
+
+void main() {
+  late Directory root;
+  late HttpServer server;
+  late List<Uri> asked;
+  late void Function(HttpRequest request) answer;
+
+  MusicTrack song({double duration = 100}) => MusicTrack.online(
+    key: 'itunes:1',
+    title: 'Song',
+    artists: ['Author'],
+    duration: duration,
+  );
+  void json(HttpRequest request, Object? body, [int status = 200]) =>
+      request.response
+        ..statusCode = status
+        ..headers.contentType = ContentType.json
+        ..write(jsonEncode(body));
+  TrackLyrics source() => TrackLyrics(
+    Directory('${root.path}/LyricsCache'),
+    server: Uri.parse('http://127.0.0.1:${server.port}'),
+  );
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('walone-lyrics-');
+    server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    asked = [];
+    server.listen((request) async {
+      asked.add(request.uri);
+      answer(request);
+      await request.response.close();
+    });
+  });
+  tearDown(() async {
+    await server.close(force: true);
+    await root.delete(recursive: true);
+  });
+
+  test('Разбирает разметку, повторы и обычный текст', () {
+    final lines = TrackLyrics.parse(
+      '[ar:Author]\n[00:10.50][01:00.00] Two\n[00:05.00] One\n[00:20.00]\n',
+    );
+    expect(lines.map((l) => l.at), [5, 10.5, 20, 60]);
+    expect(lines.map((l) => l.text), ['One', 'Two', '', 'Two']);
+    expect(TrackLyrics.current(lines, 0), -1);
+    expect(TrackLyrics.current(lines, 11), 1);
+    expect(TrackLyrics.current(lines, 90), 3);
+    final plain = TrackLyrics.parse('One\n\nTwo\n\n');
+    expect(plain.map((l) => l.text), ['One', '', 'Two']);
+    expect(TrackLyrics.current(plain, 50), -1);
+  });
+
+  test('Найденный текст читается с диска без сети', () async {
+    answer = (r) => json(r, {'syncedLyrics': '[00:01.00] One'});
+    final track = song();
+    expect((await source().request(track)).single.text, 'One');
+    expect(asked.single.queryParameters['duration'], '100');
+    answer = (r) => json(r, null, 500);
+    expect((await source().request(track)).single.at, 1);
+    expect(asked, hasLength(1));
+  });
+
+  test('У другой версии песни берутся слова без разметки', () async {
+    answer = (r) => r.uri.path == '/api/get'
+        ? json(r, {}, 404)
+        : json(r, [
+            {
+              'duration': 110,
+              'syncedLyrics': '[00:01.00] One',
+              'plainLyrics': 'One',
+            },
+            {'duration': 300, 'plainLyrics': 'Far'},
+          ]);
+    final lines = await source().request(song());
+    expect(lines.single, (at: null, text: 'One'));
+  });
+
+  test('Нет текста — не спрашивает снова, занят — ждёт', () async {
+    answer = (r) =>
+        r.uri.path == '/api/get' ? json(r, {}, 404) : json(r, <Object>[]);
+    final lyrics = source();
+    expect(await lyrics.request(song()), isEmpty);
+    expect(await lyrics.request(song()), isEmpty);
+    expect(asked, hasLength(2));
+
+    asked.clear();
+    answer = (r) {
+      r.response.headers.set(HttpHeaders.retryAfterHeader, '60');
+      json(r, {}, 429);
+    };
+    final busy = source();
+    await expectLater(busy.request(song()), throwsA(isA<LyricsBusy>()));
+    await expectLater(busy.request(song()), throwsA(isA<LyricsBusy>()));
+    expect(asked, hasLength(1));
+  });
+}
