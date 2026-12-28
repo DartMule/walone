@@ -38,6 +38,15 @@ class OnlineAudio {
   List<AudioSource> order = AudioSource.values;
   Set<AudioSource> off = const {};
 
+  /// Показывать и играть только то, что уже есть на устройстве.
+  final offline = ValueNotifier(false);
+
+  Future<void> setOffline(bool value) async {
+    if (offline.value == value) return;
+    await _save(offline: value);
+    offline.value = value;
+  }
+
   /// Браузер, из которого берётся вход в YouTube.
   String? browser;
 
@@ -98,7 +107,9 @@ class OnlineAudio {
     List<AudioSource>? order,
     Set<AudioSource>? off,
     String? browser,
+    bool? offline,
   }) => JsonStore(_settings).write({
+    'offline': offline ?? this.offline.value,
     'limit': limit ?? this.limit,
     'sources': [for (final source in order ?? this.order) source.name],
     'off': [for (final source in off ?? this.off) source.name],
@@ -113,6 +124,7 @@ class OnlineAudio {
   Future<void> loadSettings() async {
     final saved = await JsonStore(_settings).read();
     if (saved?['limit'] case final int value when value > 0) limit = value;
+    offline.value = saved?['offline'] == true;
     Set<AudioSource> sources(Object? names) => {
       for (final name in names is List ? names : const [])
         ?AudioSource.values.asNameMap()[name],

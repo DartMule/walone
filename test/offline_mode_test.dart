@@ -1,0 +1,178 @@
+import 'dart:io';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
+import 'package:walone/features/music/data/music_process.dart';
+import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/data/online_audio.dart';
+import 'package:walone/features/music/domain/music.dart';
+import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/features/music/presentation/offline_bar.dart';
+
+import 'media_fakes.dart';
+
+MusicTrack online(String key) => MusicTrack.online(
+  key: 'spotify:$key',
+  title: key,
+  artists: ['Автор'],
+  duration: 10,
+);
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late Directory root;
+  late MusicRepository repository;
+  late MusicCubit music;
+  final tracks = [
+    for (final key in ['a', 'b', 'c', 'd']) online(key),
+  ];
+
+  Future<void> open() async {
+    repository = MusicRepository(
+      Directory(p.join(root.path, 'Music')),
+      audioFactory: FakeAudio.new,
+    );
+    music = MusicCubit(repository);
+    await music.initialize();
+    repository.online.loader = (track, target, _) =>
+        target.writeAsString('1${tracks.indexWhere((t) => t.id == track.id)}');
+  }
+
+  setUp(() async {
+    root = await Directory.systemTemp.createTemp('walone-offline-');
+    await open();
+  });
+  tearDown(() async {
+    await music.close();
+    await root.delete(recursive: true);
+  });
+
+  Future<String> playlist() async {
+    await music.accept(tracks, playlistID: allMusicID);
+    await music.savePlaylist('Дорога');
+    final id = repository.library.playlists.single.id;
+    await music.addToPlaylist({for (final t in tracks) t.id}, id);
+    return id;
+  }
+
+  test('Очередь берёт только то, что есть на устройстве', () async {
+    final id = await playlist();
+    await repository.online.fetch(tracks[1]);
+    await repository.online.fetch(tracks[3]);
+    await music.setOffline(true);
+    final library = repository.library;
+    expect(music.visible(library.tracksIn(id)).map((t) => t.title), ['b', 'd']);
+    await music.play(trackID: tracks[1].id, playlistID: id);
+    expect(music.playbackQueue, [tracks[1].id, tracks[3].id]);
+    await music.next();
+    expect(repository.library.trackID, tracks[3].id);
+    await music.previous();
+    expect(repository.library.trackID, tracks[1].id);
+    await music.setOffline(false);
+    expect(music.playbackQueue, hasLength(3));
+  });
+
+  test('Недоступный текущий трек уступает место скачанному', () async {
+    final id = await playlist();
+    await repository.online.fetch(tracks[2]);
+    await repository.commit(
+      repository.library.copyWith(trackID: tracks[0].id, playingID: id),
+    );
+    await music.setOffline(true);
+    await music.play();
+    expect(repository.library.trackID, tracks[2].id);
+    expect(repository.library.playingID, id);
+    expect(music.state.playing, isTrue);
+  });
+
+  test('Режим сохраняется, потерянный файл в нём не виден', () async {
+    final id = await playlist();
+    await music.downloadAll(repository.library.tracksIn(id).take(2).toList());
+    final lost = repository.library.tracksIn(id).first;
+    await File(repository.pathFor(lost)).delete();
+    await music.setOffline(true);
+    await music.close();
+    await open();
+    expect(music.offline.value, isTrue);
+    expect(music.visible(repository.library.tracksIn(id)).map((t) => t.title), [
+      'b',
+    ]);
+  });
+
+  test('Обрыв связи останавливает загрузку, повтор её продолжает', () async {
+    final id = await playlist();
+    final working = repository.online.loader!;
+    final asked = <String>[];
+    repository.online.loader = (track, target, worker) {
+      asked.add(track.title);
+      if (track.title == 'b') throw OnlineUnavailable('Не найдено');
+      if (track.title == 'c') throw ImportTemporaryFailure('Нет связи');
+      return working(track, target, worker);
+    };
+    final first = await music.downloadAll(repository.library.tracksIn(id));
+    expect(first, (saved: 1, failed: 1, error: 'Нет связи'));
+    expect(asked, ['a', 'b', 'c']);
+    expect(music.downloads.value, isNull);
+    repository.online.loader = working;
+    final second = await music.downloadAll(repository.library.tracksIn(id));
+    expect(second, (saved: 3, failed: 0, error: null));
+    final saved = repository.library.tracksIn(id);
+    expect(saved.map((t) => t.title), ['a', 'b', 'c', 'd']);
+    expect(saved.any((t) => t.online), isFalse);
+  });
+
+  test('Остановка сохраняет скачанное', () async {
+    final id = await playlist();
+    final working = repository.online.loader!;
+    repository.online.loader = (track, target, worker) {
+      if (track.title == 'b') music.cancelDownloads();
+      worker.check();
+      return working(track, target, worker);
+    };
+    final result = await music.downloadAll(repository.library.tracksIn(id));
+    expect(result, (saved: 1, failed: 0, error: null));
+  });
+
+  test(
+    'Скачанное предлагается при сбое связи, а не когда записи нет',
+    () async {
+      final id = await playlist();
+      for (final (error, lost) in [
+        (OnlineUnavailable('Не найдено'), false),
+        (ImportTemporaryFailure('Нет связи'), true),
+      ]) {
+        repository.online.loader = (_, _, _) => Future.error(error);
+        await music.play(trackID: tracks[0].id, playlistID: id);
+        await pumpEventQueue();
+        expect(music.networkLost.value, lost);
+      }
+      await music.setOffline(true);
+      expect(music.networkLost.value, isFalse);
+    },
+  );
+
+  testWidgets('Строка предлагает режим и выключает его', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(body: OfflineBar(music: music, shown: 2, total: 5)),
+      ),
+    );
+    expect(find.byType(TextButton), findsNothing);
+    music.networkLost.value = true;
+    await tester.pump();
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Только скачанное'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    expect(find.text('Только скачанное: 2 из 5'), findsOneWidget);
+    await tester.runAsync(() async {
+      await tester.tap(find.text('Показать всё'));
+      await Future<void>.delayed(const Duration(milliseconds: 200));
+    });
+    await tester.pump();
+    expect(music.offline.value, isFalse);
+    expect(find.byType(TextButton), findsNothing);
+  });
+}
