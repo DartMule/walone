@@ -192,13 +192,17 @@ void main() {
     await tester.pump();
     await tester.runAsync(() async {
       await tester.tap(find.text('Только скачанное'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      while (!music.offline.value) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
     });
     await tester.pump();
     expect(find.text('Только скачанное: 2 из 5'), findsOneWidget);
     await tester.runAsync(() async {
       await tester.tap(find.text('Показать всё'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
+      while (music.offline.value) {
+        await Future<void>.delayed(const Duration(milliseconds: 5));
+      }
     });
     await tester.pump();
     expect(music.offline.value, isFalse);
