@@ -258,6 +258,9 @@ void main() {
     // Позиция трека не перестраивает вкладку целиком.
     await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
+    // Прежние сохранения закончены: дальше медиатеку никто не меняет.
+    await tester.runAsync(() => session.music.select(allMusicID));
+    await tester.pumpAndSettle();
     final rebuilt = <String>[];
     debugOnRebuildDirtyWidget = (element, _) =>
         rebuilt.add('${element.widget.runtimeType}');
@@ -508,6 +511,15 @@ void main() {
     await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
     await tester.pumpAndSettle();
     expect(find.text('Выбрано: 1'), findsOneWidget);
+    // Во время импорта медиатека не меняется, и кнопки об этом говорят.
+    final delete = find.widgetWithIcon(IconButton, Icons.delete_outline);
+    expect(tester.widget<IconButton>(delete).onPressed, isNotNull);
+    session.music.setImporting(true);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<IconButton>(delete).onPressed, isNull);
+    session.music.setImporting(false);
+    await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Выбрано: 1'), findsNothing);

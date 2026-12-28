@@ -62,6 +62,7 @@ class MusicPageState extends State<MusicPage> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   Map<String, Future<List<MusicTrack>>>? _found;
+  bool _allMatches = false;
   final _selected = <String>{};
   String _query = '';
   MusicTrack? _replacing;
@@ -186,6 +187,7 @@ class MusicPageState extends State<MusicPage> {
     }
     setState(() {
       _found = found;
+      _allMatches = false;
       _selecting = false;
       _selected.clear();
     });
@@ -500,6 +502,7 @@ class MusicPageState extends State<MusicPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _query.isEmpty) _search.clear();
     });
+    _selecting = false;
     _selected.clear();
     _anchor = null;
   }
@@ -710,7 +713,7 @@ class MusicPageState extends State<MusicPage> {
     // Длинный список своих треков увёл бы выдачу из интернета за экран.
     final tracks = _replacing != null
         ? const <MusicTrack>[]
-        : online
+        : online && !_allMatches
         ? matches.take(5).toList()
         : matches;
     _shown = tracks;
@@ -967,6 +970,15 @@ class MusicPageState extends State<MusicPage> {
                           state: state,
                           onFindOther: () => _findOther(tracks[index]),
                         ),
+                      ),
+                    ),
+                  ),
+                if (_replacing == null && tracks.length < matches.length)
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: TextButton(
+                        onPressed: () => setState(() => _allMatches = true),
+                        child: Text('Показать все: ${matches.length}'),
                       ),
                     ),
                   ),
