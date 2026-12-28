@@ -1,7 +1,9 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/atmosphere/data/atmosphere_audio.dart';
+import 'package:walone/features/atmosphere/domain/atmosphere.dart';
 
 import 'media_fakes.dart';
 
@@ -69,6 +71,23 @@ class StartingAudio extends RecordingAudio {
 }
 
 void main() {
+  test('Каждый фоновый звук лежит в приложении в сжатом виде', () {
+    final expected = {
+      for (final id in ambientTitles.keys)
+        if (id == 'birds' || id == 'seagulls')
+          for (var i = 0; i < 3; i++) '$id-$i.m4a'
+        else
+          '$id.m4a',
+    };
+    final files = Directory('assets/atmosphere').listSync().whereType<File>();
+    expect({for (final file in files) file.uri.pathSegments.last}, expected);
+    // Несжатые записи занимали больше половины установщика.
+    expect(
+      files.fold(0, (sum, file) => sum + file.lengthSync()),
+      lessThan(6 * 1024 * 1024),
+    );
+  });
+
   test('Остановка события во время подготовки не возобновляет звук', () async {
     var now = DateTime(2026);
     final player = StartingAudio();

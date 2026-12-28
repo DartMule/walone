@@ -19,7 +19,7 @@ for pack in catalog:
         assert (ASSETS / 'keyboards' / relative).read_bytes() == (SOURCE / relative).read_bytes(), relative
 assert {p.relative_to(ASSETS / 'keyboards') for p in (ASSETS / 'keyboards').rglob('*.wav')} == expected
 assert len(expected) == 172
-ambient = list((SOURCE / 'atmosphere').glob('*.wav'))
+ambient = list((SOURCE / 'atmosphere').glob('*.m4a'))
 assert len(ambient) == 14
 for path in ambient:
     assert path.read_bytes() == (ASSETS / 'atmosphere' / path.name).read_bytes(), path.name
@@ -45,4 +45,4 @@ for name in ['KeyboardAudio.swift', 'AudioOutputMonitor.swift', 'SensorStream.sw
     assert f'path = {name};' in project, name
     assert (APP / 'macos/Runner' / name).is_file(), name
 assert (APP / 'tool/sensor-probe.c').is_file()
-print('migration_resources=ok: standalone native code, 20 packs, 172 keyboard WAV, 14 atmosphere WAV, licenses and VK scripts unchanged')
+print('migration_resources=ok: standalone native code, 20 packs, 172 keyboard WAV, 14 atmosphere M4A, licenses and VK scripts unchanged')

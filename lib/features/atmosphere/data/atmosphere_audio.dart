@@ -44,7 +44,7 @@ class AtmosphereAudio {
       )) {
         final player = _create();
         loaded[id] = player;
-        await player.load('atmosphere/$id.wav', asset: true, loop: true);
+        await player.load('atmosphere/$id.m4a', asset: true, loop: true);
         if (generation != _generation) return;
         await player.setVolume(0);
         if (generation != _generation) return;
@@ -122,7 +122,7 @@ class AtmosphereAudio {
         final player = _create();
         try {
           final duration = await player.load(
-            'atmosphere/$id-$variant.wav',
+            'atmosphere/$id-$variant.m4a',
             asset: true,
           );
           if (generation != _generation || !_targets.containsKey(id)) {

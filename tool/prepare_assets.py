@@ -48,7 +48,7 @@ pubspec = APP / 'pubspec.yaml'
 base = pubspec.read_text().split('  # BEGIN KEYBOARD ASSETS')[0]
 atmosphere = assets / 'atmosphere'
 atmosphere.mkdir(exist_ok=True)
-for source in (SOURCE / 'atmosphere').glob('*.wav'):
+for source in (SOURCE / 'atmosphere').glob('*.m4a'):
     shutil.copyfile(source, atmosphere / source.name)
 shutil.copyfile(SOURCE / 'atmosphere/sources.json', licenses / 'atmosphere-sources.json')
 # Скрипты VK имеют собственные JS-исходники внутри проекта.
