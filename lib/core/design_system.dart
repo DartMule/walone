@@ -458,60 +458,87 @@ class PlayKey extends StatelessWidget {
   );
 }
 
-class _LoadingWave extends StatefulWidget {
+class _LoadingWave extends StatelessWidget {
   const _LoadingWave({required this.size});
   final double size;
 
   @override
-  State<_LoadingWave> createState() => _LoadingWaveState();
+  Widget build(BuildContext context) => RepaintBoundary(
+    child: SizedBox.square(
+      dimension: size,
+      child: Looping(
+        duration: const Duration(milliseconds: 1100),
+        builder: (_, phase) => AnimatedBuilder(
+          animation: phase,
+          builder: (context, _) => Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              for (var i = 0; i < 5; i++)
+                Container(
+                  width: size * 0.13,
+                  height:
+                      size * (0.55 + 0.4 * sin(2 * pi * (phase.value - i / 5))),
+                  decoration: BoxDecoration(
+                    color: WaloneDesign.keyInk,
+                    borderRadius: BorderRadius.circular(size),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
 }
 
-class _LoadingWaveState extends State<_LoadingWave>
-    with SingleTickerProviderStateMixin {
-  late final _wave = AnimationController(
+/// Анимация по кругу: стоит, пока не [running] или движение отключено в системе.
+class Looping extends StatefulWidget {
+  const Looping({
+    super.key,
+    required this.duration,
+    required this.builder,
+    this.running = true,
+  });
+  final Duration duration;
+  final bool running;
+  final Widget Function(BuildContext context, Animation<double> phase) builder;
+
+  @override
+  State<Looping> createState() => _LoopingState();
+}
+
+class _LoopingState extends State<Looping> with SingleTickerProviderStateMixin {
+  late final _phase = AnimationController(
     vsync: this,
-    duration: const Duration(milliseconds: 1100),
+    duration: widget.duration,
   );
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
-    if (MediaQuery.disableAnimationsOf(context)) {
-      _wave.stop();
-    } else if (!_wave.isAnimating) {
-      _wave.repeat();
+    _sync();
+  }
+
+  @override
+  void didUpdateWidget(Looping old) {
+    super.didUpdateWidget(old);
+    _sync();
+  }
+
+  void _sync() {
+    if (!widget.running || MediaQuery.disableAnimationsOf(context)) {
+      _phase.stop();
+    } else if (!_phase.isAnimating) {
+      _phase.repeat();
     }
   }
 
   @override
   void dispose() {
-    _wave.dispose();
+    _phase.dispose();
     super.dispose();
   }
 
   @override
-  Widget build(BuildContext context) => RepaintBoundary(
-    child: SizedBox.square(
-      dimension: widget.size,
-      child: AnimatedBuilder(
-        animation: _wave,
-        builder: (context, _) => Row(
-          mainAxisAlignment: MainAxisAlignment.spaceBetween,
-          children: [
-            for (var i = 0; i < 5; i++)
-              Container(
-                width: widget.size * 0.13,
-                height:
-                    widget.size *
-                    (0.55 + 0.4 * sin(2 * pi * (_wave.value - i / 5))),
-                decoration: BoxDecoration(
-                  color: WaloneDesign.keyInk,
-                  borderRadius: BorderRadius.circular(widget.size),
-                ),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
+  Widget build(BuildContext context) => widget.builder(context, _phase);
 }

@@ -62,6 +62,7 @@ class MusicPageState extends State<MusicPage> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   Map<String, Future<List<MusicTrack>>>? _found;
+  bool _allMatches = false;
   final _selected = <String>{};
   String _query = '';
   MusicTrack? _replacing;
@@ -187,6 +188,7 @@ class MusicPageState extends State<MusicPage> {
     }
     setState(() {
       _found = found;
+      _allMatches = false;
       _selecting = false;
       _selected.clear();
     });
@@ -501,6 +503,7 @@ class MusicPageState extends State<MusicPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _query.isEmpty) _search.clear();
     });
+    _selecting = false;
     _selected.clear();
     _anchor = null;
   }
@@ -711,7 +714,7 @@ class MusicPageState extends State<MusicPage> {
     // Длинный список своих треков увёл бы выдачу из интернета за экран.
     final tracks = _replacing != null
         ? const <MusicTrack>[]
-        : online
+        : online && !_allMatches
         ? matches.take(5).toList()
         : matches;
     _shown = tracks;
@@ -971,6 +974,15 @@ class MusicPageState extends State<MusicPage> {
                       ),
                     ),
                   ),
+                if (_replacing == null && tracks.length < matches.length)
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: TextButton(
+                        onPressed: () => setState(() => _allMatches = true),
+                        child: Text('Показать все: ${matches.length}'),
+                      ),
+                    ),
+                  ),
                 if (searching) ...[
                   _section('В интернете'),
                   if (_found case final found?) ...[
@@ -1218,13 +1230,7 @@ class _MusicControls extends StatelessWidget {
         MusicRepeat.track => 'Повтор трека',
       },
       isSelected: library.repeatMode != MusicRepeat.off,
-      onPressed: () => cubit.configure(
-        repeatMode: switch (library.repeatMode) {
-          MusicRepeat.off => MusicRepeat.playlist,
-          MusicRepeat.playlist => MusicRepeat.track,
-          MusicRepeat.track => MusicRepeat.off,
-        },
-      ),
+      onPressed: () => cubit.configure(repeatMode: library.repeatMode.next),
       icon: Icon(
         library.repeatMode == MusicRepeat.track
             ? Icons.repeat_one_rounded
@@ -1331,6 +1337,8 @@ class TrackMenuButton extends StatelessWidget {
       onSelected: (action) async {
         switch (action) {
           case 'playlists':
+            // Строка исчезает, если снять отметку открытого плейлиста.
+            final host = Navigator.of(context).context;
             final create = await showDialog<bool>(
               context: context,
               builder: (context) => WaloneDialog(
@@ -1353,9 +1361,9 @@ class TrackMenuButton extends StatelessWidget {
                 ],
               ),
             );
-            if (create != true || !context.mounted) return;
+            if (create != true || !host.mounted) return;
             final name = await showDialog<String>(
-              context: context,
+              context: host,
               builder: (_) => const NameDialog(title: 'Новый плейлист'),
             );
             if (name != null) {
