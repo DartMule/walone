@@ -11,6 +11,7 @@ import '../data/music_process.dart';
 import '../data/import_tools.dart';
 import '../data/online_audio.dart';
 import '../data/vk_session.dart';
+import '../data/vk_route.dart';
 import '../data/web_library.dart';
 import '../data/soundcloud_audio.dart';
 import '../data/source_chain.dart';
@@ -586,9 +587,10 @@ class ImportCubit extends Cubit<ImportState> {
     MusicProcess worker,
     String ffmpeg,
     int index, {
-    bool remote = false,
+    int? vkProxyPort,
     bool copy = false,
   }) async {
+    final remote = vkProxyPort != null;
     final path = p.join(root.path, 'part$index.m4a');
     await worker.run(
       ffmpeg,
@@ -598,8 +600,10 @@ class ImportCubit extends Cubit<ImportState> {
         'error',
         '-n',
         '-protocol_whitelist',
-        remote ? 'https,tls,tcp,crypto' : 'file,crypto',
+        remote ? 'https,tls,tcp,crypto,httpproxy' : 'file,crypto',
         if (remote) ...[
+          '-http_proxy',
+          'http://127.0.0.1:$vkProxyPort',
           '-tls_verify',
           '1',
           '-rw_timeout',
@@ -1419,6 +1423,7 @@ class ImportCubit extends Cubit<ImportState> {
   });
 
   /// Адрес аудио записи VK, если вход выполнен. Его даёт синхронизация.
+  int Function()? vkPlayerPort;
   Future<Uri?> Function(String id, void Function() check)? vkAudio;
 
   /// Поиск по VK: `title`, `artist`, `duration`, `url`.
@@ -1471,7 +1476,7 @@ class ImportCubit extends Cubit<ImportState> {
         worker,
         ffmpeg,
         0,
-        remote: remote,
+        vkProxyPort: remote ? (vkPlayerPort?.call() ?? vk.proxyPort) : null,
       );
       final actual = await probe
           .load(output)
@@ -1907,7 +1912,7 @@ class ImportCubit extends Cubit<ImportState> {
       }
     }
     final ffmpeg = await _findTool('ffmpeg');
-    _status('Проверяем вход и получаем список VK…');
+    _status('Проверяем прямое подключение и вход в VK…');
     final catalog = await vk.catalog(link, worker, limit: limit);
     final rows = catalog['tracks'] as List<dynamic>;
     final tracks = limit == 0 ? rows : rows.take(limit).toList();
@@ -1929,6 +1934,7 @@ class ImportCubit extends Cubit<ImportState> {
     Object? lastError;
     for (var i = 0; i < tracks.length; i++) {
       worker.check();
+      vk.ensureRoute();
       _status('VK: ${i + 1} из ${tracks.length}');
       final row = tracks[i] as Map<String, dynamic>;
       final owner = '${row['ownerID']}', id = '${row['id']}';
@@ -1940,6 +1946,7 @@ class ImportCubit extends Cubit<ImportState> {
       final sourceID = 'vk:${owner}_$id';
       MusicTrack? prepared;
       Directory? folder;
+      var downloading = false;
       var failure = 'не удалось загрузить запись';
       try {
         if (link.playlist) {
@@ -1971,6 +1978,7 @@ class ImportCubit extends Cubit<ImportState> {
             duration,
             title.isEmpty ? 'Трек VK' : title,
           );
+          downloading = true;
           final output = await _render(
             uri.toString(),
             section,
@@ -1978,8 +1986,10 @@ class ImportCubit extends Cubit<ImportState> {
             worker,
             ffmpeg,
             0,
-            remote: true,
+            vkProxyPort: vk.proxyPort,
           );
+          downloading = false;
+          vk.ensureRoute();
           prepared = await _prepared(
             output,
             section,
@@ -1989,8 +1999,12 @@ class ImportCubit extends Cubit<ImportState> {
         }
       } on ImportCancelled {
         rethrow;
+      } on VkRouteError {
+        rethrow;
       } catch (error) {
         worker.check();
+        vk.ensureRoute();
+        if (downloading) await vk.checkAccess();
         lastError = error;
         if (failures.length < 5) {
           final label = [

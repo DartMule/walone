@@ -8,6 +8,7 @@ import 'package:path/path.dart' as p;
 
 import 'music_process.dart';
 import 'site_window.dart';
+import 'vk_route.dart';
 
 class LoginRequired implements Exception {
   const LoginRequired(this.service);
@@ -30,6 +31,28 @@ abstract class WebLibrary {
   static const _loadTimeout = Duration(seconds: 40);
   static final _open = <WebLibrary>{};
   Webview? _view;
+  VkRoute? _route;
+
+  Future<Webview> _openView(Future<Webview> Function() create, int turn) async {
+    if (this is! VkLibrary) return create();
+    if (turn != _turn) throw VkRouteError();
+    final route = _route = VkRoute.library();
+    route.onFailure = () {
+      if (turn == _turn) stop();
+    };
+    try {
+      await route.check();
+      final window = await route.create(() async => VkWindow(await create()));
+      if (turn != _turn) {
+        window.close();
+        throw VkRouteError();
+      }
+      return (window as VkWindow).view;
+    } catch (_) {
+      if (turn == _turn) stop();
+      rethrow;
+    }
+  }
 
   /// Меняется при каждом закрытии: устаревшее открытие узнаёт, что оно лишнее.
   int _turn = 0;
@@ -79,19 +102,22 @@ abstract class WebLibrary {
     // На macOS плагин всегда показывает новое окно. Для фонового обновления
     // оно создаётся крошечным, а рабочий размер получает уже скрытым.
     final tiny = Platform.isMacOS && !login;
-    final view = Platform.isAndroid
-        ? await SiteWindow.open(source, origins: origins, visible: login)
-        : await WebviewWindow.create(
-            configuration: CreateConfiguration(
-              title: title,
-              windowWidth: tiny ? 1 : 1000,
-              windowHeight: tiny ? 1 : 760,
-              titleBarHeight: 0,
-              userDataFolderWindows: _windowsData,
-              openHidden: !login,
-              denyCameraAndMicrophone: true,
+    final view = await _openView(
+      () async => Platform.isAndroid
+          ? await SiteWindow.open(source, origins: origins, visible: login)
+          : await WebviewWindow.create(
+              configuration: CreateConfiguration(
+                title: title,
+                windowWidth: tiny ? 1 : 1000,
+                windowHeight: tiny ? 1 : 760,
+                titleBarHeight: 0,
+                userDataFolderWindows: _windowsData,
+                openHidden: !login,
+                denyCameraAndMicrophone: true,
+              ),
             ),
-          );
+      turn,
+    );
     if (turn != _turn) {
       view.close();
       throw StateError('Окно $service закрыто');
@@ -100,7 +126,7 @@ abstract class WebLibrary {
     _open.add(this);
     unawaited(
       view.onClose.then((_) {
-        if (identical(_view, view)) _view = null;
+        if (identical(_view, view)) stop();
       }),
     );
     try {
@@ -114,6 +140,7 @@ abstract class WebLibrary {
       if (!Platform.isAndroid) {
         view.addScriptToExecuteOnDocumentCreated(source);
       }
+      if (turn != _turn || !identical(_view, view)) throw VkRouteError();
       view.launch(login ? loginURL : homeURL);
       final deadline = DateTime.now().add(_loadTimeout);
       var signedOut = 0;
@@ -242,6 +269,8 @@ abstract class WebLibrary {
     _view = null;
     _open.remove(this);
     view?.close();
+    _route?.close();
+    _route = null;
   }
 }
 
@@ -279,6 +308,7 @@ class VkLibrary extends WebLibrary {
 
   /// Окно плеера только ищет адреса аудио и не мешает синхронизации.
   final bool player;
+  int get proxyPort => _route?.port ?? (throw VkRouteError());
   Future<void> _last = Future.value();
   DateTime _opened = DateTime(0);
   Timer? _idle;
