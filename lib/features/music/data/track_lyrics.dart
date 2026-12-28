@@ -1,7 +1,9 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:path/path.dart' as p;
 
 import '../domain/import.dart';
@@ -29,15 +31,23 @@ class TrackLyrics {
   final _missing = <String>{};
   DateTime? _busyUntil;
 
-  /// Пустой список: текста нет. Ошибка сети передаётся вызвавшему.
-  Future<List<LyricsLine>> request(MusicTrack track) =>
-      _active[track.id] ??= _load(track).whenComplete(() {
-        _active.remove(track.id);
-      });
+  /// Имя зависит и от названия: после его исправления текст ищется заново.
+  File file(MusicTrack track) {
+    final song = [track.title, ...track.artists].join('\n');
+    final hash = '${sha256.convert(utf8.encode(song))}'.substring(0, 16);
+    return File(p.join(directory.path, '${track.id}-$hash.lrc'));
+  }
 
-  Future<List<LyricsLine>> _load(MusicTrack track) async {
-    if (_missing.contains(track.id)) return const [];
-    final file = File(p.join(directory.path, '${track.id}.lrc'));
+  /// Пустой список: текста нет. Ошибка сети передаётся вызвавшему.
+  Future<List<LyricsLine>> request(MusicTrack track) {
+    final target = file(track);
+    return _active[target.path] ??= _load(track, target).whenComplete(() {
+      _active.remove(target.path);
+    });
+  }
+
+  Future<List<LyricsLine>> _load(MusicTrack track, File file) async {
+    if (_missing.contains(file.path)) return const [];
     try {
       if (await file.exists()) return parse(await file.readAsString());
     } on FileSystemException {
@@ -45,7 +55,7 @@ class TrackLyrics {
     }
     final text = await _find(track);
     if (text == null) {
-      _missing.add(track.id);
+      _missing.add(file.path);
       return const [];
     }
     try {
@@ -142,14 +152,24 @@ class TrackLyrics {
   }().timeout(_wait);
 
   static final _stamp = RegExp(r'\[(\d+):(\d{1,2}(?:[.:]\d+)?)\]');
+  static final _offset = RegExp(
+    r'^\[offset:\s*([+-]?\d+)\s*\]$',
+    caseSensitive: false,
+  );
   static final _tag = RegExp(r'^\[[a-z#]+:.*\]$', caseSensitive: false);
 
   /// Разбирает LRC и обычный текст. У строки может быть несколько отметок.
   static List<LyricsLine> parse(String source) {
     final timed = <({double at, String text})>[];
     final plain = <LyricsLine>[];
+    // Общий сдвиг в миллисекундах: с плюсом строки появляются раньше.
+    var shift = 0.0;
     for (final raw in const LineSplitter().convert(source)) {
       final line = raw.trim();
+      if (_offset.firstMatch(line) case final match?) {
+        shift = int.parse(match[1]!) / 1000;
+        continue;
+      }
       final stamps = _stamp.allMatches(line).toList();
       final text = line.replaceAll(_stamp, '').trim();
       for (final stamp in stamps) {
@@ -167,7 +187,9 @@ class TrackLyrics {
       return plain;
     }
     timed.sort((a, b) => a.at.compareTo(b.at));
-    return [for (final line in timed) (at: line.at, text: line.text)];
+    return [
+      for (final line in timed) (at: max(0, line.at - shift), text: line.text),
+    ];
   }
 
   /// Строка, которую поют на секунде [position]; -1 до начала.

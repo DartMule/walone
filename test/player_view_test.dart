@@ -64,13 +64,15 @@ void main() {
       track = await music.repository.prepareFile(file.path);
       await music.accept([track], playlistID: allMusicID);
       await Directory('${root.path}/LyricsCache').create();
-      await File('${root.path}/LyricsCache/${track.id}.lrc').writeAsString(
-        [
-          for (var i = 0; i < 20; i++)
-            '[00:${'${i * 3}'.padLeft(2, '0')}.00] Строка $i подлиннее, чтобы '
-                'переносилась',
-        ].join('\n'),
-      );
+      await music.repository.lyrics
+          .file(track)
+          .writeAsString(
+            [
+              for (var i = 0; i < 20; i++)
+                '[00:${'${i * 3}'.padLeft(2, '0')}.00] Строка $i подлиннее, чтобы '
+                    'переносилась',
+            ].join('\n'),
+          );
       await music.play(trackID: track.id, playlistID: allMusicID);
     });
     addTearDown(() async {
@@ -177,6 +179,11 @@ void main() {
     await tap(tester, find.text('Добавить в плейлист…'));
     await tap(tester, find.text('Готово'));
     await tap(tester, find.byTooltip('Действия с треком'));
+    // Песня сменилась при открытом меню: действие относится к прежней.
+    await tester.runAsync(
+      () => music.play(trackID: track.id, playlistID: allMusicID),
+    );
+    await settle(tester);
     await tap(tester, find.text('Найти другую запись…'));
     expect(wanted, ['Онлайн']);
     expect(find.byType(NowPlaying), findsNothing);

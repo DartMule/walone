@@ -203,6 +203,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Свернуть'), findsOneWidget);
     expect(find.text('2:00'), findsOneWidget);
+    // После поворота мини-плеер под большим уже другой, меню работает.
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Действия с треком'));
+    await tester.pumpAndSettle();
+    expect(find.text('Изменить трек…'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    tester.view.physicalSize = const Size(360, 720);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Таймер сна'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Своё время'));
@@ -275,6 +284,9 @@ void main() {
     await openTab('Музыка');
     // Позиция трека не перестраивает вкладку целиком.
     await tester.tap(find.text('Плейлисты'));
+    await tester.pumpAndSettle();
+    // Прежние сохранения закончены: дальше медиатеку никто не меняет.
+    await tester.runAsync(() => session.music.select(allMusicID));
     await tester.pumpAndSettle();
     final rebuilt = <String>[];
     debugOnRebuildDirtyWidget = (element, _) =>
@@ -526,6 +538,15 @@ void main() {
     await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
     await tester.pumpAndSettle();
     expect(find.text('Выбрано: 1'), findsOneWidget);
+    // Во время импорта медиатека не меняется, и кнопки об этом говорят.
+    final delete = find.widgetWithIcon(IconButton, Icons.delete_outline);
+    expect(tester.widget<IconButton>(delete).onPressed, isNotNull);
+    session.music.setImporting(true);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<IconButton>(delete).onPressed, isNull);
+    session.music.setImporting(false);
+    await tester.pumpAndSettle();
     await tester.binding.handlePopRoute();
     await tester.pumpAndSettle();
     expect(find.text('Выбрано: 1'), findsNothing);

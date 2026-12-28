@@ -188,17 +188,16 @@ class MusicRepository {
   };
 
   /// Обложка и текст песни остаются с ней, когда у неё меняется ID.
-  Future<void> carryExtras(String from, String to) async {
-    for (final (folder, name) in [
-      (covers.directory, '.jpg'),
-      (covers.directory, '_large.jpg'),
-      (lyrics.directory, '.lrc'),
+  Future<void> carryExtras(MusicTrack from, MusicTrack to) async {
+    File cover(MusicTrack track, String name) =>
+        File(p.join(covers.directory.path, '${track.id}$name'));
+    for (final (file, target) in [
+      (cover(from, '.jpg'), cover(to, '.jpg')),
+      (cover(from, '_large.jpg'), cover(to, '_large.jpg')),
+      (lyrics.file(from), lyrics.file(to)),
     ]) {
       try {
-        final file = File(p.join(folder.path, '$from$name'));
-        if (await file.exists()) {
-          await file.copy(p.join(folder.path, '$to$name'));
-        }
+        if (await file.exists()) await file.copy(target.path);
       } on FileSystemException {
         // Без них трек играет, а с сетью они загрузятся заново.
       }

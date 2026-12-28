@@ -229,6 +229,12 @@ class _TimerPageState extends State<TimerPage> {
         onPressed: () => setState(() => _own = true),
       ),
     ];
+    // Числа могут совпасть с готовыми: счётчики остаются, пока их крутят.
+    void tune({int? work, int? rest, int? repeats}) {
+      setState(() => _own = true);
+      cubit.configure(workMinutes: work, restMinutes: rest, repeats: repeats);
+    }
+
     final steps = [
       _Stepper(
         label: t('Работа, мин', 'Focus, min'),
@@ -236,7 +242,7 @@ class _TimerPageState extends State<TimerPage> {
         value: state.workMinutes,
         min: 1,
         max: 180,
-        onChanged: (v) => cubit.configure(workMinutes: v),
+        onChanged: (v) => tune(work: v),
       ),
       _Stepper(
         label: t('Отдых, мин', 'Rest, min'),
@@ -244,7 +250,7 @@ class _TimerPageState extends State<TimerPage> {
         value: state.restMinutes,
         min: 1,
         max: 60,
-        onChanged: (v) => cubit.configure(restMinutes: v),
+        onChanged: (v) => tune(rest: v),
       ),
       _Stepper(
         label: t('Повторы', 'Repeats'),
@@ -252,7 +258,7 @@ class _TimerPageState extends State<TimerPage> {
         value: state.repeats,
         min: 1,
         max: 12,
-        onChanged: (v) => cubit.configure(repeats: v),
+        onChanged: (v) => tune(repeats: v),
       ),
     ];
     return LayoutBuilder(

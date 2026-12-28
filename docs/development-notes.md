@@ -584,7 +584,8 @@ KeyboardAudio.swift и копирует ресурсы из `tool/resource_sourc
 и побайтное совпадение WAV, лицензий и VK-скриптов с источниками проекта.
 `tool/resource_sources/bundled-sha256.json` фиксирует контрольные суммы ресурсов; при намеренном изменении записей обновляйте эталон отдельно.
 
-Инструменты повторной подготовки звуков (нужен FFmpeg):
+Инструменты повторной подготовки звуков (нужен FFmpeg, для атмосферы ещё
+`afconvert` из macOS):
 
 ```sh
 python3 tool/audio/prepare-keyboard-sounds.py

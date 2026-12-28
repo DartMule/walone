@@ -128,13 +128,14 @@ void main() {
     repository.online.loader = (_, target, _) => target.writeAsString('10');
     await music.accept([track], playlistID: allMusicID);
     final old = track.id;
-    for (final (folder, name) in [
-      (repository.covers.directory, '$old.jpg'),
-      (repository.covers.directory, '${old}_large.jpg'),
-      (repository.lyrics.directory, '$old.lrc'),
+    final covers = repository.covers.directory.path;
+    for (final file in [
+      File(p.join(covers, '$old.jpg')),
+      File(p.join(covers, '${old}_large.jpg')),
+      repository.lyrics.file(track),
     ]) {
-      await folder.create(recursive: true);
-      await File(p.join(folder.path, name)).writeAsString('[00:01.00]Слова');
+      await file.create(recursive: true);
+      await file.writeAsString('[00:01.00]Слова');
     }
     await music.downloadAll([track]);
     final saved = repository.library.tracks.single;

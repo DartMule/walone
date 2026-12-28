@@ -99,6 +99,8 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
       ),
     ];
     final wide = MediaQuery.sizeOf(context).width >= 720;
+    // Контекст всего экрана: мини-плеер при повороте создаётся заново.
+    void open() => _openPlayer(context, _findOther);
     final scaffold = Scaffold(
       body: SafeArea(
         // Сцена «Фокуса» заходит под строку состояния.
@@ -133,7 +135,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
                       _ => const _Stats(),
                     },
                   ),
-                  if (wide) _Player(onFindOther: _findOther),
+                  if (wide) _Player(onOpen: open),
                 ],
               ),
             ),
@@ -148,7 +150,7 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
               child: Column(
                 mainAxisSize: MainAxisSize.min,
                 children: [
-                  _Player(docked: true, onFindOther: _findOther),
+                  _Player(docked: true, onOpen: open),
                   NavigationBar(
                     height: 68,
                     backgroundColor: Colors.transparent,
@@ -468,6 +470,7 @@ class _LibraryState extends State<_Library> {
 
   /// Отмеченные долгим нажатием; пока они есть, нажатие отмечает следующие.
   final _picked = <String>{};
+  bool _allMatches = false;
 
   /// Шапка переезжает между списками вместе с полем поиска и его фокусом.
   final _header = GlobalKey();
@@ -546,7 +549,10 @@ class _LibraryState extends State<_Library> {
     for (final results in found.values) {
       results.ignore();
     }
-    setState(() => _found = found);
+    setState(() {
+      _found = found;
+      _allMatches = false;
+    });
   }
 
   void _clearSearch() => setState(() {
@@ -569,8 +575,9 @@ class _LibraryState extends State<_Library> {
   Widget _pickedBar(
     MusicCubit music,
     MusicLibrary library,
-    List<MusicTrack> tracks,
-  ) => Row(
+    List<MusicTrack> tracks, {
+    required bool busy,
+  }) => Row(
     children: [
       IconButton(
         tooltip: context.text('Закончить выделение', 'Cancel selection'),
@@ -595,7 +602,7 @@ class _LibraryState extends State<_Library> {
       ),
       IconButton(
         tooltip: context.text('Добавить в плейлист', 'Add to playlist'),
-        onPressed: library.playlists.isEmpty
+        onPressed: busy || library.playlists.isEmpty
             ? null
             : () async {
                 final id = await showDialog<String>(
@@ -621,19 +628,21 @@ class _LibraryState extends State<_Library> {
       ),
       IconButton(
         tooltip: context.text('Удалить из медиатеки', 'Delete from library'),
-        onPressed: () async {
-          if (!await _confirm(
-            context,
-            context.text(
-              'Удалить выбранные треки (${_picked.length}) из медиатеки и всех плейлистов? Удаление передастся при обмене.',
-              'Delete ${_picked.length} selected tracks from the library and all playlists? Deletion will sync.',
-            ),
-          )) {
-            return;
-          }
-          await music.removeTracks({..._picked});
-          if (mounted) setState(_picked.clear);
-        },
+        onPressed: busy
+            ? null
+            : () async {
+                if (!await _confirm(
+                  context,
+                  context.text(
+                    'Удалить выбранные треки (${_picked.length}) из медиатеки и всех плейлистов? Удаление передастся при обмене.',
+                    'Delete ${_picked.length} selected tracks from the library and all playlists? Deletion will sync.',
+                  ),
+                )) {
+                  return;
+                }
+                await music.removeTracks({..._picked});
+                if (mounted) setState(_picked.clear);
+              },
         icon: const Icon(Icons.delete_outline),
       ),
     ],
@@ -715,7 +724,7 @@ class _LibraryState extends State<_Library> {
     // Своё сверху, но длинный список увёл бы выдачу из интернета за экран.
     final tracks = _replacing != null
         ? const <MusicTrack>[]
-        : _found != null
+        : _found != null && !_allMatches
         ? matches.take(5).toList()
         : matches;
     _picked.retainAll(library.tracks.map((t) => t.id));
@@ -903,7 +912,7 @@ class _LibraryState extends State<_Library> {
             child: WaveCard(music: music, russian: context.russian),
           ),
         if (_picked.isNotEmpty)
-          _pickedBar(music, library, tracks)
+          _pickedBar(music, library, tracks, busy: busy)
         else if (!shelf && _replacing == null)
           Row(
             children: [
@@ -1025,11 +1034,25 @@ class _LibraryState extends State<_Library> {
           ),
       ],
     );
+    final more = _replacing == null && tracks.length < matches.length;
     final list = SliverList.builder(
       itemCount:
           tracks.length +
-          (query.isEmpty || sources == null || _found != null ? 0 : 1),
+          (more || query.isNotEmpty && sources != null && _found == null
+              ? 1
+              : 0),
       itemBuilder: (context, i) {
+        if (i == tracks.length && more) {
+          return TextButton(
+            onPressed: () => setState(() => _allMatches = true),
+            child: Text(
+              context.text(
+                'Показать все: ${matches.length}',
+                'Show all: ${matches.length}',
+              ),
+            ),
+          );
+        }
         if (i == tracks.length) {
           return ListTile(
             leading: const Icon(Icons.travel_explore),
@@ -1262,8 +1285,8 @@ void _openSources(
 );
 
 class _Player extends StatelessWidget {
-  const _Player({required this.onFindOther, this.docked = false});
-  final ValueChanged<MusicTrack> onFindOther;
+  const _Player({required this.onOpen, this.docked = false});
+  final VoidCallback onOpen;
 
   /// Часть нижней панели, а не отдельная карточка.
   final bool docked;
@@ -1289,7 +1312,7 @@ class _Player extends StatelessWidget {
             : BorderRadius.circular(WaloneDesign.playerRadius),
         clipBehavior: Clip.antiAlias,
         child: InkWell(
-          onTap: () => _openPlayer(context, onFindOther),
+          onTap: onOpen,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [

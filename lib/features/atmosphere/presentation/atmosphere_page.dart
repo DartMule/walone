@@ -242,7 +242,10 @@ class AtmosphereBar extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
           ),
         ),
-      if (on.isNotEmpty && (preset == null || changed))
+      // Набор запоминает и клавиатуру, она бывает в нём одна.
+      if ((on.isNotEmpty ||
+              cubit.keyboard != null && state.mix.keyboard.enabled) &&
+          (preset == null || changed))
         TextButton(
           style: button,
           onPressed: onSave,
