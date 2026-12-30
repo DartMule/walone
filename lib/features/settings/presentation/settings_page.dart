@@ -525,6 +525,28 @@ class AppearanceSettings extends StatelessWidget {
                   : 'Изменения применяются сразу и сохраняются автоматически.',
             ),
           ],
+          if (depth && Platform.isMacOS) ...[
+            const SizedBox(height: 20),
+            Text(
+              'Плеер в строке меню',
+              style: Theme.of(context).textTheme.titleMedium,
+            ),
+            const SizedBox(height: 8),
+            DesktopSelect<TrayLayout>(
+              value: appearance.trayLayout,
+              hint: 'Вид плеера',
+              items: const {
+                TrayLayout.queue: 'Плеер и очередь',
+                TrayLayout.mixer: 'Плеер и микшер',
+                TrayLayout.compact: 'Компактный',
+              },
+              onChanged: appearance.ready ? appearance.setTrayLayout : null,
+            ),
+            const SizedBox(height: 8),
+            const Text(
+              'Левый клик открывает плеер, правый — обычное меню Walone.',
+            ),
+          ],
           if (appearance.error != null)
             Text(
               appearance.error!,

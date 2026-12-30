@@ -23,6 +23,59 @@ class MemoryAppearanceStore extends JsonStore {
 }
 
 void main() {
+  testWidgets('Вид плеера в строке меню сохраняется независимо от основного', (
+    tester,
+  ) async {
+    final store = MemoryAppearanceStore()
+      ..saved = {'followSystem': true, 'trayLayout': 'unknown'};
+    const channel = MethodChannel('dev.soyjanks.walone/appearance');
+    final messenger = tester.binding.defaultBinaryMessenger;
+    final layouts = <String>[];
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'trayAppearance') {
+        layouts.add(call.arguments['layout'] as String);
+      }
+      return <String, dynamic>{};
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    Future<WaloneGlassHostState> open() async {
+      await tester.pumpWidget(
+        MaterialApp(
+          home: WaloneGlassHost(
+            store: store,
+            child: const Scaffold(
+              body: SingleChildScrollView(child: AppearanceSettings()),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      return tester.state<WaloneGlassHostState>(find.byType(WaloneGlassHost));
+    }
+
+    final host = await open();
+    expect(host.trayLayout, TrayLayout.queue);
+    if (Platform.isMacOS) {
+      final selector = find.byType(DesktopSelect<TrayLayout>);
+      await tester.ensureVisible(selector);
+      await tester.tap(selector);
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Плеер и микшер').last);
+      await tester.pumpAndSettle();
+      expect(host.trayLayout, TrayLayout.mixer);
+      host.setTrayLayout(TrayLayout.compact);
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(store.saved!['trayLayout'], 'compact');
+      await tester.pumpWidget(const SizedBox.shrink());
+      expect((await open()).trayLayout, TrayLayout.compact);
+      expect(layouts, ['queue', 'mixer', 'compact', 'compact']);
+      expect(store.saved!['compactPlayer'], true);
+    } else {
+      expect(find.byType(DesktopSelect<TrayLayout>), findsNothing);
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
   for (final saved in [
     null,
     <String, dynamic>{'followSystem': true},
@@ -471,6 +524,7 @@ void main() {
     var increaseContrast = true;
     final messenger = tester.binding.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(channel, (call) async {
+      if (call.method == 'trayAppearance') return null;
       expect(call.method, 'accessibility');
       return {
         'reduceTransparency': reduceTransparency,

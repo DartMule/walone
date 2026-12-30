@@ -59,6 +59,7 @@ void main() {
     String? id,
     String? version,
     bool? ready,
+    bool? visible,
     String? volumeChannel,
     double? value,
   }) async {
@@ -71,6 +72,7 @@ void main() {
           'id': id,
           'version': version,
           'ready': ready,
+          'visible': visible,
           'channel': volumeChannel,
           'value': value,
         }),
@@ -361,6 +363,42 @@ void main() {
       'name': 'Дождь & музыка',
     });
   });
+
+  test(
+    'Панель получает очередь только при открытии и управляет текущим треком',
+    () async {
+      final tracks = [
+        for (var index = 0; index < 2; index++)
+          await music.repository.prepareFile(
+            (await File(p.join(root.path, 'panel$index.wav'))
+                    .writeAsString('${10 + index}'))
+                .path,
+          ),
+      ];
+      await music.accept(tracks, newPlaylistName: 'Музыка');
+      await action('toggleMusic');
+      final panels = calls.where((call) => call.method == 'updateTrayPanel');
+      expect(panels, isEmpty);
+      await action('trayPanel', visible: true);
+      expect(panels.last.arguments['id'], tracks.first.id);
+      expect(panels.last.arguments['queue'].single['id'], tracks.last.id);
+      await action('queueTrack', id: tracks.last.id);
+      expect(music.state.library.trackID, tracks.last.id);
+      await action('seek', id: tracks.first.id, value: 3);
+      expect(music.state.position, 0);
+      await action('seek', id: tracks.last.id, value: 4);
+      expect(music.state.position, 4);
+      await action('repeat');
+      expect(music.state.library.repeatMode.name, 'playlist');
+      await action('shuffle');
+      expect(music.state.library.shuffled, isTrue);
+      await action('trayPanel', visible: false);
+      final count = panels.length;
+      await action('seek', id: tracks.last.id, value: 5);
+      await Future<void>.delayed(Duration.zero);
+      expect(panels.length, count);
+    },
+  );
 
   test('Плеер трея управляет музыкой и обновляет название и паузу', () async {
     Map<dynamic, dynamic> snapshot() =>
