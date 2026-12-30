@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/music/data/vk_session.dart';
@@ -299,6 +300,53 @@ void main() {
       await failed.future.timeout(const Duration(seconds: 4));
       expect(await response.moveNext(), isFalse);
       expect(() => route.port, throwsA(isA<VkRouteError>()));
+    });
+
+    test('Подтверждение входа в приложении VK не закрывает окно', () async {
+      var online = true, waiting = true, checks = 0;
+      route = VkRoute.withLookup((host, index) {
+        checks++;
+        return online ? lookup(host, index) : throw VkRouteError();
+      }, networkSnapshot: () async => 'wifi');
+      addTearDown(route.close);
+      var failures = 0;
+      route.onFailure = () => failures++;
+      route.waitWhile(() => waiting);
+      await start();
+      final binding = TestWidgetsFlutterBinding.instance;
+      addTearDown(
+        () => binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed),
+      );
+      Future<void> leave() async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.paused);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      Future<void> back() async {
+        binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+        await Future<void>.delayed(const Duration(milliseconds: 20));
+      }
+
+      final before = checks;
+      await leave();
+      expect(failures, 0);
+      await back();
+      expect(checks, greaterThan(before), reason: 'Маршрут проверен заново');
+      expect(route.port, greaterThan(0));
+      // Пока подтверждали вход, прямой путь пропал.
+      online = false;
+      await leave();
+      await back();
+      expect(failures, 1);
+      online = true;
+      waiting = false;
+      view = ProbeView();
+      route = VkRoute.withLookup(lookup, networkSnapshot: () async => 'wifi')
+        ..onFailure = (() => failures++)
+        ..waitWhile(() => waiting);
+      await start();
+      await leave();
+      expect(failures, 2, reason: 'Без входа маршрут закрывается, как прежде');
     });
 
     test('Односторонняя загрузка не прерывается по таймеру клиента', () async {

@@ -39,15 +39,22 @@ class SiteWindow implements Webview {
       });
       return _open[id!] = SiteWindow._(id);
     } on PlatformException {
-      throw StateError(
-        'Не удалось открыть страницу. Обновите «Android System WebView» в Google Play.',
-      );
+      throw _outdated();
     }
   }
 
+  static StateError _outdated() => StateError(
+    'Не удалось открыть страницу. Обновите «Android System WebView» в Google Play.',
+  );
+
   /// Закрывает страницы профиля и удаляет их вход.
-  static Future<void> clear(String? profile) =>
-      _channel.invokeMethod<void>('clear', {'profile': profile});
+  static Future<void> clear(String? profile) async {
+    try {
+      await _channel.invokeMethod<void>('clear', {'profile': profile});
+    } on PlatformException {
+      throw _outdated();
+    }
+  }
 
   void _finish() {
     if (!_closed.isCompleted) _closed.complete();

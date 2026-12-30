@@ -127,7 +127,8 @@ class _Soundcloud extends SoundcloudAudio {
 
 /// Отдаёт длительность вместо звука: её читает FakeAudio.
 class _Client implements HttpClient {
-  _Client(this.body, this.status);
+  _Client(this.body, this.status, [this.wait]);
+  final Future<void> Function()? wait;
   @override
   set findProxy(String Function(Uri)? resolve) {
     proxy = resolve;
@@ -137,7 +138,11 @@ class _Client implements HttpClient {
   final String body;
   final int status;
   @override
-  Future<HttpClientRequest> getUrl(Uri url) async => _Request(body, status);
+  Future<HttpClientRequest> getUrl(Uri url) async {
+    await wait?.call();
+    return _Request(body, status);
+  }
+
   @override
   void close({bool force = false}) {}
   @override
@@ -176,6 +181,8 @@ void main() {
   var refusals = 0;
   late _Youtube youtube;
   late _Client download;
+  Completer<void>? slow;
+  late Completer<void> asked;
   final track = MusicTrack.online(
     key: 'spotify:1',
     title: 'Песня',
@@ -203,6 +210,10 @@ void main() {
     client: () => download = _Client(
       body,
       refusals-- > 0 ? HttpStatus.forbidden : status,
+      () async {
+        if (!asked.isCompleted) asked.complete();
+        await slow?.future;
+      },
     ),
   );
   setUp(() async {
@@ -214,6 +225,8 @@ void main() {
     catalog = [];
     refusals = 0;
     youtube = _Youtube();
+    slow = null;
+    asked = Completer();
   });
   tearDown(() => root.delete(recursive: true));
 
@@ -341,6 +354,57 @@ void main() {
     expect(online.directory.listSync(), isEmpty, reason: 'Без черновиков');
   });
 
+  test('Запись источника не отменяет «Только скачанное»', () async {
+    online.loader = (_, target, _) => target.writeAsString('200');
+    Future<void>? change;
+    online.cached.addListener(() => change ??= online.setOffline(true));
+    await online.fetch(track);
+    await change;
+    // Быстрое двойное нажатие: остаётся последнее.
+    final off = online.setOffline(false);
+    await online.setOffline(true);
+    await off;
+    expect(online.offline.value, isTrue);
+    final again = OnlineAudio(online.directory);
+    await again.loadSettings();
+    expect(again.offline.value, isTrue);
+  });
+
+  test('Пока аудио VK загружается, страница занята', () async {
+    vk.rows = [row('1_1')];
+    final sources = create();
+    await sources.initialize();
+    await sources.connect();
+    slow = Completer();
+    final loading = online.fetch(track);
+    await asked.future;
+    expect(vk.busy, isTrue);
+    slow!.complete();
+    await loading;
+    expect(vk.busy, isFalse);
+  });
+
+  test('Старый WebView при очистке входа просит обновление', () async {
+    const channel = MethodChannel('dev.soyjanks.walone/site');
+    final messenger =
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(
+      channel,
+      (_) => throw PlatformException(code: 'unavailable', message: 'outdated'),
+    );
+    addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+    await expectLater(
+      SiteWindow.clear('spotify'),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('Android System WebView'),
+        ),
+      ),
+    );
+  });
+
   test('Завершённый вход выключает VK до нового входа', () async {
     final sources = create();
     await sources.initialize();
@@ -442,6 +506,15 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
     }
 
+    // Настройки пишутся по очереди, и она могла начаться в тестовом времени.
+    Future<void> load(MusicTrack track) async {
+      var done = false;
+      await tester.runAsync(() async {
+        unawaited(online.fetch(track).then((_) => done = true));
+      });
+      await until(() => done);
+    }
+
     await tester.tap(find.text('Music'));
     await tester.pumpAndSettle();
 
@@ -528,7 +601,7 @@ void main() {
     // Значок сменяется, когда звук на диске; «Скачать» делает трек файлом.
     online.loader = (_, target, _) => target.writeAsString('200');
     final other = all().singleWhere((t) => t.title == 'Другое');
-    await tester.runAsync(() => online.fetch(other));
+    await load(other);
     await tester.pump();
     expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
     // Если источник известен, вместо облачка его логотип.
@@ -536,10 +609,8 @@ void main() {
       await target.writeAsString('200');
       worker.source = AudioSource.vk;
     };
-    await tester.runAsync(() async {
-      await online.remove(other);
-      await online.fetch(other);
-    });
+    await tester.runAsync(() => online.remove(other));
+    await load(other);
     await tester.pump();
     expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
     expect(

@@ -43,9 +43,7 @@ class OnlineAudio {
   final offline = ValueNotifier(false);
 
   Future<void> setOffline(bool value) async {
-    if (offline.value == value) return;
-    await _save(offline: value);
-    offline.value = value;
+    await _save(offline: value, saved: () => offline.value = value);
   }
 
   /// Браузер, из которого берётся вход в YouTube.
@@ -87,8 +85,7 @@ class OnlineAudio {
 
   /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
   Future<void> setLimit(int value) async {
-    await _save(limit: value);
-    limit = value;
+    await _save(limit: value, saved: () => limit = value);
     await prune();
   }
 
@@ -97,33 +94,47 @@ class OnlineAudio {
     Set<AudioSource>? off,
     String? Function()? browser,
   }) async {
-    order ??= this.order;
-    off ??= this.off;
-    final login = browser == null ? this.browser : browser();
-    await _save(order: order, off: off, browser: login);
-    this.order = order;
-    this.off = off;
-    this.browser = login;
+    await _save(
+      order: order,
+      off: off,
+      browser: browser,
+      saved: () {
+        this.order = order ?? this.order;
+        this.off = off ?? this.off;
+        if (browser != null) this.browser = browser();
+      },
+    );
     // Ненайденное раньше может найтись в другом источнике.
     missing.value = const {};
   }
 
+  Future<void> _saving = Future.value();
+
+  /// Файл один на все настройки, поэтому записи идут по очереди, и каждая
+  /// берёт состояние после предыдущей. [saved] применяет записанное.
   Future<void> _save({
     int? limit,
     List<AudioSource>? order,
     Set<AudioSource>? off,
-    String? browser,
+    String? Function()? browser,
     bool? offline,
-  }) => JsonStore(_settings).write({
-    'offline': offline ?? this.offline.value,
-    'limit': limit ?? this.limit,
-    'sources': [for (final source in order ?? this.order) source.name],
-    'off': [for (final source in off ?? this.off) source.name],
-    // Пустой [browser] вместе с [order] означает выход.
-    'browser': order == null ? this.browser : browser,
-    'chosen': _chosen,
-    'from': {for (final e in _from.entries) e.key: e.value.name},
-  });
+    void Function()? saved,
+  }) {
+    final result = _saving.then((_) async {
+      await JsonStore(_settings).write({
+        'offline': offline ?? this.offline.value,
+        'limit': limit ?? this.limit,
+        'sources': [for (final source in order ?? this.order) source.name],
+        'off': [for (final source in off ?? this.off) source.name],
+        'browser': browser == null ? this.browser : browser(),
+        'chosen': _chosen,
+        'from': {for (final e in _from.entries) e.key: e.value.name},
+      });
+      saved?.call();
+    });
+    _saving = result.then((_) {}, onError: (_) {});
+    return result;
+  }
 
   /// Лежит рядом с кэшем: внутри его удалила бы очистка.
   File get _settings => File('${directory.path}.json');

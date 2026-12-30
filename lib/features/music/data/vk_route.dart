@@ -74,6 +74,12 @@ class VkRoute {
   Completer<void>? _observed;
   void Function()? onFailure;
 
+  /// Пока [waiting] истинно, уход из Walone не закрывает маршрут.
+  void waitWhile(bool Function() waiting) => _watch
+    ..waiting = waiting
+    // Отказ закроет маршрут сам и сообщит через [onFailure].
+    ..returned = () => checkAccess().ignore();
+
   // Только рабочее окно Android проверяет собственный CONNECT.
   // Диагностический адаптер всегда остаётся в режиме проб.
   VkRoute.library() : _lookup = null {

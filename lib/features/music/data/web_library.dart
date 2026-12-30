@@ -40,6 +40,7 @@ abstract class WebLibrary {
     route.onFailure = () {
       if (turn == _turn) stop();
     };
+    route.waitWhile(() => turn == _turn && _loggingIn);
     try {
       await route.check();
       final window = await route.create(() async => VkWindow(await create()));
@@ -112,7 +113,7 @@ abstract class WebLibrary {
   bool _loggingIn = false;
 
   /// Страница сейчас нужна: фоновое обновление другого сервиса подождёт.
-  bool get _busy => _loggingIn;
+  bool get busy => _loggingIn;
 
   /// Прокси VK на Android действует на все страницы приложения, поэтому
   /// VK и другой сервис не открываются одновременно.
@@ -127,7 +128,7 @@ abstract class WebLibrary {
       return;
     }
     final pages = _open.whereType<VkLibrary>().toList();
-    if (pages.any((vk) => login ? vk._loggingIn : vk._busy)) {
+    if (pages.any((vk) => login ? vk._loggingIn : vk.busy)) {
       throw ImportTemporaryFailure('Сейчас открыт VK. Попробуйте позже.');
     }
     for (final vk in pages) {
@@ -524,8 +525,21 @@ class VkLibrary extends WebLibrary {
   }
 
   bool _asking = false;
+  int _loads = 0;
+
+  /// Аудио идёт через прокси этой страницы и после ответа с адресом:
+  /// до конца [action] другой сервис её не закроет.
+  Future<T> hold<T>(Future<T> Function() action) async {
+    _loads++;
+    try {
+      return await action();
+    } finally {
+      _loads--;
+    }
+  }
+
   @override
-  bool get _busy => super._busy || _asking;
+  bool get busy => super.busy || _asking || _loads > 0;
 
   static Uri? _address(Object? url) {
     final uri = url is String ? Uri.tryParse(url) : null;

@@ -9,6 +9,7 @@ import '../../../core/widgets.dart';
 import '../data/web_library.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
+import 'import_messages.dart';
 import 'playlist_shelf.dart';
 
 /// Плейлист сервиса и то, что о нём уже известно Walone.
@@ -742,7 +743,9 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
                             contentPadding: EdgeInsets.zero,
                             controlAffinity: ListTileControlAffinity.leading,
                             title: Text(
-                              list.name,
+                              list.uri == sync.session.likedURI
+                                  ? _t(list.name, 'Liked songs')
+                                  : list.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -796,13 +799,16 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
             if (state.status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text(state.status, style: theme.textTheme.bodySmall),
+                child: Text(
+                  importMessage(state.status, russian: russian),
+                  style: theme.textTheme.bodySmall,
+                ),
               ),
             if (state.error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: SelectableText(
-                  state.error!,
+                  importMessage(state.error!, russian: russian),
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
               ),

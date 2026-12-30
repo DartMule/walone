@@ -26,6 +26,7 @@ import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/domain/import.dart'
     show ImportProvider, MusicLink, searchTitle;
+import 'features/music/presentation/import_messages.dart';
 import 'features/music/presentation/import_cubit.dart';
 import 'features/music/presentation/library_sync.dart';
 import 'features/music/presentation/offline_bar.dart';
@@ -678,6 +679,7 @@ class _LibraryState extends State<_Library> {
       'Импортируем… Звук трека ищется при запуске: название и исполнители уходят в SoundCloud, YouTube и VK, если вы вошли.',
       'Importing… Audio is found on play: title and artists are sent to SoundCloud, YouTube, and VK if signed in.',
     );
+    final russian = context.russian;
     bool busy() => importer.state.busy || importer.music.state.importing;
     // Спрашивать о написании каждого исполнителя на телефоне незачем.
     Future<String?> artist(String _, List<String> matches) async =>
@@ -711,7 +713,7 @@ class _LibraryState extends State<_Library> {
       );
     }
     final result = importer.state;
-    say(result.error ?? result.status);
+    say(importMessage(result.error ?? result.status, russian: russian));
   }
 
   Future<void> _add(BuildContext context) async {

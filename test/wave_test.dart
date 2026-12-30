@@ -336,6 +336,29 @@ void main() {
       await until(() => current().title == 'есть' && music.state.playing);
     });
 
+    test('Запоздалое продолжение прежней волны не попадает в новую', () async {
+      music.wave.radio = (_) async => [song('1')];
+      await music.wave.start();
+      final stale = Completer<List<MusicTrack>>();
+      music.wave.radio = (_) => stale.future;
+      await until(() => music.state.playing);
+      await until(() => music.wave.extending);
+      await music.play(trackID: own.id, playlistID: allMusicID);
+      final more = Completer<List<MusicTrack>>();
+      var asks = 0;
+      music.wave.radio = (_) =>
+          asks++ == 0 ? Future.value([song('new')]) : more.future;
+      await music.wave.start();
+      stale.complete([song('stale')]);
+      await until(() => music.state.playing && asks > 1);
+      expect(library().wave.map((t) => t.title), ['new']);
+      // Старый ответ не мешает новой волне продолжаться.
+      expect(music.wave.extending, isTrue);
+      more.complete([song('next')]);
+      await until(() => !music.wave.extending);
+      expect(library().wave.map((t) => t.title), ['new', 'next']);
+    });
+
     test('Испорченная память волны не мешает её включить', () async {
       await music.close();
       for (final broken in <Map<String, Object>>[

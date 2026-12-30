@@ -49,6 +49,9 @@ class MusicWave {
   /// Подбирается продолжение. Кнопку волны это не занимает.
   bool extending = false;
 
+  /// Номер волны: продолжение, которое подбирали для прежней, ей не нужно.
+  int _run = 0;
+
   static const _seeds = 5;
   static const _batch = 25;
 
@@ -119,6 +122,9 @@ class MusicWave {
       }
       // Пока подбирали, пользователь поставил паузу или включил другое.
       if (music.gestures != before) return;
+      _run++;
+      extending = false;
+      _extended = null;
       await music.playWave(tracks);
     } catch (_) {
       if (!_closed) {
@@ -200,12 +206,13 @@ class MusicWave {
 
   Future<void> _extend() async {
     if (music.offline.value) return;
+    final run = _run;
     extending = true;
     try {
       final tracks = await _pick();
-      if (_closed) return;
+      if (_closed || run != _run) return;
       await music.extendWave(tracks);
-      if (_closed || _waiting != music.gestures) return;
+      if (_closed || run != _run || _waiting != music.gestures) return;
       _waiting = null;
       final library = music.repository.library;
       final index = library.wave.indexWhere((t) => t.id == library.trackID);
@@ -215,7 +222,7 @@ class MusicWave {
     } catch (_) {
       // Попробует следующий трек или конец очереди.
     } finally {
-      extending = false;
+      if (run == _run) extending = false;
     }
   }
 
