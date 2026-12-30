@@ -13,6 +13,7 @@ import '../../atmosphere/presentation/atmosphere_cubit.dart';
 import '../domain/import.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
+import 'offline_bar.dart';
 import 'music_cubit.dart';
 import 'music_dialogs.dart';
 import 'now_playing.dart';
@@ -73,6 +74,22 @@ class MusicPageState extends State<MusicPage> {
   double _shelfOffset = 0;
   String? _selectionView;
   int? _anchor;
+
+  late final _online = context.read<MusicCubit>().repository.online;
+  late final _availability = Listenable.merge([
+    _online.offline,
+    _online.cached,
+  ]);
+
+  @override
+  void initState() {
+    super.initState();
+    _availability.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
 
   void _toggle(List<MusicTrack> tracks, int index, bool value) => setState(() {
     _selecting = true;
@@ -247,6 +264,7 @@ class MusicPageState extends State<MusicPage> {
 
   @override
   void dispose() {
+    _availability.removeListener(_changed);
     _search.dispose();
     _searchFocus.dispose();
     _scroll.dispose();
@@ -412,10 +430,12 @@ class MusicPageState extends State<MusicPage> {
       state.active ? cubit.pause() : cubit.play();
       return;
     }
-    final ids = playlist.trackIDs;
+    final tracks = cubit.visible(state.library.tracksIn(playlist.id));
     cubit.play(
       playlistID: playlist.id,
-      trackID: ids[state.library.shuffle ? Random().nextInt(ids.length) : 0],
+      trackID:
+          tracks[state.library.shuffle ? Random().nextInt(tracks.length) : 0]
+              .id,
     );
   }
 
@@ -522,6 +542,7 @@ class MusicPageState extends State<MusicPage> {
         ),
       ),
       const SizedBox(width: 4),
+      OfflineButton(music: context.read<MusicCubit>()),
       PopupMenuButton<String>(
         tooltip: 'Действия с плейлистом и медиатекой',
         icon: const Icon(Icons.more_horiz_rounded, size: 20),
@@ -696,9 +717,12 @@ class MusicPageState extends State<MusicPage> {
         : savedPlaylist
         ? _Tab.playlists
         : _Tab.artists;
-    _selected.retainAll(library.tracks.map((t) => t.id));
+    // Скрытое не остаётся отмеченным: иначе попало бы под удаление.
+    _selected.retainAll(cubit.visible(library.tracks).map((t) => t.id));
     final query = _query.trim().toLowerCase();
-    final all = library.tracksIn(playlist.id);
+    final whole = library.tracksIn(playlist.id);
+    final offline = cubit.offline.value;
+    final all = cubit.visible(whole);
     // При вводе видны только результаты: своё, ниже интернет.
     final searching = _shelf == null && query.isNotEmpty;
     final matches = query.isEmpty
@@ -716,7 +740,9 @@ class MusicPageState extends State<MusicPage> {
         ? matches.take(5).toList()
         : matches;
     _shown = tracks;
-    final reorderable = savedPlaylist && query.isEmpty && !_selecting;
+    // Номера строк сокращённого списка не совпадают с местами в плейлисте.
+    final reorderable =
+        savedPlaylist && query.isEmpty && !_selecting && !offline;
     final here = library.playingID == playlist.id && state.active;
     final listen = OutlinedButton.icon(
       onPressed: all.isEmpty ? null : () => _listen(state, playlist),
@@ -762,6 +788,15 @@ class MusicPageState extends State<MusicPage> {
           ),
         ),
         const SizedBox(width: 8),
+        if (!offline && whole.any((t) => t.online))
+          IconButton(
+            tooltip:
+                'Скачать всё: ${trackCount(whole.where((t) => t.online).length)}',
+            onPressed: state.importing
+                ? null
+                : () => importer.downloadOnline({for (final t in whole) t.id}),
+            icon: const Icon(Icons.download_outlined),
+          ),
         listen,
       ],
     );
@@ -871,6 +906,7 @@ class MusicPageState extends State<MusicPage> {
                 title,
               ],
             ],
+            OfflineBar(music: cubit, shown: all.length, total: whole.length),
             if (state.error != null)
               SelectableText(
                 state.error!,
@@ -905,6 +941,7 @@ class MusicPageState extends State<MusicPage> {
                     query.isEmpty &&
                     opened == _Tab.tracks &&
                     all.isNotEmpty &&
+                    !offline &&
                     !_selecting)
                   SliverPadding(
                     padding: const EdgeInsets.fromLTRB(
@@ -926,6 +963,16 @@ class MusicPageState extends State<MusicPage> {
                     artists: shelf == _Tab.artists,
                     query: query,
                     onOpen: _open,
+                  )
+                else if (all.isEmpty && whole.isNotEmpty && !searching)
+                  const SliverToBoxAdapter(
+                    child: Padding(
+                      padding: EdgeInsets.all(24),
+                      child: Text(
+                        'Здесь пока ничего не скачано.',
+                        textAlign: TextAlign.center,
+                      ),
+                    ),
                   )
                 else if (all.isEmpty && !searching)
                   SliverToBoxAdapter(child: _empty(state, opened))

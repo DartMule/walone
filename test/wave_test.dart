@@ -404,6 +404,22 @@ void main() {
       expect(library().playingID, waveMusicID);
     });
 
+    test('В режиме «Только скачанное» волна не ходит в сеть', () async {
+      var asked = 0;
+      music.wave.radio = (_) async {
+        asked++;
+        return [song('$asked')];
+      };
+      await music.wave.start();
+      await until(() => !music.wave.loading.value);
+      await music.setOffline(true);
+      final before = asked;
+      await music.next();
+      await music.next();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+      expect(asked, before);
+    });
+
     test('Пауза во время подбора отменяет волну', () async {
       final answer = Completer<List<MusicTrack>>();
       music.wave.radio = (_) => answer.future;

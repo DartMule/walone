@@ -1366,42 +1366,37 @@ class ImportCubit extends Cubit<ImportState> {
   }
 
   /// Сохраняет онлайн-треки файлами: они остаются на своих местах в плейлистах.
-  Future<void> downloadOnline(Set<String> ids) => _run((worker, root) async {
+  Future<void> downloadOnline(Set<String> ids) => _run((worker, _) async {
     final repository = music.repository;
     final tracks = repository.library.tracks
         .where((t) => t.online && ids.contains(t.id))
         .toList();
     if (tracks.isEmpty) throw StateError('Нет онлайн-треков для скачивания');
-    var saved = 0;
-    final failures = <String>[];
-    for (var i = 0; i < tracks.length; i++) {
-      worker.check();
-      final track = tracks[i];
-      _status('Скачиваем ${i + 1} из ${tracks.length}: ${track.title}');
-      final file = File(p.join(root.path, track.filename));
-      try {
-        if (await repository.online.ready(track)) {
-          await repository.online.file(track).copy(file.path);
-        } else {
-          await loadOnline(track, file, worker);
-        }
-        await music.saveOnline(track, file, check: worker.check);
-        saved++;
-      } on ImportCancelled {
-        rethrow;
-      } on ImportRateLimited {
-        rethrow;
-      } catch (error) {
-        worker.check();
-        failures.add(error is StateError ? error.message : '$error');
-      } finally {
-        if (await file.exists()) await file.delete();
-      }
+    final (:saved, :failures, :error) = await music.downloadEach(
+      [for (final track in tracks) track.id],
+      worker,
+      onStep: (done, track) =>
+          _status('Скачиваем ${done + 1} из ${tracks.length}: ${track.title}'),
+    );
+    if (error is ImportCancelled ||
+        error is ImportRateLimited ||
+        error is StorageFailure) {
+      throw error!;
     }
-    if (saved == 0) throw StateError(failures.take(5).join('\n'));
+    final reasons = failures.toSet().take(5);
+    if (saved == 0) {
+      throw StateError(
+        reasons.isEmpty
+            ? 'Нет онлайн-треков для скачивания'
+            : reasons.join('\n'),
+      );
+    }
     return [
       'Скачано: $saved из ${tracks.length}.',
-      ...failures.take(5),
+      ...reasons,
+      if (error is ImportTemporaryFailure &&
+          saved + failures.length < tracks.length)
+        'Загрузка остановлена. Повторите, когда появится связь.',
     ].join('\n');
   });
 

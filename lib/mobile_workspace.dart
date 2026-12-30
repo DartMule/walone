@@ -25,6 +25,7 @@ import 'features/music/data/shared_audio.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/domain/import.dart' show searchTitle;
+import 'features/music/presentation/offline_bar.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_dialogs.dart' show TrackEditDialog;
 import 'features/music/presentation/now_playing.dart' show NowPlaying;
@@ -474,6 +475,43 @@ class _LibraryState extends State<_Library> {
   /// Шапка переезжает между списками вместе с полем поиска и его фокусом.
   final _header = GlobalKey();
 
+  late final _online = context.read<MusicCubit>().repository.online;
+  late final _availability = Listenable.merge([
+    _online.offline,
+    _online.cached,
+    context.read<MusicCubit>().downloads,
+  ]);
+
+  @override
+  void initState() {
+    super.initState();
+    _availability.addListener(_changed);
+  }
+
+  void _changed() {
+    if (mounted) setState(() {});
+  }
+
+  Future<void> _downloadAll(List<MusicTrack> tracks) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final russian = context.russian;
+    final result = await context.read<MusicCubit>().downloadAll(tracks);
+    if (result == null || !messenger.mounted) return;
+    final (:saved, :failed, :error) = result;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          [
+            russian ? 'Скачано: $saved.' : 'Downloaded: $saved.',
+            if (failed > 0)
+              russian ? 'Не удалось: $failed.' : 'Failed: $failed.',
+            ?error,
+          ].join(' '),
+        ),
+      ),
+    );
+  }
+
   void _openShelf(int shelf) {
     setState(() {
       _picked.clear();
@@ -496,6 +534,7 @@ class _LibraryState extends State<_Library> {
 
   @override
   void dispose() {
+    _availability.removeListener(_changed);
     _search.dispose();
     super.dispose();
   }
@@ -672,7 +711,9 @@ class _LibraryState extends State<_Library> {
         : 2;
     final shelf = _shelf > 0;
     final query = _search.text.trim().toLowerCase();
-    final all = kind > 0 ? library.tracksIn(playlist) : library.tracks;
+    final whole = kind > 0 ? library.tracksIn(playlist) : library.tracks;
+    final offline = music.offline.value;
+    final all = music.visible(whole);
     final matches = query.isEmpty
         ? all
         : all
@@ -704,6 +745,7 @@ class _LibraryState extends State<_Library> {
           title: context.text('Музыка', 'Music'),
           sleep: false,
           actions: [
+            OfflineButton(music: music, russian: context.russian),
             PopupMenuButton<String>(
               enabled: !busy,
               icon: const Icon(Icons.add),
@@ -864,6 +906,7 @@ class _LibraryState extends State<_Library> {
             _found == null &&
             kind == 0 &&
             query.isEmpty &&
+            !offline &&
             tracks.isNotEmpty)
           Padding(
             padding: const EdgeInsets.only(top: 4, bottom: 8),
@@ -907,6 +950,16 @@ class _LibraryState extends State<_Library> {
                   ],
                 ),
               ),
+              if (kind > 0 &&
+                  query.isEmpty &&
+                  !offline &&
+                  music.downloads.value == null &&
+                  whole.any((t) => t.online))
+                IconButton(
+                  tooltip: context.text('Скачать всё', 'Download all'),
+                  onPressed: busy ? null : () => _downloadAll(whole),
+                  icon: const Icon(Icons.download_outlined),
+                ),
               if (tracks.isNotEmpty && query.isEmpty)
                 OutlinedButton.icon(
                   icon: Icon(
@@ -962,6 +1015,12 @@ class _LibraryState extends State<_Library> {
             icon: const Icon(Icons.add),
             label: Text(context.text('Добавить файлы', 'Add files')),
           ),
+        OfflineBar(
+          music: music,
+          shown: all.length,
+          total: whole.length,
+          russian: context.russian,
+        ),
         if (busy) const LinearProgressIndicator(),
         if (error != null)
           Container(
@@ -1013,7 +1072,7 @@ class _LibraryState extends State<_Library> {
           track,
           playlist,
           onFindOther: _findOther,
-          sortable: saved && query.isEmpty,
+          sortable: saved && query.isEmpty && !offline,
         );
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: 8),

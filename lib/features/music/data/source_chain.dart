@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import '../domain/import.dart';
 import '../domain/music.dart';
@@ -34,6 +35,9 @@ Future<void> loadFromSources(
       rethrow;
     } catch (error) {
       worker.check();
+      if (error is StorageFailure || error is FileSystemException) {
+        throw StorageFailure();
+      }
       // Сбой связи или поиска затронет все треки, а не только этот.
       if (error is ImportTemporaryFailure ||
           error is ImportRateLimited ||

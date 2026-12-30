@@ -152,6 +152,44 @@ class MusicCubit extends Cubit<MusicState> {
           );
   }
 
+  /// Включён режим «Только скачанное».
+  ValueListenable<bool> get offline => repository.online.offline;
+
+  /// Трек не загрузился из-за связи: пора предложить скачанное.
+  final networkLost = ValueNotifier(false);
+
+  // ponytail: пропавшие файлы ищутся при включении режима и при запуске;
+  // дошедший позже по обмену появится после следующего включения.
+  Set<String> _lost = const {};
+
+  bool onDevice(MusicTrack track) => track.online
+      ? repository.online.cached.value.contains(track.id)
+      : !_lost.contains(track.id);
+
+  /// То, что можно показать и включить в нынешнем режиме.
+  List<MusicTrack> visible(List<MusicTrack> tracks) =>
+      offline.value ? tracks.where(onDevice).toList() : tracks;
+
+  Future<void> setOffline(bool value) {
+    // Ожидающая сети волна уже не нужна.
+    if (value) _gestures++;
+    return _run(() async {
+      if (value) _lost = await repository.lostFiles();
+      await repository.online.setOffline(value);
+      networkLost.value = false;
+      _remaining = [];
+      _history = [];
+    });
+  }
+
+  /// Очередь без недоступного; текущий трек остаётся точкой отсчёта.
+  List<String> _queueIDs(MusicLibrary library) => offline.value
+      ? [
+          for (final track in library.tracksIn(library.playingID))
+            if (track.id == library.trackID || onDevice(track)) track.id,
+        ]
+      : library.playlist(library.playingID)?.trackIDs ?? const [];
+
   final List<StreamSubscription<dynamic>> _subscriptions = [];
   final Random _random = Random();
   Timer? _timer;
@@ -269,6 +307,7 @@ class MusicCubit extends Cubit<MusicState> {
       repository.library.position,
       repository.library.queued(repository.library.trackID)?.duration ?? 0,
     );
+    if (offline.value) _lost = await repository.lostFiles();
     await wave.load();
   });
 
@@ -939,13 +978,14 @@ class MusicCubit extends Cubit<MusicState> {
   /// Скачивает онлайн-трек: дальше он играет из файла и не вытесняется.
   /// Своя загрузка вместо `online.fetch`: ту отменяет переключение треков.
   /// Повторный вызов ждёт ту же загрузку.
-  Future<void> downloadOnline(MusicTrack track) =>
-      _saves[track.id] ??= _download(track).whenComplete(() {
-        _saves.remove(track.id);
-      });
+  Future<void> downloadOnline(MusicTrack track, {MusicProcess? worker}) =>
+      _saves[track.id] ??= _download(track, worker ?? MusicProcess())
+          .whenComplete(() {
+            _saves.remove(track.id);
+          });
   final _saves = <String, Future<void>>{};
 
-  Future<void> _download(MusicTrack track) async {
+  Future<void> _download(MusicTrack track, MusicProcess worker) async {
     final folder = await Directory.systemTemp.createTemp('walone-download-');
     try {
       final file = File(p.join(folder.path, track.filename));
@@ -957,12 +997,96 @@ class MusicCubit extends Cubit<MusicState> {
         if (load == null) {
           throw OnlineUnavailable('Загрузка онлайн-треков не подключена');
         }
-        await load(track, file, MusicProcess());
+        await load(track, file, worker);
       }
-      await saveOnline(track, file);
+      await saveOnline(track, file, check: worker.check);
     } finally {
       await folder.delete(recursive: true);
     }
+  }
+
+  /// Ход скачивания плейлиста на телефоне; на компьютере его ведёт импорт.
+  final downloads = ValueNotifier<({int done, int total})?>(null);
+  MusicProcess? _downloading;
+  void cancelDownloads() => _downloading?.cancel();
+
+  /// Скачивает онлайн-треки по одному. Уже скачанное остаётся, поэтому
+  /// остановленную загрузку продолжает повторный вызов.
+  Future<({int saved, int failed, String? error})?> downloadAll(
+    List<MusicTrack> tracks,
+  ) async {
+    final ids = [
+      for (final track in tracks)
+        if (track.online) track.id,
+    ];
+    if (_downloading != null || ids.isEmpty) return null;
+    final worker = _downloading = MusicProcess();
+    try {
+      final result = await downloadEach(
+        ids,
+        worker,
+        onStep: (done, _) => downloads.value = (done: done, total: ids.length),
+      );
+      return (
+        saved: result.saved,
+        failed: result.failures.length,
+        error: switch (result.error) {
+          StateError(:final message) => message,
+          _ => null,
+        },
+      );
+    } finally {
+      _downloading = null;
+      downloads.value = null;
+    }
+  }
+
+  /// Общий цикл телефона и компьютера. `error` — то, что остановило загрузку
+  /// или случилось с последним треком: отмена, лимит, диск или связь.
+  Future<({int saved, List<String> failures, Object? error})> downloadEach(
+    List<String> ids,
+    MusicProcess worker, {
+    required void Function(int done, MusicTrack track) onStep,
+  }) async {
+    var saved = 0, refused = 0;
+    final failures = <String>[];
+    Object? error;
+    for (final (i, id) in ids.indexed) {
+      // Один отказ бывает и у отдельной записи, два подряд — это уже связь.
+      if (refused == 2) break;
+      final track = repository.library.track(id);
+      if (track == null || !track.online) continue;
+      onStep(i, track);
+      try {
+        worker.check();
+        await downloadOnline(track, worker: worker);
+        saved++;
+        refused = 0;
+        error = null;
+      } on ImportCancelled catch (stop) {
+        error = stop;
+        break;
+      } on ImportRateLimited catch (stop) {
+        error = stop;
+        break;
+      } on StorageFailure catch (stop) {
+        error = stop;
+        break;
+      } on FileSystemException {
+        error = StorageFailure();
+        break;
+      } catch (failure) {
+        if (worker.cancelled) {
+          error = ImportCancelled();
+          break;
+        }
+        failures.add(failure is StateError ? failure.message : '$failure');
+        final network = failure is ImportTemporaryFailure;
+        refused = network ? refused + 1 : 0;
+        error = network ? failure : null;
+      }
+    }
+    return (saved: saved, failures: failures, error: error);
   }
 
   /// Ставит загруженный [file] на место онлайн-трека.
@@ -983,11 +1107,22 @@ class MusicCubit extends Cubit<MusicState> {
       if (repository.library.track(track.id) == null) {
         throw StateError('Этого онлайн-трека больше нет в медиатеке');
       }
+      await repository.carryExtras(track, prepared);
       await accept(
         [prepared],
         playlistID: allMusicID,
         replacingOnline: track.id,
       );
+      // Без сети обложку уже не взять, поэтому недостающая загружается сразу.
+      if (repository.library.track(prepared.id) case final saved?) {
+        for (final large in [false, true]) {
+          unawaited(
+            repository.covers
+                .request(saved, large: large)
+                .whenComplete(() => repository.covers.release(saved)),
+          );
+        }
+      }
       // Играющий файл не трогаем: плеер ещё читает его.
       if (repository.library.trackID != prepared.id) {
         await repository.online.remove(track);
@@ -1310,8 +1445,7 @@ class MusicCubit extends Cubit<MusicState> {
         if (fromQueue && library.shuffled) {
           final skip = _remaining.indexOf(trackID);
           if (library.repeatMode == MusicRepeat.playlist &&
-              _remaining.length ==
-                  library.playlist(playlistID)!.trackIDs.length - 1) {
+              _remaining.length == _queueIDs(library).length - 1) {
             _history = [];
           }
           _history.add(library.trackID!);
@@ -1322,12 +1456,21 @@ class MusicCubit extends Cubit<MusicState> {
           _history = [];
         }
       }
-    } else if (library.trackID == null) {
-      final ids = library.playlist(library.selectedID)?.trackIDs ?? [];
-      if (ids.isEmpty) return;
+    } else if (library.trackID == null || _unreachable(library)) {
+      final list = library.trackID == null
+          ? library.selectedID
+          : library.playingID;
+      final ids = [for (final t in visible(library.tracksIn(list))) t.id];
+      if (ids.isEmpty) {
+        if (offline.value) throw 'Здесь пока ничего не скачано';
+        return;
+      }
+      if (library.trackID != null) await _reset();
+      _remaining = [];
+      _history = [];
       await repository.commit(
         library.copyWith(
-          playingID: library.selectedID,
+          playingID: list,
           trackID: library.shuffled
               ? ids[_random.nextInt(ids.length)]
               : ids.first,
@@ -1341,8 +1484,15 @@ class MusicCubit extends Cubit<MusicState> {
     await _start();
   });
 
+  /// Текущий трек нельзя включить без сети.
+  bool _unreachable(MusicLibrary library) {
+    final track = library.queued(library.trackID);
+    return offline.value && track != null && !onDevice(track);
+  }
+
   Future<void> playWave(List<MusicTrack> tracks) => _run(() async {
-    if (tracks.isEmpty) return;
+    // Без сети новые песни не загрузятся, а нынешняя очередь пропала бы.
+    if (tracks.isEmpty || offline.value) return;
     onUserPlay?.call();
     await _reset();
     _remaining = [];
@@ -1365,7 +1515,9 @@ class MusicCubit extends Cubit<MusicState> {
   /// Переход к продолжению волны: ненайденное пропускается, как и в очереди,
   /// а пауза остаётся паузой.
   Future<void> resumeWave(String id, {required bool playing}) => _run(() async {
-    if (repository.library.playingID != waveMusicID) return;
+    if (repository.library.playingID != waveMusicID || offline.value) {
+      return;
+    }
     _advanced = true;
     _skipped = 0;
     _intent = playing;
@@ -1411,6 +1563,7 @@ class MusicCubit extends Cubit<MusicState> {
       await _output?.setVolume(library.volume * _master * _sleepGain);
       await _audio.play();
       _playing = true;
+      networkLost.value = false;
     } catch (_) {
       _playing = false;
       _intent = false;
@@ -1452,6 +1605,10 @@ class MusicCubit extends Cubit<MusicState> {
           return _next(automatic: true, unavailable: true);
         }
         _intent = false;
+        networkLost.value =
+            failure is ImportTemporaryFailure ||
+            failure is IOException && failure is! FileSystemException ||
+            failure is TimeoutException;
         throw failure is StateError ? failure.message : failure;
       });
     }());
@@ -1559,7 +1716,7 @@ class MusicCubit extends Cubit<MusicState> {
       return;
     }
     final library = repository.library;
-    final ids = library.playlist(library.playingID)?.trackIDs ?? [];
+    final ids = _queueIDs(library);
     final index = ids.indexOf(library.trackID ?? '');
     // Ненайденный трек сразу вернул бы очередь обратно.
     bool playable(String id) =>
@@ -1600,8 +1757,7 @@ class MusicCubit extends Cubit<MusicState> {
 
   List<String> get playbackQueue {
     final library = repository.library;
-    final ids =
-        library.playlist(library.playingID)?.trackIDs ?? const <String>[];
+    final ids = _queueIDs(library);
     final current = library.trackID;
     if (current == null || !ids.contains(current)) return [];
     if (library.repeatMode == MusicRepeat.track) return [current];
@@ -1632,7 +1788,7 @@ class MusicCubit extends Cubit<MusicState> {
         wave.skipped(track, _position);
       }
     }
-    final ids = library.playlist(library.playingID)?.trackIDs ?? [];
+    final ids = _queueIDs(library);
     final index = ids.indexOf(library.trackID ?? '');
     if (index < 0) return;
     _playing = false;
@@ -1709,6 +1865,7 @@ class MusicCubit extends Cubit<MusicState> {
   @override
   Future<void> close() async {
     _timer?.cancel();
+    cancelDownloads();
     if (wave.close() case final saving?) await saving;
     _fetching = null;
     _fetchRevision++;
