@@ -103,11 +103,11 @@ internal object SiteWindows {
         }
         cookies(profile).setAcceptThirdPartyCookies(view, true)
         view.webViewClient = object : WebViewClient() {
-            // Из других приложений открываем только VK и только по нажатию:
-            // вход подтверждают там, а эта страница ждёт ответа.
+            // Из других приложений открываем только VK: вход
+            // подтверждают там, а эта страница ждёт ответа.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 if (request.url.scheme == "https") return false
-                if (visible && request.hasGesture()) openVk(activity, request.url.toString())
+                if (visible) openVk(activity, request.url.toString())
                 return true
             }
 
