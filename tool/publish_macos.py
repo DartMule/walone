@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Собрать нотариализированный DMG и подписанный APK; --publish выпускает их на GitHub."""
+"""Собрать нотариализированный DMG и подписанные APK; --publish выпускает их на GitHub."""
 
 import argparse
 import base64
@@ -15,7 +15,7 @@ import sys
 import tempfile
 import xml.etree.ElementTree as ET
 
-from tool.sign_android import sign_release
+from tool.sign_android import ABIS, sign_release
 from tool.macos_release import APP_NAME, BUNDLE_ID, PROJECT, identity, run, sign
 
 
@@ -86,26 +86,33 @@ def notarize(archive, profile):
 def prepare_android(flutter, keystore, staging, version, build, *, skip_build):
     if not skip_build:
         # После integration_test Flutter должен обновить регистрацию плагинов.
-        run(flutter, "build", "apk", "--release")
+        run(flutter, "build", "apk", "--release", "--split-per-abi")
     run(sys.executable, "-m", "tool.check_mobile_privacy")
-    signed = sign_release(keystore, "walone-release", ANDROID_CERT,
-                          staging / "android", keychain=True)
-    if signed.name != f"Walone-{version}+{build}.apk":
-        raise RuntimeError("Версии APK и DMG не совпадают")
+    signed = {}
+    for abi in ("universal", *ABIS):
+        apk = sign_release(keystore, "walone-release", ANDROID_CERT,
+                           staging / "android" / abi, keychain=True, abi=abi)
+        if apk.name != f"Walone-{version}+{build}.apk":
+            raise RuntimeError("Версии APK и DMG не совпадают")
+        signed[abi] = apk
     return signed
 
 
 def release_assets(archive, signed, version, build):
     # Sparkle должен видеть только DMG при генерации ленты.
     directory = archive.parent
-    apk = directory / f"Walone-{version}-{build}-android.apk"
-    shutil.copyfile(signed, apk)
+    installers = [archive]
+    for abi, source in signed.items():
+        suffix = "" if abi == "universal" else f"-{abi}"
+        apk = directory / f"Walone-{version}-{build}-android{suffix}.apk"
+        shutil.copyfile(source, apk)
+        installers.append(apk)
     checksum = directory / "SHA256SUMS"
     with checksum.open("w") as sums:
-        for path in (archive, apk):
+        for path in installers:
             with path.open("rb") as stream:
                 sums.write(f"{hashlib.file_digest(stream, 'sha256').hexdigest()}  {path.name}\n")
-    return [archive.name, apk.name, "appcast.xml", checksum.name]
+    return [*(path.name for path in installers), "appcast.xml", checksum.name]
 
 
 def main():

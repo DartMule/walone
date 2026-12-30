@@ -11,7 +11,8 @@ import tempfile
 
 
 ROOT = Path(__file__).resolve().parents[1]
-APK = ROOT / "build/app/outputs/apk/release/app-release-unsigned.apk"
+APK_DIR = ROOT / "build/app/outputs/apk/release"
+ABIS = ("armeabi-v7a", "arm64-v8a", "x86_64")
 APP = "dev.soyjanks.walone"
 
 
@@ -21,13 +22,21 @@ def check_certificate(report, fingerprint):
         raise RuntimeError("APK подписан неожиданным сертификатом")
 
 
-def sign(tools, store, alias, fingerprint, destination, password=None):
-    badging = subprocess.check_output([tools / "aapt", "dump", "badging", APK], text=True)
+def sign(tools, store, alias, fingerprint, destination, password=None, *, abi=None):
+    suffix = f"-{abi}" if abi else ""
+    apk = APK_DIR / f"app{suffix}-release-unsigned.apk"
+    badging = subprocess.check_output([tools / "aapt", "dump", "badging", apk], text=True)
     version = re.search(r"^version: ([\w.-]+)\+(\d+)$", (ROOT / "pubspec.yaml").read_text(), re.M)
     name, code = version.groups()
     if not badging.startswith(f"package: name='{APP}' versionCode='{code}' versionName='{name}'") or (
             "application-debuggable" in badging):
         raise RuntimeError("Нужна актуальная release-сборка Walone")
+    if abi:
+        native = re.search(r"^native-code:(.*)$", badging, re.M)
+        actual = set(re.findall(r"'([^']+)'", native[1])) if native else set()
+        expected = set(ABIS) if abi == "universal" else {abi}
+        if actual != expected:
+            raise RuntimeError(f"Неверные архитектуры в {apk.name}: {sorted(actual)}")
     destination.mkdir(parents=True, exist_ok=True)
     target = destination / f"Walone-{name}+{code}.apk"
     checksum = target.with_suffix(".apk.sha256")
@@ -37,7 +46,7 @@ def sign(tools, store, alias, fingerprint, destination, password=None):
     with tempfile.TemporaryDirectory(dir=destination) as folder:
         output = Path(folder) / target.name
         cmd = [signer, "sign", "--ks", store, "--ks-key-alias", alias,
-               "--v4-signing-enabled", "false", "--out", output, APK]
+               "--v4-signing-enabled", "false", "--out", output, apk]
         subprocess.run(cmd, check=True, input=password)
         subprocess.run([tools / "zipalign", "-c", "-P", "16", "4", output], check=True)
         report = subprocess.check_output(
@@ -52,7 +61,7 @@ def sign(tools, store, alias, fingerprint, destination, password=None):
     return target
 
 
-def sign_release(store, alias, fingerprint, destination, *, tools=None, keychain=False):
+def sign_release(store, alias, fingerprint, destination, *, tools=None, keychain=False, abi=None):
     if tools is None:
         sdk = Path(os.environ.get("ANDROID_HOME", Path.home() / "Library/Android/sdk"))
         tools = sdk / "build-tools/36.0.0"
@@ -67,7 +76,7 @@ def sign_release(store, alias, fingerprint, destination, *, tools=None, keychain
             "security", "find-generic-password", "-s", APP + ".android.signing",
             "-a", alias, "-w",
         ])
-    return sign(tools, store, alias, fingerprint, destination, password)
+    return sign(tools, store, alias, fingerprint, destination, password, abi=abi)
 
 
 def main():

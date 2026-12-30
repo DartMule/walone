@@ -29,6 +29,13 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    // Вместе с APK для каждой архитектуры выпускаем универсальный.
+    if (splits.abi.isEnable) {
+        splits.abi.isUniversalApk = true
+        // Некоторые плагины содержат x86, но для него нет движка Flutter release.
+        packaging.jniLibs.excludes.add("lib/x86/**")
+    }
+
     defaultConfig {
         // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "dev.soyjanks.walone"

@@ -7,7 +7,7 @@ GitHub хранит установщики и ленту обновлений Sp
 **Push запускает CI, но не выпускает релиз.** Подпись Developer ID,
 нотариализация Apple и подпись Sparkle выполняются на Mac владельца, где
 в Keychain хранятся сертификат и ключи. Затем готовые файлы загружаются на GitHub.
-В тот же релиз входит подписанный APK для тестирования на Android 10+.
+В тот же релиз входят четыре подписанных APK для тестирования на Android 10+.
 Для него нужны Python 3.11+, JDK 21, Android SDK с Build Tools 36.0.0 и
 [ключ выпуска Android и пароль в Keychain](mobile-release-check.md#подпись-android-на-macos).
 По умолчанию используется `~/.android/walone/walone-release.p12`. Другой путь
@@ -67,7 +67,7 @@ Flutter и авторизованный GitHub CLI.
    IDENTITY='Developer ID Application: Kirill Tyudeshev (H8U6D688WD)'
    NOTES="$PWD/.local/release-notes-$VERSION.md"
    OUTPUT="$PWD/dist/macos/$VERSION+$BUILD"
-   APK="Walone-$VERSION-$BUILD-android.apk"
+   APK_PREFIX="Walone-$VERSION-$BUILD-android"
    ARCHIVE="Walone-$VERSION-$BUILD-macos.dmg"
    ```
 
@@ -146,9 +146,12 @@ python3 tool/resource_queue.py python3 -m tool.publish_macos \
   --notes "$NOTES"
 ```
 
-Команда соберёт обе платформы, проверит разрешения, подпишет APK и сверит
-его версию, номер сборки, сертификат и выравнивание. Флаг `--skip-build`
+Команда соберёт обе платформы, проверит разрешения, подпишет все четыре APK и сверит
+их архитектуры, версию, номер сборки, сертификат и выравнивание. Флаг `--skip-build`
 предполагает, что обе release-сборки уже сделаны из этого коммита.
+Для Android используйте `fvm flutter build apk --release --split-per-abi`
+через очередь. Gradle собирает также универсальный APK. Все варианты получают
+одинаковый versionCode, чтобы можно было менять вариант при обновлении.
 Затем сборщик подпишет приложение macOS и вложенные компоненты, отправит
 приложение и DMG на нотариализацию, прикрепит tickets, проверит Gatekeeper,
 создаст подписанный `appcast.xml` и контрольные суммы. Ожидание Apple может
@@ -157,7 +160,8 @@ python3 tool/resource_queue.py python3 -m tool.publish_macos \
 Готовые файлы появятся в `dist/macos/0.1.15+20/`:
 
 - `Walone-0.1.15-20-macos.dmg` — первоначальная установка и архив обновления;
-- `Walone-0.1.15-20-android.apk` — подписанный установщик Android для тестирования;
+- `Walone-0.1.15-20-android.apk` — универсальный APK для Android;
+- `Walone-0.1.15-20-android-{armeabi-v7a,arm64-v8a,x86_64}.apk` — три отдельных APK;
 - `appcast.xml` — версия, URL архива и подпись Ed25519;
 - `SHA256SUMS` — контрольные суммы DMG и APK;
 - файл `.md` — копия описания выпуска, публиковать её отдельным asset необязательно.
@@ -189,14 +193,14 @@ xcrun stapler validate "$OUTPUT/$ARCHIVE"
 gh release create "v$VERSION" --repo DartMule/walone --draft \
   --target "$RELEASE_COMMIT" \
   --title "Walone $VERSION" --notes-file "$NOTES" \
-  "$OUTPUT/$ARCHIVE" "$OUTPUT/$APK" "$OUTPUT/appcast.xml" "$OUTPUT/SHA256SUMS"
+  "$OUTPUT/$ARCHIVE" "$OUTPUT/$APK_PREFIX"*.apk "$OUTPUT/appcast.xml" "$OUTPUT/SHA256SUMS"
 
 gh release view "v$VERSION" --repo DartMule/walone \
   --json tagName,isDraft,targetCommitish,assets
 ```
 
 `RELEASE_COMMIT` должен содержать **полный SHA**, полученный через `git rev-parse HEAD`.
-Убедитесь, что в черновике правильный коммит и все четыре файла имеют состояние
+Убедитесь, что в черновике правильный коммит и все семь файлов имеют состояние
 `uploaded`. Пока релиз — draft, пользователи его не получают.
 
 Опубликовать и назначить последним стабильным релизом:
@@ -219,7 +223,7 @@ curl --fail --silent --show-error --location \
 cmp "$OUTPUT/appcast.xml" .local/published-appcast.xml
 ```
 
-Проверьте скачивание обоих установщиков и сверьте их SHA-256. Страница для знакомых
+Проверьте скачивание всех установщиков и сверьте их SHA-256. Страница для знакомых
 остаётся постоянной: [скачать последнюю версию](https://github.com/DartMule/walone/releases/latest).
 Им не нужен аккаунт GitHub.
 

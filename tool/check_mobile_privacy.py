@@ -16,9 +16,14 @@ def check(condition, message):
 
 def android():
     manifests = ROOT / "build/app/intermediates/merged_manifests/release"
-    files = list(manifests.glob("*/AndroidManifest.xml"))
-    check(len(files) == 1, "Сначала выполните fvm flutter build apk --release")
-    manifest = ET.parse(files[0]).getroot()
+    files = list(manifests.rglob("AndroidManifest.xml"))
+    check(files, "Сначала выполните fvm flutter build apk --release")
+    for path in files:
+        check_manifest(ET.parse(path).getroot())
+    print(f"Android release: проверены разрешения, экспорт компонентов и правила копирования ({len(files)})")
+
+
+def check_manifest(manifest):
     allowed = {
         "android.permission." + name for name in (
             "INTERNET", "ACCESS_NETWORK_STATE", "ACCESS_WIFI_STATE",
@@ -55,7 +60,6 @@ def android():
         permission = component.get(ANDROID + "permission")
         check(name in expected_permissions and permission == expected_permissions[name],
               f"Проверьте доступ к {name}: {permission}")
-    print("Android release: разрешения, экспорт компонентов и правила копирования проверены")
 
 
 def ios():

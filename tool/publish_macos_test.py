@@ -16,22 +16,29 @@ class PublicationTest(unittest.TestCase):
             directory = Path(temporary)
             archive = directory / 'Walone-0.1.15-20-macos.dmg'
             archive.write_bytes(b'dmg')
-            signed = directory / 'Walone-0.1.15+20.apk'
-            signed.write_bytes(b'signed')
+            def sign_apk(store, alias, fingerprint, destination, *, keychain, abi):
+                self.assertEqual((store, alias, fingerprint, keychain),
+                                 ('store', 'walone-release', release.ANDROID_CERT, True))
+                destination.mkdir(parents=True)
+                signed = destination / 'Walone-0.1.15+20.apk'
+                signed.write_bytes(abi.encode())
+                return signed
+
             with patch.object(release, 'run') as run, patch.object(
-                    release, 'sign_release', return_value=signed) as sign:
+                    release, 'sign_release', side_effect=sign_apk):
                 result = release.prepare_android('flutter', 'store', directory, '0.1.15', 20,
                                                  skip_build=False)
-                self.assertEqual(run.call_args_list[0].args, ('flutter', 'build', 'apk', '--release'))
-                sign.assert_called_once_with('store', 'walone-release', release.ANDROID_CERT,
-                                             directory / 'android', keychain=True)
+                self.assertEqual(run.call_args_list[0].args,
+                                 ('flutter', 'build', 'apk', '--release', '--split-per-abi'))
             assets = release.release_assets(archive, result, '0.1.15', 20)
-            self.assertEqual(assets, [archive.name, 'Walone-0.1.15-20-android.apk',
-                                      'appcast.xml', 'SHA256SUMS'])
-            self.assertEqual((directory / assets[1]).read_bytes(), b'signed')
-            self.assertEqual((directory / 'SHA256SUMS').read_text().splitlines(), [
-                f'{hashlib.sha256(data).hexdigest()}  {name}'
-                for name, data in zip(assets, [b'dmg', b'signed'])
+            expected = {archive.name: b'dmg', 'Walone-0.1.15-20-android.apk': b'universal'}
+            for abi in ('armeabi-v7a', 'arm64-v8a', 'x86_64'):
+                expected[f'Walone-0.1.15-20-android-{abi}.apk'] = abi.encode()
+            self.assertCountEqual(assets, [*expected, 'appcast.xml', 'SHA256SUMS'])
+            for name, data in expected.items():
+                self.assertEqual((directory / name).read_bytes(), data)
+            self.assertCountEqual((directory / 'SHA256SUMS').read_text().splitlines(), [
+                f'{hashlib.sha256(data).hexdigest()}  {name}' for name, data in expected.items()
             ])
 
     def test_skip_build_still_rejects_mismatched_android_version(self):
