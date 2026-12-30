@@ -133,10 +133,10 @@ class _PlayerViewState extends State<PlayerView> {
       final low = box.maxHeight < 520 && box.maxWidth >= 560;
       final wide = !low && box.maxWidth >= 760;
       final cover = _Cover(art: art, playing: active);
-      final panel = switch (_panel) {
+      final content = switch (_panel) {
         null => null,
         _Panel.lyrics when track != null => LyricsView(
-          key: ValueKey((track.id, track.title, track.artist)),
+          key: ValueKey((track.id, track.title, track.artist, track.duration)),
           track: track,
           russian: widget.russian,
         ),
@@ -144,6 +144,14 @@ class _PlayerViewState extends State<PlayerView> {
         _Panel.atmosphere => _Atmosphere(russian: widget.russian),
         _Panel.queue => _Queue(library: library, russian: widget.russian),
       };
+      // Ограничен только размер кнопок: в прокручиваемом места хватает всегда.
+      final panel = content == null
+          ? null
+          : MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: MediaQuery.textScalerOf(this.context)),
+              child: content,
+            );
       final small = panel != null && !wide && !low;
       final controls = _controls(
         context,

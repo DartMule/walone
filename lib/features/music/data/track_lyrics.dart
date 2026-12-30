@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:math';
 
 import 'package:crypto/crypto.dart';
+import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../domain/import.dart';
@@ -29,11 +30,18 @@ class TrackLyrics {
   static const _wait = Duration(seconds: 15);
   final _active = <String, Future<List<LyricsLine>>>{};
   final _missing = <String>{};
+  @visibleForTesting
+  DateTime? get busyUntil => _busyUntil;
   DateTime? _busyUntil;
 
-  /// Имя зависит и от названия: после его исправления текст ищется заново.
+  /// Имя зависит и от названия с длиной: после исправления или замены записи
+  /// текст ищется заново, иначе остались бы метки времени прежней версии.
   File file(MusicTrack track) {
-    final song = [track.title, ...track.artists].join('\n');
+    final song = [
+      track.title,
+      ...track.artists,
+      '${track.duration.round()}',
+    ].join('\n');
     final hash = '${sha256.convert(utf8.encode(song))}'.substring(0, 16);
     return File(p.join(directory.path, '${track.id}-$hash.lrc'));
   }
@@ -130,12 +138,11 @@ class TrackLyrics {
     if (response.statusCode == HttpStatus.notFound) return null;
     if (response.statusCode == HttpStatus.tooManyRequests ||
         response.statusCode == HttpStatus.serviceUnavailable) {
-      final seconds = int.tryParse(
-        response.headers.value(HttpHeaders.retryAfterHeader) ?? '',
+      final until = _retryAt(
+        response.headers.value(HttpHeaders.retryAfterHeader),
       );
-      _busyUntil = DateTime.now().add(
-        Duration(seconds: (seconds ?? 30).clamp(1, 3600) + 1),
-      );
+      // Более поздний срок из параллельного ответа не сокращается.
+      if (_busyUntil?.isBefore(until) ?? true) _busyUntil = until;
       throw LyricsBusy();
     }
     if (response.statusCode != HttpStatus.ok) {
@@ -150,6 +157,22 @@ class TrackLyrics {
     }
     return jsonDecode(utf8.decode(bytes)) as Object?;
   }().timeout(_wait);
+
+  /// `Retry-After` бывает числом секунд и датой.
+  static DateTime _retryAt(String? header) {
+    final now = DateTime.now();
+    var wait = const Duration(seconds: 30);
+    if (int.tryParse(header ?? '') case final seconds?) {
+      wait = Duration(seconds: seconds.clamp(1, 30 * 24 * 3600));
+    } else if (header != null) {
+      try {
+        wait = HttpDate.parse(header).difference(now);
+      } on HttpException {
+        // Непонятный срок: ждём обычный.
+      }
+    }
+    return now.add(wait + const Duration(seconds: 1));
+  }
 
   static final _stamp = RegExp(r'\[(\d+):(\d{1,2}(?:[.:]\d+)?)\]');
   static final _offset = RegExp(
