@@ -49,8 +49,11 @@ void main() {
         },
       ),
     );
-    expect(tester.getTopRight(border), const Offset(64, 28));
-    expect(tester.getTopLeft(find.byIcon(Icons.graphic_eq_rounded)).dy, 40);
+    expect(tester.getTopRight(border), const Offset(78, 28));
+    final logo = find.byIcon(Icons.graphic_eq_rounded);
+    expect(tester.getTopLeft(logo).dy, 40);
+    expect(tester.getCenter(logo).dx, closeTo(39, 0.5));
+    expect(tester.getCenter(find.byTooltip('Атмосфера')).dx, closeTo(39, 0.5));
   });
 
   testWidgets('Плеер в меню помещается, в низком окне края карточки целы', (

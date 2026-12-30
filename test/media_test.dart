@@ -1719,7 +1719,12 @@ void main() {
       // В среднем окне меню сжато до значков с подсказками.
       tester.view.physicalSize = const Size(920, 820);
       await settle();
-      expect(tester.getSize(find.byType(WorkspaceSidebar)).width, 64);
+      final sidebar = find.byType(WorkspaceSidebar);
+      final platform = Theme.of(tester.element(sidebar)).platform;
+      expect(
+        tester.getSize(sidebar).width,
+        platform == TargetPlatform.macOS ? 78 : 64,
+      );
       await tester.tap(
         find.descendant(
           of: find.byType(WorkspaceSidebar),

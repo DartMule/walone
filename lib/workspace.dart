@@ -560,8 +560,8 @@ class WorkspaceSidebar extends StatelessWidget {
       ),
     );
     return Container(
-      width: 64,
-      // Разделитель узкого меню начинается под кнопками окна macOS.
+      // Центр значков совпадает с серединой группы кнопок окна macOS.
+      width: theme.platform == TargetPlatform.macOS ? 78 : 64,
       margin: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
       decoration: BoxDecoration(
         border: Border(
