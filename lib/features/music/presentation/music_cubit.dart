@@ -1343,6 +1343,16 @@ class MusicCubit extends Cubit<MusicState> {
     await _start();
   });
 
+  /// Переход к продолжению волны: ненайденное пропускается, как и в очереди,
+  /// а пауза остаётся паузой.
+  Future<void> resumeWave(String id, {required bool playing}) => _run(() async {
+    if (repository.library.playingID != waveMusicID) return;
+    _advanced = true;
+    _skipped = 0;
+    _intent = playing;
+    await _switch(id);
+  });
+
   /// Продолжает волну. Далёкое прошлое уходит, чтобы очередь не росла.
   Future<void> extendWave(List<MusicTrack> tracks) => _run(() async {
     final library = repository.library;
@@ -1583,7 +1593,9 @@ class MusicCubit extends Cubit<MusicState> {
     final index = ids.indexOf(current);
     return [
       ...ids.skip(index),
-      if (library.repeatMode == MusicRepeat.playlist) ...ids.take(index),
+      if (library.repeatMode == MusicRepeat.playlist &&
+          library.playingID != waveMusicID)
+        ...ids.take(index),
     ];
   }
 
@@ -1591,9 +1603,12 @@ class MusicCubit extends Cubit<MusicState> {
   Future<void> _next({bool automatic = false, bool unavailable = false}) async {
     // Кнопка «Дальше» тоже ведёт к следующему доступному треку.
     _advanced = true;
+    final playing = _intent;
     if (!unavailable) _skipped = 0;
     final library = repository.library;
-    if (!automatic && library.playingID == waveMusicID) {
+    // Волну продолжают новые песни, а не её начало.
+    final onWave = library.playingID == waveMusicID;
+    if (!automatic && onWave) {
       if (library.queued(library.trackID) case final track?) {
         wave.skipped(track, _position);
       }
@@ -1635,7 +1650,7 @@ class MusicCubit extends Cubit<MusicState> {
     } else {
       next = index + 1 < ids.length
           ? ids[index + 1]
-          : library.repeatMode == MusicRepeat.playlist
+          : library.repeatMode == MusicRepeat.playlist && !onWave
           ? ids.first
           : null;
     }
@@ -1645,7 +1660,7 @@ class MusicCubit extends Cubit<MusicState> {
       await _output?.pause();
       await _output?.seek(Duration.zero);
       await _savePosition();
-      if (library.playingID == waveMusicID) wave.ended();
+      if (onWave) wave.ended(playing: playing);
       return;
     }
     if (library.shuffled) _history.add(ids[index]);
