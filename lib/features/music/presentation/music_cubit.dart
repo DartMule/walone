@@ -240,11 +240,8 @@ class MusicCubit extends Cubit<MusicState> {
               : repository.library.copyWith(volume: _pendingVolume),
           playing: _playing,
           position: _position,
-          loading:
-              loading ||
-              _intent &&
-                  _fetching != null &&
-                  _fetching == repository.library.trackID,
+          // И между треками: приняв паузу, Android не вернёт звук из фона.
+          loading: loading || _intent && _allowed && !_playing,
           importing: _importing,
           error: _error ?? _storageError,
         ),
@@ -1795,22 +1792,20 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   Future<void> _switch(String id) async {
-    final intent = _intent;
-    await _reset();
+    await _reset(keepIntent: true);
     await repository.commit(
       repository.library.copyWith(trackID: id, position: 0),
     );
-    _intent = intent;
     await _start();
   }
 
-  Future<void> _reset() async {
+  Future<void> _reset({bool keepIntent = false}) async {
     await _output?.stop();
     _fetching = null;
     _fetchRevision++;
     _loaded = null;
     _playing = false;
-    _intent = false;
+    if (!keepIntent) _intent = false;
     _position = 0;
   }
 
