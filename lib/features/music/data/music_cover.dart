@@ -19,7 +19,10 @@ Future<Uint8List?> readMusicCover(String path) async {
       '-i',
       path,
       '-map',
-      '0:v:disp:attached_pic',
+      // Исключаем обычное видео. Выбор по disp доступен лишь с FFmpeg 7.1.
+      '0:v',
+      '-map',
+      '-0:V',
       '-frames:v',
       '1',
       '-vf',

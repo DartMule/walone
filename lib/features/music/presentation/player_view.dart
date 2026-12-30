@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/semantics.dart' show SemanticsBinding;
 import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../../core/widgets.dart';
@@ -96,7 +97,10 @@ class _PlayerViewState extends State<PlayerView> {
                   art: art,
                   colors: colors,
                   playing: active && !loading,
-                  canHide: _panel == null && error == null,
+                  canHide:
+                      _panel == null &&
+                      error == null &&
+                      !MediaQuery.accessibleNavigationOf(context),
                   builder: controls,
                 );
               }
@@ -172,6 +176,7 @@ class _PlayerViewState extends State<PlayerView> {
         _Panel.lyrics when track != null => LyricsView(
           key: ValueKey((track.id, track.title, track.artist, track.duration)),
           track: track,
+          inactiveAlpha: widget.desktop ? .7 : .5,
           russian: widget.russian,
         ),
         _Panel.lyrics => const SizedBox.shrink(),

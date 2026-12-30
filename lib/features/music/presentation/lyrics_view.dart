@@ -11,7 +11,13 @@ import 'music_cubit.dart';
 /// Текст песни: строка, которую поют, ярче остальных и держится на месте.
 /// Нажатие на строку перематывает к ней.
 class LyricsView extends StatefulWidget {
-  const LyricsView({super.key, required this.track, required this.russian});
+  const LyricsView({
+    super.key,
+    required this.track,
+    required this.russian,
+    this.inactiveAlpha = .5,
+  });
+  final double inactiveAlpha;
   final MusicTrack track;
   final bool russian;
 
@@ -158,7 +164,7 @@ class _LyricsViewState extends State<LyricsView> {
           height: 1.25,
           fontWeight: at == null ? FontWeight.w500 : FontWeight.w700,
           color: Colors.white.withValues(
-            alpha: at == null || i == current ? 1 : 0.5,
+            alpha: at == null || i == current ? 1 : widget.inactiveAlpha,
           ),
         ),
         // Пустая строка с отметкой — проигрыш.

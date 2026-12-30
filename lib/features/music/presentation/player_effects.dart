@@ -29,6 +29,7 @@ class _PlayerEffectsState extends State<_PlayerEffects> {
   @override
   void initState() {
     super.initState();
+    SemanticsBinding.instance.addSemanticsEnabledListener(_wake);
     _wake();
   }
 
@@ -41,7 +42,10 @@ class _PlayerEffectsState extends State<_PlayerEffects> {
   void _wake({bool held = false}) {
     _timer?.cancel();
     if (!_visible) setState(() => _visible = true);
-    if (!held && widget.canHide && widget.playing) {
+    if (!held &&
+        widget.canHide &&
+        widget.playing &&
+        !SemanticsBinding.instance.semanticsEnabled) {
       _timer = Timer(const Duration(seconds: 3), () {
         if (ModalRoute.isCurrentOf(context) != false) {
           setState(() => _visible = false);
@@ -55,11 +59,14 @@ class _PlayerEffectsState extends State<_PlayerEffects> {
   @override
   void dispose() {
     _timer?.cancel();
+    SemanticsBinding.instance.removeSemanticsEnabledListener(_wake);
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
+    // Уходящий слой сохраняет палитру предыдущей обложки.
+    final colors = widget.colors;
     final appearance = WaloneGlassHost.maybeOf(context);
     final background = _background ?? appearance?.backgroundPulse ?? 1.0;
     final artwork = _artwork ?? appearance?.pulseArtwork ?? false;
@@ -116,7 +123,7 @@ class _PlayerEffectsState extends State<_PlayerEffects> {
                         children: [...previous, ?current],
                       ),
                       child: AnimatedBuilder(
-                        key: ValueKey(Object.hashAll(widget.colors)),
+                        key: ValueKey(Object.hashAll(colors)),
                         animation: cycle,
                         builder: (_, _) {
                           final bands = moving && background > 0
@@ -127,7 +134,7 @@ class _PlayerEffectsState extends State<_PlayerEffects> {
                             scale: 1 + .18 * bass,
                             child: CustomPaint(
                               painter: LiquidPainter(
-                                colors: widget.colors,
+                                colors: colors,
                                 phase: cycle.value * 2 * pi,
                                 bass: bass,
                                 mid: bands.mid * background,
@@ -145,8 +152,8 @@ class _PlayerEffectsState extends State<_PlayerEffects> {
                         begin: Alignment.topCenter,
                         end: Alignment.bottomCenter,
                         colors: [
-                          Colors.black54,
-                          Colors.black38,
+                          Color(0xB8000000),
+                          Color(0xAD000000),
                           Colors.black87,
                         ],
                       ),

@@ -151,6 +151,99 @@ void main() {
     await tap(tester, find.text('Очередь'));
     await tester.pump(const Duration(seconds: 4));
     expect(slider.hitTestable(), findsOneWidget);
+  }, semanticsEnabled: false);
+
+  testWidgets('Включение диктора возвращает управление и отменяет таймер', (
+    tester,
+  ) async {
+    await start(tester, desktop: true);
+    final controls = find.text('Ритм фона');
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controls, findsNothing);
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controls.hitTestable(), findsOneWidget);
+    } finally {
+      handle.dispose();
+    }
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controls, findsNothing);
+  }, semanticsEnabled: false);
+
+  testWidgets('При доступной навигации кнопки остаются на экране', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await start(tester, desktop: true);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Ритм фона').hitTestable(), findsOneWidget);
+  }, semanticsEnabled: false);
+
+  testWidgets('Прежняя палитра сохраняется до конца перехода', (tester) async {
+    await start(tester, desktop: true);
+    final backdrop = tester.widget<CoverBackdrop>(find.byType(CoverBackdrop));
+    Future<void> show(Color color) => tester.pumpWidget(
+      BlocProvider.value(
+        value: music,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => backdrop.builder(
+                context,
+                const SizedBox(),
+                List.filled(3, color),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    List<Color> layers() => [
+      for (final paint in tester.widgetList<CustomPaint>(
+        find.byType(CustomPaint),
+      ))
+        if (paint.painter case LiquidPainter painter) painter.colors.first,
+    ];
+    await show(Colors.red);
+    await show(Colors.blue);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(layers(), [Colors.red, Colors.blue]);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(layers(), [Colors.blue]);
+  });
+
+  testWidgets('Даже на белом фоне контраст вторичного текста не ниже 4,5', (
+    tester,
+  ) async {
+    await start(tester, desktop: true);
+    final overlay = tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .map((box) => box.decoration)
+        .whereType<BoxDecoration>()
+        .map((box) => box.gradient)
+        .whereType<LinearGradient>()
+        .singleWhere(
+          (gradient) =>
+              gradient.begin == Alignment.topCenter &&
+              gradient.end == Alignment.bottomCenter &&
+              gradient.colors.length == 3,
+        );
+    for (final shade in overlay.colors) {
+      final back = Color.alphaBlend(shade, Colors.white);
+      final text = Color.alphaBlend(Colors.white70, back);
+      expect(
+        (text.computeLuminance() + .05) / (back.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
   });
 
   testWidgets('Текст следует за песней, нажатие на строку перематывает', (
