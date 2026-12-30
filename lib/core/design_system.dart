@@ -11,6 +11,13 @@ abstract final class WaloneDesign {
   static const controlHeight = 36.0;
   static const cardRadius = 12.0;
   static const playerRadius = 16.0;
+  static const workspaceRadius = 20.0;
+
+  static Color workspaceBackground(Brightness brightness) =>
+      brightness == Brightness.dark
+      ? const Color(0xFF171719)
+      : const Color(0xFFDCDEE2);
+
   static const pagePadding = 24.0;
   static const cardPadding = 16.0;
   static const motion = Duration(milliseconds: 200);

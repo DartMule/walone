@@ -1440,8 +1440,16 @@ void main() {
       )!;
       appearance.setCompactPlayer(false);
       await settle();
-      // Под плеером ничего не проходит, снимки окна для стекла не нужны.
       expect(tester.widget<GlassHost>(find.byType(GlassHost)).maxCaptures, 0);
+      final floating = find.byKey(const ValueKey('floating-player'));
+      final rail = find.byType(WorkspaceSidebar);
+      final panelBody = find.byKey(const ValueKey('workspace-sheet'));
+      expect(tester.getRect(rail).right, tester.getRect(panelBody).left);
+      expect(find.byType(NavigationBar), findsNothing);
+      final blur = find.descendant(
+        of: floating,
+        matching: find.byType(BackdropFilter),
+      );
       expect(find.byType(MusicPage, skipOffstage: false), findsNothing);
       expect(find.byType(KeyboardPage, skipOffstage: false), findsNothing);
       expect(find.byType(SettingsPage, skipOffstage: false), findsNothing);
@@ -1450,32 +1458,32 @@ void main() {
         isNotNull,
       );
       void expectSharedGlass(double opacity, GlassTier tier) {
-        final surfaces = find.byType(FrostedPanel, skipOffstage: false);
-        expect(surfaces.evaluate(), isNotEmpty);
-        for (final element in surfaces.evaluate()) {
-          final panel = find.byWidget(element.widget, skipOffstage: false);
-          final material = tester.widget<Material>(
-            find
-                .descendant(
-                  of: panel,
-                  matching: find.byType(Material, skipOffstage: false),
-                )
-                .first,
-          );
-          final opaque = tier == GlassTier.opaque || increaseContrast;
-          expect(material.color!.a, opaque ? 1 : lessThan(1));
-          final glass = GlassTheme.of(element);
-          expect(glass.finish.tint.a, closeTo(opacity, 0.001));
+        final sheet = find.byKey(const ValueKey('workspace-sheet'));
+        final decoration =
+            tester.widget<DecoratedBox>(sheet).decoration as BoxDecoration;
+        expect(
+          decoration.color,
+          Theme.of(tester.element(sheet)).colorScheme.surface,
+        );
+        expect(decoration.borderRadius, BorderRadius.circular(20));
+        expect(
+          decoration.boxShadow!.isEmpty,
+          tier == GlassTier.opaque || increaseContrast,
+        );
+        expect(
+          tester.widget<BackdropFilter>(blur).enabled,
+          tier != GlassTier.opaque && !increaseContrast,
+        );
+        final material = tester.widget<Material>(
+          find.descendant(of: floating, matching: find.byType(Material)).first,
+        );
+        final opaque = tier == GlassTier.opaque || increaseContrast;
+        expect(material.color!.a, opaque ? 1 : lessThan(1));
+        final context = tester.element(floating);
+        expect(GlassTheme.of(context).finish.tint.a, closeTo(opacity, 0.001));
+        if (increaseContrast) {
           final border = (material.shape! as RoundedRectangleBorder).side;
-          if (increaseContrast) {
-            final scheme = Theme.of(element).colorScheme;
-            expect(
-              border.color,
-              (element.widget as FrostedPanel).selected
-                  ? scheme.primary
-                  : scheme.outline,
-            );
-          }
+          expect(border.color, Theme.of(context).colorScheme.outline);
         }
       }
 
@@ -1603,8 +1611,8 @@ void main() {
       expect(music.state.playing, isTrue);
       await tester.tap(
         find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Моя музыка'),
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Моя музыка'),
         ),
       );
       await settle();
@@ -1651,8 +1659,8 @@ void main() {
       await settle();
       await tester.tap(
         find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Клавиатура'),
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Клавиатура'),
         ),
       );
       await settle();
@@ -1664,8 +1672,8 @@ void main() {
       );
       await tester.tap(
         find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Настройки'),
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Настройки'),
         ),
       );
       await settle();
@@ -1700,8 +1708,8 @@ void main() {
       expect(find.byType(KeyboardPage, skipOffstage: false), findsNothing);
       await tester.tap(
         find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Клавиатура'),
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Клавиатура'),
         ),
       );
       await settle();
@@ -1719,7 +1727,18 @@ void main() {
       // В среднем окне меню сжато до значков с подсказками.
       tester.view.physicalSize = const Size(920, 820);
       await settle();
-      expect(tester.getSize(find.byType(WorkspaceSidebar)).width, 64);
+      final sidebar = find.byType(WorkspaceSidebar);
+      final sheet = find.byKey(const ValueKey('workspace-sheet'));
+      final sheetRect = tester.getRect(sheet);
+      expect(sheetRect.left, tester.getRect(sidebar).right);
+      expect(sheetRect.top, 12);
+      expect(sheetRect.right, 920 - 12);
+      expect(tester.getRect(find.byType(KeyboardPage)), sheetRect);
+      final platform = Theme.of(tester.element(sidebar)).platform;
+      expect(
+        tester.getSize(sidebar).width,
+        platform == TargetPlatform.macOS ? 78 : 64,
+      );
       await tester.tap(
         find.descendant(
           of: find.byType(WorkspaceSidebar),
@@ -1747,7 +1766,7 @@ void main() {
         // Выделение меню — стабильная заливка, независимо от прозрачности панелей.
         final selectedFill = Theme.of(tester.element(bubble))
             .colorScheme
-            .primaryContainer;
+            .surface;
         for (final transparency in [0.0, 0.5, 1.0]) {
           appearance.setTransparency(transparency);
           await settle();
@@ -2026,17 +2045,20 @@ void main() {
       });
       await settle();
       expect(music.state.playing, isTrue);
-      expect(find.byType(NavigationBar), findsOneWidget);
+      expect(find.byType(WorkspaceSidebar), findsOneWidget);
       expect(tester.takeException(), isNull);
       final content = find.byKey(const ValueKey('workspace-content'));
       final player = find.byType(MusicPlayerBar);
       final page = find.byType(AtmospherePage);
       expect(tester.getBottomRight(page).dy, tester.getBottomRight(content).dy);
-      // Плеер под страницей и ничего на ней не закрывает.
-      expect(
-        tester.getTopLeft(player).dy,
-        greaterThanOrEqualTo(tester.getBottomRight(page).dy),
-      );
+      final panel = tester.getRect(floating);
+      final bounds = tester.getRect(page);
+      expect(panel.left, greaterThan(bounds.left));
+      expect(panel.right, lessThan(bounds.right));
+      expect(panel.bottom, greaterThan(bounds.bottom));
+      expect(bounds.bottom - panel.top, 56);
+      expect(MediaQuery.paddingOf(tester.element(page)).bottom, 56);
+      expect(tester.getRect(player), panel);
       final footer = find.text(
         'Звуки работают без интернета. Набор запоминает и клавиатуру с её громкостью.',
       );
@@ -2078,12 +2100,32 @@ void main() {
       expect(tester.takeException(), isNull);
       await tester.tap(
         find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Фокус'),
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Фокус'),
         ),
       );
       await settle();
       expect(find.text('Помодоро'), findsOneWidget);
+      for (final width in [560.0, 640.0, 759.0, 760.0, 820.0, 560.0]) {
+        tester.view.physicalSize = Size(width, 680);
+        await settle();
+        final playerRect = tester.getRect(floating);
+        expect(tester.getRect(rail).right, tester.getRect(panelBody).left);
+        expect(
+          tester.getRect(find.byTooltip('Запустить')).bottom,
+          lessThan(playerRect.top),
+        );
+        final position = find.descendant(
+          of: floating,
+          matching: find.byWidgetPredicate(
+            (widget) => widget is GainSlider && widget.label == 'Позиция',
+          ),
+        );
+        if (width <= 760) {
+          expect(tester.getSize(position).width, greaterThan(240));
+        }
+        expect(tester.takeException(), isNull);
+      }
       await Scrollable.ensureVisible(
         tester.element(find.byTooltip('Запустить')),
         alignment: 0,
@@ -2094,8 +2136,8 @@ void main() {
       expect(timer.state.pomodoro.running, isTrue);
       await tester.tap(
         find.descendant(
-          of: find.byType(NavigationBar),
-          matching: find.text('Атмосфера'),
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Атмосфера'),
         ),
       );
       await settle();

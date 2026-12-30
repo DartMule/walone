@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:walone/core/desktop_frame.dart';
 import 'package:walone/core/storage.dart';
 import 'package:walone/core/widgets.dart';
 import 'package:walone/features/atmosphere/data/atmosphere_audio.dart';
@@ -17,6 +18,33 @@ import 'package:walone/workspace.dart';
 import 'media_fakes.dart';
 
 void main() {
+  testWidgets('Значки узкого меню выровнены по центру кнопок окна macOS', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.macOS),
+        home: DesktopFrame(
+          child: Scaffold(
+            body: Row(
+              children: [
+                WorkspaceSidebar(rail: true, selected: 0, onSelected: (_) {}),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    expect(
+      tester.getTopRight(find.byType(WorkspaceSidebar)),
+      const Offset(78, 0),
+    );
+    final logo = find.byIcon(Icons.graphic_eq_rounded);
+    expect(tester.getTopLeft(logo).dy, 40);
+    expect(tester.getCenter(logo).dx, closeTo(39, 0.5));
+    expect(tester.getCenter(find.byTooltip('Атмосфера')).dx, closeTo(39, 0.5));
+  });
+
   testWidgets('Плеер в меню помещается, в низком окне края карточки целы', (
     tester,
   ) async {

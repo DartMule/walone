@@ -3,6 +3,7 @@ import AVFoundation
 import Carbon
 import FlutterMacOS
 import XCTest
+import SwiftUI
 @testable import Walone_Flutter
 
 private var launchEventForTest: NSAppleEventDescriptor?
@@ -54,6 +55,30 @@ class RunnerTests: XCTestCase {
     XCTAssertNotNil(icuPath)
     XCTAssertEqual(icuPath, FlutterDartProject().value(forKey: "ICUDataPath") as? String)
     if let icuPath { XCTAssertTrue(FileManager.default.fileExists(atPath: icuPath)) }
+  }
+
+  func testTrayPlayerLayoutsAndProgress() {
+    let model = TrayPlayerModel()
+    model.update(["id": "a", "duration": 120.0, "position": 5.0,
+                  "queue": [["id": "b", "name": "Дождь"]]])
+    model.update(["position": 8.0])
+    XCTAssertEqual(model.position, 8)
+    XCTAssertEqual(model.duration, 120)
+    XCTAssertEqual(model.queue.first?["id"], "b")
+    func size(_ layout: TrayLayout) -> NSSize {
+      model.layout = layout
+      return NSHostingView(rootView: TrayPlayer(model: model)).fittingSize
+    }
+    let queue = size(.queue)
+    let mixer = size(.mixer)
+    let compact = size(.compact)
+    XCTAssertGreaterThan(queue.height, mixer.height)
+    XCTAssertGreaterThan(mixer.height, compact.height)
+    XCTAssertLessThan(compact.width, mixer.width)
+    model.cover = NSImage(size: NSSize(width: 10, height: 10))
+    model.update(["id": "b", "duration": 60.0])
+    XCTAssertNil(model.cover)
+    XCTAssertTrue(model.queue.isEmpty)
   }
 
   func testTrayOpensHiddenWindowAndReflectsPlayerAndTimerState() {

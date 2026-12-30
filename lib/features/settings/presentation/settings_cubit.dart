@@ -5,6 +5,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
 import '../../music/presentation/music_cubit.dart';
+import '../../music/domain/music.dart';
 import '../../keyboard/presentation/keyboard_cubit.dart';
 import '../../timer/presentation/timer_cubit.dart';
 
@@ -45,6 +46,8 @@ class SettingsCubit extends Cubit<SettingsState> {
   String? _lastTimerTray;
   StreamSubscription<MusicState>? _playerSubscription;
   (String?, bool, bool, bool)? _lastPlayerTray;
+  bool _panelVisible = false;
+  (MusicLibrary, int)? _lastPanel;
   final MethodChannel channel;
   StreamSubscription<AtmosphereState>? _subscription;
   StreamSubscription<KeyboardState>? _keyboardSubscription;
@@ -58,7 +61,47 @@ class SettingsCubit extends Cubit<SettingsState> {
     channel.setMethodCallHandler((call) async {
       if (call.method != 'action') throw MissingPluginException();
       final args = Map<Object?, Object?>.from(call.arguments as Map);
+      final music = atmosphere.music;
+      final library = music.state.library;
       switch (args['action']) {
+        case 'trayPanel':
+          _panelVisible = args['visible'] == true;
+          _lastPanel = null;
+          await _updatePanel(music.state);
+        case 'trayCover':
+          final id = args['id'];
+          if (id is! String || id != library.trackID) return null;
+          final track = library.queued(id);
+          if (track == null) return null;
+          final covers = music.repository.covers;
+          try {
+            return (await covers.request(track))?.path;
+          } finally {
+            covers.release(track);
+          }
+        case 'seek':
+          final value = args['value'];
+          if (value is! num ||
+              !value.isFinite ||
+              args['id'] != library.trackID ||
+              library.trackID == null) {
+            return false;
+          }
+          await music.seek(value.toDouble());
+        case 'shuffle':
+          if (library.playingID != waveMusicID) {
+            await music.configure(shuffle: !library.shuffle);
+          }
+        case 'repeat':
+          await music.configure(repeatMode: library.repeatMode.next);
+        case 'queueTrack':
+          final id = args['id'];
+          if (id is! String || library.playingID == null) return false;
+          await music.play(
+            trackID: id,
+            playlistID: library.playingID,
+            fromQueue: true,
+          );
         case 'updateStatus':
           emit(
             SettingsState(
@@ -136,6 +179,7 @@ class SettingsCubit extends Cubit<SettingsState> {
     await _updateTray(atmosphere.state);
     _playerSubscription = atmosphere.music.stream.listen((value) {
       _updatePlayerTray(value);
+      _updatePanel(value);
       _updateVolumes();
     });
     _keyboardSubscription = _keyboard.stream.listen((_) {
@@ -179,6 +223,36 @@ class SettingsCubit extends Cubit<SettingsState> {
       }
     });
     return _trayTail;
+  }
+
+  Future<void> _updatePanel(MusicState state) async {
+    if (!_panelVisible || isClosed) return;
+    final library = state.library;
+    final snapshot = (library, state.position.floor());
+    if (_lastPanel == snapshot) return;
+    final changed = _lastPanel?.$1 != library;
+    _lastPanel = snapshot;
+    final track = library.queued(library.trackID);
+    try {
+      await channel.invokeMethod<void>('updateTrayPanel', {
+        'position': state.position,
+        if (changed) ...{
+          'id': track?.id,
+          'artist': track?.artist,
+          'duration': track?.duration,
+          'shuffle': library.shuffled,
+          'wave': library.playingID == waveMusicID,
+          'repeat': library.repeatMode.name,
+          'queue': [
+            for (final id in atmosphere.music.playbackQueue.skip(1).take(3))
+              if (library.queued(id) case final next?)
+                {'id': id, 'name': next.title, 'artist': next.artist},
+          ],
+        },
+      });
+    } on PlatformException catch (error) {
+      if (!isClosed) _publish(error: '$error');
+    }
   }
 
   Future<void> _updatePlayerTray(MusicState value) {
@@ -257,6 +331,7 @@ class SettingsCubit extends Cubit<SettingsState> {
       try {
         await channel.invokeMethod<void>('updateTimerTray', {
           'title': menuTitle,
+          'panelTime': menuTitle.isEmpty ? '' : value.time,
           'time': value.trayTitle.isEmpty ? '' : value.time,
           'running': value.current.running,
         });

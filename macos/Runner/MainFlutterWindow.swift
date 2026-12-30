@@ -6,6 +6,7 @@ import Network
 import ServiceManagement
 import SystemConfiguration
 import WebKit
+import SwiftUI
 
 // Flutter 3.47.4 включает BGRA10_XR (8 байт/пиксель) на macOS автоматически.
 // Walone рисует sRGB; используем BGRA8, сохраняя Impeller и нативное разрешение.
@@ -51,6 +52,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 
     minSize = NSSize(width: 560, height: 680)
     setContentSize(NSSize(width: 920, height: 820))
+    setFrameAutosaveName("WaloneMain")
     keyboardBridge = KeyboardBridge(controller: flutterViewController)
     desktopBridge = DesktopBridge(window: self, controller: flutterViewController)
 
@@ -84,6 +86,11 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
       binaryMessenger: flutterViewController.engine.binaryMessenger
     )
     appearance.setMethodCallHandler { [weak self] call, result in
+      if call.method == "trayAppearance", let data = call.arguments as? [String: Any] {
+        self?.desktopBridge?.configurePlayer(data)
+        result(nil)
+        return
+      }
       guard call.method == "accessibility" else {
         result(FlutterMethodNotImplemented)
         return
@@ -129,7 +136,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 }
 
 // Системное меню и автозапуск используют то же состояние, что и Flutter-интерфейс.
-class DesktopBridge: NSObject, NSMenuDelegate {
+class DesktopBridge: NSObject, NSMenuDelegate, NSPopoverDelegate {
   private var vkPort: UInt16?
 
   private static func vkInterfaces() -> [Int32] {
@@ -159,23 +166,14 @@ class DesktopBridge: NSObject, NSMenuDelegate {
   private let channel: FlutterMethodChannel
   private let appearanceChannel: FlutterMethodChannel
   private var item: NSStatusItem?
-  private var timerTitle = ""
-  private var timerRunning = false
-  private var playerTitle = ""
-  private var playerPlaying = false
-  private var playerAvailable = false
-  private var playerLoading = false
-  var trayMenu: NSMenu? { item?.menu }
+  private(set) var trayMenu: NSMenu?
+  private let player = TrayPlayerModel()
+  private let panel = NSPopover()
   private var timerEntry: NSMenuItem?
   private var menuTracking = false
-  private var volumes: [String: Double] = ["master": 0.7, "music": 0.7, "atmosphere": 1, "keyboard": 0.35]
-  private var keyboardVolumeEnabled = false
   private var volumeSliders: [String: NSSlider] = [:]
   private var volumeLabels: [String: NSTextField] = [:]
-  private var paused = false
   private var running = false
-  private var presets: [[String: String]] = []
-  private var selectedID: String?
   private var updateVersion: String?
   private var updateReady = false
 
@@ -193,6 +191,18 @@ class DesktopBridge: NSObject, NSMenuDelegate {
     channel = FlutterMethodChannel(name: "dev.soyjanks.walone/desktop", binaryMessenger: controller.engine.binaryMessenger)
     appearanceChannel = FlutterMethodChannel(name: "dev.soyjanks.walone/appearance", binaryMessenger: controller.engine.binaryMessenger)
     super.init()
+    panel.behavior = .transient
+    panel.delegate = self
+    player.send = { [weak self] action, fields in
+      guard let self else { return }
+      if ["settings", "atmosphere", "timers", "music"].contains(action) {
+        self.panel.performClose(nil)
+        self.show()
+      }
+      var arguments = fields
+      arguments["action"] = action
+      self.channel.invokeMethod("action", arguments: arguments)
+    }
     restoreTray()
     channel.setMethodCallHandler { [weak self] call, result in
       self?.handle(call, result: result)
@@ -290,9 +300,10 @@ class DesktopBridge: NSObject, NSMenuDelegate {
         }
         let title = data["title"] as? String ?? ""
         let running = data["running"] as? Bool ?? false
-        let rebuild = self.timerTitle.isEmpty != title.isEmpty || self.timerRunning != running
-        self.timerTitle = title
-        self.timerRunning = running
+        let rebuild = self.player.timer.isEmpty != title.isEmpty || self.player.timerRunning != running
+        self.player.timer = title
+        self.player.timerTime = data["panelTime"] as? String ?? title
+        self.player.timerRunning = running
         let time = data["time"] as? String ?? ""
         self.item?.length = time.isEmpty ? NSStatusItem.squareLength : NSStatusItem.variableLength
         self.item?.button?.title = time.isEmpty ? "" : " " + time
@@ -310,18 +321,29 @@ class DesktopBridge: NSObject, NSMenuDelegate {
               }) else {
           result(FlutterError(code: "arguments", message: "Ожидаются уровни громкости от 0 до 1", details: nil)); return
         }
-        for key in volumes.keys { volumes[key] = data[key] as? Double }
-        keyboardVolumeEnabled = data["keyboardEnabled"] as? Bool ?? false
+        for key in player.volumes.keys { player.volumes[key] = data[key] as? Double }
+        player.keyboardEnabled = data["keyboardEnabled"] as? Bool ?? false
         updateVolumeSliders()
+        result(nil)
+      case "updateTrayPanel":
+        if let data = call.arguments as? [String: Any] {
+          player.update(data)
+          if let id = player.trackID, player.cover == nil, data["duration"] != nil {
+            channel.invokeMethod("action", arguments: ["action": "trayCover", "id": id]) { [weak self] result in
+              guard let self, self.player.trackID == id, let path = result as? String else { return }
+              self.player.cover = NSImage(contentsOfFile: path)
+            }
+          }
+        }
         result(nil)
       case "updatePlayerTray":
         guard let data = call.arguments as? [String: Any] else {
           result(FlutterError(code: "arguments", message: "Ожидается состояние плеера", details: nil)); return
         }
-        self.playerTitle = data["title"] as? String ?? ""
-        self.playerPlaying = data["playing"] as? Bool ?? false
-        self.playerAvailable = data["available"] as? Bool ?? false
-        self.playerLoading = data["loading"] as? Bool ?? false
+        self.player.title = data["title"] as? String ?? ""
+        self.player.playing = data["playing"] as? Bool ?? false
+        self.player.available = data["available"] as? Bool ?? false
+        self.player.loading = data["loading"] as? Bool ?? false
         self.rebuildMenu()
         result(nil)
       case "updateMusicTray":
@@ -337,10 +359,10 @@ class DesktopBridge: NSObject, NSMenuDelegate {
         guard let data = call.arguments as? [String: Any] else {
           result(FlutterError(code: "arguments", message: "Ожидается состояние трея", details: nil)); return
         }
-        self.paused = data["paused"] as? Bool ?? false
+        self.player.paused = data["paused"] as? Bool ?? false
         self.running = data["running"] as? Bool ?? false
-        self.presets = data["presets"] as? [[String: String]] ?? []
-        self.selectedID = data["selectedID"] as? String
+        self.player.presets = data["presets"] as? [[String: String]] ?? []
+        self.player.selectedID = data["selectedID"] as? String
         self.rebuildMenu()
         result(nil)
       default: result(FlutterMethodNotImplemented)
@@ -358,7 +380,7 @@ class DesktopBridge: NSObject, NSMenuDelegate {
     case .notFound: login = "notFound"
     default: login = "disabled"
     }
-    return ["login": login, "trayAvailable": item?.isVisible == true, "windowVisible": window?.isVisible == true, "timerTitle": timerTitle, "trayTimer": item?.button?.title ?? "", "updateVersion": updateVersion as Any? ?? NSNull(), "updateReady": updateReady]
+    return ["login": login, "trayAvailable": item?.isVisible == true, "windowVisible": window?.isVisible == true, "timerTitle": player.timer, "trayTimer": item?.button?.title ?? "", "updateVersion": updateVersion as Any? ?? NSNull(), "updateReady": updateReady]
   }
 
   func restoreTray() {
@@ -367,11 +389,49 @@ class DesktopBridge: NSObject, NSMenuDelegate {
       item?.autosaveName = "WaloneFlutterStatusItem"
       item?.button?.image = Self.musicTrayImage(nil)
       item?.button?.imagePosition = .imageLeading
+      item?.button?.target = self
+      item?.button?.action = #selector(trayClicked(_:))
+      item?.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
       item?.button?.toolTip = "Walone — атмосфера работы"
       item?.button?.setAccessibilityLabel("Walone")
     }
     item?.isVisible = true
     rebuildMenu()
+  }
+
+  func configurePlayer(_ data: [String: Any]) {
+    player.layout = TrayLayout(rawValue: data["layout"] as? String ?? "") ?? .queue
+    switch data["theme"] as? String {
+    case "dark": panel.appearance = NSAppearance(named: .darkAqua)
+    case "light": panel.appearance = NSAppearance(named: .aqua)
+    default: panel.appearance = nil
+    }
+    if let rgb = data["accent"] as? Int, rgb != 0xFFEBE6DA {
+      player.accent = Color(red: Double(rgb >> 16 & 255) / 255,
+                            green: Double(rgb >> 8 & 255) / 255,
+                            blue: Double(rgb & 255) / 255)
+    } else {
+      player.accent = nil
+    }
+  }
+
+  @objc private func trayClicked(_ button: NSStatusBarButton) {
+    if NSApp.currentEvent?.type == .rightMouseUp || NSApp.currentEvent?.modifierFlags.contains(.control) == true {
+      panel.performClose(nil)
+      trayMenu?.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY), in: button)
+    } else if panel.isShown {
+      panel.performClose(nil)
+    } else {
+      let controller = NSHostingController(rootView: TrayPlayer(model: player))
+      panel.contentViewController = controller
+      panel.contentSize = controller.view.fittingSize
+      panel.show(relativeTo: button.bounds, of: button, preferredEdge: .minY)
+      player.send("trayPanel", ["visible": true])
+    }
+  }
+
+  func popoverDidClose(_ notification: Notification) {
+    player.send("trayPanel", ["visible": false])
   }
 
   static func musicTrayImage(_ bars: [Double]?) -> NSImage {
@@ -400,15 +460,15 @@ class DesktopBridge: NSObject, NSMenuDelegate {
 
   private func updateVolumeSliders() {
     for (key, slider) in volumeSliders {
-      slider.doubleValue = volumes[key] ?? 0
-      slider.isEnabled = key != "keyboard" || keyboardVolumeEnabled
+      slider.doubleValue = player.volumes[key] ?? 0
+      slider.isEnabled = key != "keyboard" || player.keyboardEnabled
       volumeLabels[key]?.stringValue = "\(Int((slider.doubleValue * 100).rounded())) %"
     }
   }
 
   @objc private func changeVolume(_ sender: NSSlider) {
     guard let key = sender.identifier?.rawValue else { return }
-    volumes[key] = sender.doubleValue
+    player.volumes[key] = sender.doubleValue
     updateVolumeSliders()
     channel.invokeMethod("action", arguments: [
       "action": "volume", "channel": key, "value": sender.doubleValue,
@@ -437,7 +497,7 @@ class DesktopBridge: NSObject, NSMenuDelegate {
       value.frame = NSRect(x: 210, y: 30, width: 54, height: 18)
       value.alignment = .right
       value.textColor = .secondaryLabelColor
-      let slider = NSSlider(value: volumes[key] ?? 0, minValue: 0, maxValue: 1,
+      let slider = NSSlider(value: player.volumes[key] ?? 0, minValue: 0, maxValue: 1,
                             target: self, action: #selector(changeVolume(_:)))
       slider.frame = NSRect(x: 16, y: 6, width: 248, height: 24)
       slider.identifier = NSUserInterfaceItemIdentifier(key)
@@ -454,15 +514,15 @@ class DesktopBridge: NSObject, NSMenuDelegate {
     }
     updateVolumeSliders()
     menu.addItem(.separator())
-    let music = NSMenuItem(title: playerTitle.isEmpty ? "Моя музыка…" : playerTitle,
+    let music = NSMenuItem(title: player.title.isEmpty ? "Моя музыка…" : player.title,
                            action: #selector(performAction(_:)), keyEquivalent: "")
     music.target = self
     music.representedObject = "music"
     menu.addItem(music)
     for (title, action, enabled) in [
-      (playerPlaying ? "Приостановить музыку" : "Воспроизвести музыку", "toggleMusic", playerAvailable && !playerLoading),
-      ("Предыдущий трек", "previousTrack", !playerTitle.isEmpty && !playerLoading),
-      ("Следующий трек", "nextTrack", !playerTitle.isEmpty && !playerLoading),
+      (player.playing ? "Приостановить музыку" : "Воспроизвести музыку", "toggleMusic", player.available && !player.loading),
+      ("Предыдущий трек", "previousTrack", !player.title.isEmpty && !player.loading),
+      ("Следующий трек", "nextTrack", !player.title.isEmpty && !player.loading),
     ] {
       let entry = NSMenuItem(title: title, action: #selector(performAction(_:)), keyEquivalent: "")
       entry.target = self
@@ -471,14 +531,14 @@ class DesktopBridge: NSObject, NSMenuDelegate {
       menu.addItem(entry)
     }
     menu.addItem(.separator())
-    let timers = NSMenuItem(title: timerTitle.isEmpty ? "Таймеры…" : timerTitle,
+    let timers = NSMenuItem(title: player.timer.isEmpty ? "Таймеры…" : player.timer,
                            action: #selector(performAction(_:)), keyEquivalent: "")
     timers.target = self
     timers.representedObject = "timers"
     menu.addItem(timers)
     timerEntry = timers
-    if !timerTitle.isEmpty {
-      for (title, action) in [(timerRunning ? "Приостановить таймер" : "Запустить таймер", "toggleTimer"),
+    if !player.timer.isEmpty {
+      for (title, action) in [(player.timerRunning ? "Приостановить таймер" : "Запустить таймер", "toggleTimer"),
                                ("Сбросить таймер", "resetTimer")] {
         let entry = NSMenuItem(title: title, action: #selector(performAction(_:)), keyEquivalent: "")
         entry.target = self
@@ -488,7 +548,7 @@ class DesktopBridge: NSObject, NSMenuDelegate {
     }
     menu.addItem(.separator())
     for (title, action, enabled) in [
-      (paused ? "Продолжить все звуки" : "Пауза всех звуков", "togglePause", true),
+      (player.paused ? "Продолжить все звуки" : "Пауза всех звуков", "togglePause", true),
       ("Пауза на 15 минут", "pause15", true),
       ("Выключить фон", "stopBackground", running),
       ("Атмосфера…", "atmosphere", true),
@@ -500,15 +560,15 @@ class DesktopBridge: NSObject, NSMenuDelegate {
       entry.isEnabled = enabled
       menu.addItem(entry)
     }
-    if !presets.isEmpty {
+    if !player.presets.isEmpty {
       let entry = NSMenuItem(title: "Мои наборы", action: nil, keyEquivalent: "")
       let submenu = NSMenu()
-      for preset in presets {
+      for preset in player.presets {
         guard let id = preset["id"], let name = preset["name"] else { continue }
         let child = NSMenuItem(title: name, action: #selector(selectPreset(_:)), keyEquivalent: "")
         child.target = self
         child.representedObject = id
-        child.state = id == selectedID ? .on : .off
+        child.state = id == player.selectedID ? .on : .off
         submenu.addItem(child)
       }
       entry.submenu = submenu
@@ -524,7 +584,7 @@ class DesktopBridge: NSObject, NSMenuDelegate {
     let quit = NSMenuItem(title: "Завершить Walone", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
     quit.target = NSApp
     menu.addItem(quit)
-    item?.menu = menu
+    trayMenu = menu
   }
 
   @objc private func performAction(_ sender: NSMenuItem) {
