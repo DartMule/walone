@@ -18,7 +18,7 @@ import 'package:walone/workspace.dart';
 import 'media_fakes.dart';
 
 void main() {
-  testWidgets('Разделитель узкого меню не заходит под кнопки окна macOS', (
+  testWidgets('Разделитель узкого меню идёт от верхнего края окна macOS', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -49,7 +49,7 @@ void main() {
         },
       ),
     );
-    expect(tester.getTopRight(border), const Offset(78, 28));
+    expect(tester.getTopRight(border), const Offset(78, 0));
     final logo = find.byIcon(Icons.graphic_eq_rounded);
     expect(tester.getTopLeft(logo).dy, 40);
     expect(tester.getCenter(logo).dx, closeTo(39, 0.5));

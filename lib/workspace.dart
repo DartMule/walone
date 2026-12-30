@@ -562,7 +562,6 @@ class WorkspaceSidebar extends StatelessWidget {
     return Container(
       // Центр значков совпадает с серединой группы кнопок окна macOS.
       width: theme.platform == TargetPlatform.macOS ? 78 : 64,
-      margin: EdgeInsets.only(top: MediaQuery.paddingOf(context).top),
       decoration: BoxDecoration(
         border: Border(
           right: BorderSide(
@@ -574,7 +573,12 @@ class WorkspaceSidebar extends StatelessWidget {
       child: Column(
         children: [
           Padding(
-            padding: const EdgeInsets.symmetric(vertical: 12),
+            padding: EdgeInsets.fromLTRB(
+              0,
+              12 + MediaQuery.paddingOf(context).top,
+              0,
+              12,
+            ),
             child: music == null
                 ? const Icon(Icons.graphic_eq_rounded, size: 27)
                 : MusicLogo(music: music!),
