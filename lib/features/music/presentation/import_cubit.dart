@@ -7,6 +7,9 @@ import 'package:crypto/crypto.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:path/path.dart' as p;
 
+import '../../../core/storage.dart' show JsonStore;
+import '../data/import_queue.dart';
+import '../data/public_media.dart';
 import '../data/music_process.dart';
 import '../data/import_tools.dart';
 import '../data/online_audio.dart';
@@ -21,6 +24,8 @@ import '../domain/import.dart';
 import '../domain/music.dart';
 import '../domain/track_list.dart';
 import 'music_cubit.dart';
+
+part 'import_jobs.dart';
 
 class ImportState {
   const ImportState({this.busy = false, this.status = '', this.error});
@@ -126,6 +131,7 @@ class ImportCubit extends Cubit<ImportState> {
 
   Future<Map<String, bool>> checkTools({
     ImportProvider? provider,
+    List<String>? requiredTools,
     bool spotifyPlaylist = false,
     bool force = false,
     void Function(String tool, String version)? onVersion,
@@ -151,9 +157,11 @@ class ImportCubit extends Cubit<ImportState> {
       'javascript': false,
       'spotdl': false,
     };
-    final needed = provider == null
-        ? ['ffmpeg', 'yt-dlp', 'javascript', if (!spotifyPlaylist) 'spotdl']
-        : requiredImportTools(provider, spotifyPlaylist: spotifyPlaylist);
+    final needed =
+        requiredTools ??
+        (provider == null
+            ? ['ffmpeg', 'yt-dlp', 'javascript', if (!spotifyPlaylist) 'spotdl']
+            : requiredImportTools(provider, spotifyPlaylist: spotifyPlaylist));
     for (final name in needed) {
       found[name] = name == 'javascript'
           ? await available('deno') || await available('node')
@@ -192,16 +200,18 @@ class ImportCubit extends Cubit<ImportState> {
   Future<void> installTools(
     ImportProvider provider, {
     bool spotifyPlaylist = false,
+    List<String>? requiredTools,
   }) => _run((worker, root) async {
+    final needed =
+        requiredTools ??
+        requiredImportTools(provider, spotifyPlaylist: spotifyPlaylist);
     final tools = await checkTools(
       provider: provider,
+      requiredTools: needed,
       spotifyPlaylist: spotifyPlaylist,
     );
     final errors = <String, String>{};
-    for (final name in requiredImportTools(
-      provider,
-      spotifyPlaylist: spotifyPlaylist,
-    )) {
+    for (final name in needed) {
       worker.check();
       if (tools[name]!) continue;
       try {
@@ -215,12 +225,10 @@ class ImportCubit extends Cubit<ImportState> {
     }
     final checked = await checkTools(
       provider: provider,
+      requiredTools: needed,
       spotifyPlaylist: spotifyPlaylist,
     );
-    final missing = requiredImportTools(
-      provider,
-      spotifyPlaylist: spotifyPlaylist,
-    ).where((name) => !checked[name]!).toList();
+    final missing = needed.where((name) => !checked[name]!).toList();
     if (missing.isNotEmpty) {
       throw StateError(
         'Не удалось подготовить компоненты:\n'
@@ -235,9 +243,41 @@ class ImportCubit extends Cubit<ImportState> {
   MusicProcess? _worker;
   Future<void>? _task;
 
-  void _status(String text) {
-    if (!isClosed) emit(ImportState(busy: true, status: text));
+  Future<void> startQueue(JsonStore store) async {
+    try {
+      await queue.restore(store);
+      if (isClosed) return;
+      if (queue.pending.isNotEmpty) {
+        emit(
+          ImportState(
+            status:
+                'Незавершённые задания: ${queue.pending.length}. Откройте импорт, чтобы продолжить.',
+          ),
+        );
+      }
+      _poll = Timer.periodic(
+        const Duration(minutes: 5),
+        (_) => refreshSubscriptions(),
+      );
+    } catch (_) {
+      if (!isClosed) {
+        emit(
+          const ImportState(
+            error: 'Не удалось прочитать очередь импорта. Файл сохранён без изменений.',
+          ),
+        );
+      }
+    }
   }
+
+  final queue = ImportQueue();
+  Timer? _poll;
+  String _prefix = '';
+  void _status(String text) {
+    if (!isClosed) emit(ImportState(busy: true, status: _prefix + text));
+  }
+
+  void _restoreResult(ImportState previous) => emit(previous);
 
   void clearResult() {
     if (!state.busy) emit(const ImportState());
@@ -277,6 +317,7 @@ class ImportCubit extends Cubit<ImportState> {
     if (state.busy || music.state.importing) return;
     final worker = workerFactory();
     _worker = worker;
+    worker.progress = _status;
     music.setImporting(true);
     _status('Подготовка…');
     final task = () async {
@@ -528,6 +569,7 @@ class ImportCubit extends Cubit<ImportState> {
     String tool,
     List<String> args, {
     bool soundcloud = false,
+    bool web = false,
   }) async {
     // Используем уже полученные форматы: повторный запрос может истечь/зависнуть.
     final info = File(p.join(root.path, 'source.info.json'));
@@ -535,6 +577,10 @@ class ImportCubit extends Cubit<ImportState> {
     worker.check();
     await worker.run(tool, [
       ...args,
+      '--progress',
+      '--newline',
+      '--progress-template',
+      'download:walone|%(progress.downloaded_bytes)s|%(progress.total_bytes)s|%(progress.total_bytes_estimate)s|%(progress.speed)s|%(progress.eta)s',
       '--load-info-json',
       info.path,
       '--no-playlist',
@@ -550,7 +596,9 @@ class ImportCubit extends Cubit<ImportState> {
       '--max-filesize',
       '2G',
       '-f',
-      soundcloud
+      web
+          ? 'bestaudio[protocol=https]/best[protocol=https][acodec!=none]/best[protocol=m3u8_native][acodec!=none]'
+          : soundcloud
           ? 'bestaudio[format_id!*=preview]'
           : 'bestaudio[ext=m4a]/bestaudio',
       '-o',
@@ -760,178 +808,205 @@ class ImportCubit extends Cubit<ImportState> {
     final destination = music.repository.library.selectedID;
     return _run((worker, root) async {
       await music.configure(importLimit: limit);
-      if (provider == ImportProvider.vk) {
-        try {
-          final link = MusicLink.parse(provider, text);
-          return await _vk(link, destination, worker, root, limit);
-        } finally {
-          vk.release();
-        }
-      }
-      final link = MusicLink.parse(provider, text);
-      final ffmpeg = await _findTool('ffmpeg');
-      var tool = await _findTool('yt-dlp');
-      if (toolFinder == null &&
-          Platform.isMacOS &&
-          provider != ImportProvider.youtube &&
-          MusicProcess.hasSlowStartup(tool, 'yt-dlp') &&
-          !await Directory(p.join(p.dirname(tool), '_internal')).exists()) {
-        _status('Устанавливаем быструю runtime-сборку yt-dlp…');
-        try {
-          await toolInstaller('yt-dlp', worker, root, _status);
-          tool = await _findTool('yt-dlp', force: true);
-        } on ImportCancelled {
-          rethrow;
-        } catch (_) {
-          worker.check();
-          _status(
-            'Быстрая сборка недоступна. Используем установленный yt-dlp…',
-          );
-        }
-      }
-      final args = await _arguments(provider, youtubeBrowser);
-      if (provider == ImportProvider.spotify) {
-        final message = await _spotify(
-          link,
-          destination,
-          worker,
-          root,
-          tool,
-          args,
-          ffmpeg,
-          limit,
-          online,
-        );
-        worker.check();
-        return message;
-      }
-      _status('Получаем список и разметку…');
-      Future<Map<String, dynamic>> loadMetadata() => _metadata(
-        link.url,
+      return _importLink(
+        provider,
+        text,
         worker,
         root,
-        tool,
-        args,
-        flat: link.playlist,
-        limit: limit,
+        destination,
+        limit,
+        online,
+        youtubeBrowser,
       );
-      final metadata = provider == ImportProvider.soundcloud
-          ? await _soundcloudRetry(worker, loadMetadata)
-          : await loadMetadata();
-      if (provider == ImportProvider.youtube && !link.playlist) {
-        if (metadata['id'] != link.id) {
-          throw StateError('YouTube вернул другую запись');
-        }
-        final duration = _duration(metadata);
-        final title = metadata['title'] as String;
-        var sections = <AudioSection>[];
-        var warning = '';
-        try {
-          final chapters = metadata['chapters'] as List<dynamic>?;
-          sections = chapters != null && chapters.isNotEmpty
-              ? AudioSection.fromMarks(
-                  chapters.map((r) {
-                    final row = r as Map<String, dynamic>;
-                    return (
-                      (row['start_time'] as num).toDouble(),
-                      row['title'] as String? ?? 'Трек',
-                    );
-                  }).toList(),
-                  duration,
-                )
-              : AudioSection.parse(
-                  metadata['description'] as String? ?? '',
-                  duration,
-                  strict: false,
-                );
-        } catch (_) {
-          warning = 'Разметка некорректна. Запись сохранена целиком.';
-        }
-        if (sections.isEmpty) {
-          sections = [AudioSection(0, duration, title)];
-          if (warning.isEmpty) {
-            warning = 'Разметки нет. Запись можно разделить вручную.';
-          }
-        }
-        if (limit > 0) sections = sections.take(limit).toList();
-        String? input;
-        final prepared = <MusicTrack>[];
-        try {
-          for (var i = 0; i < sections.length; i++) {
-            worker.check();
-            _status('Подготовка: ${i + 1} из ${sections.length}');
-            final section = sections[i];
-            final details = trackDetails({'title': section.title});
-            final artists = details.artists.isEmpty
-                ? metadataArtistNames(metadata)
-                : details.artists;
-            final resolvedSection = AudioSection(
-              section.start,
-              section.end,
-              details.title,
-            );
-            final sourceID =
-                'youtube:${link.id}:${section.start}:${section.end}';
-            final existing = await _savedTrack(sourceID);
-            if (existing != null) {
-              prepared.add(
-                existing.artists.isEmpty &&
-                        existing.title == section.title &&
-                        artists.isNotEmpty
-                    ? existing.copyWith(
-                        title: details.title,
-                        artists: await _artists(artists),
-                      )
-                    : existing,
-              );
-              continue;
-            }
-            if (input == null) {
-              _status('Загружаем аудио YouTube…');
-              input = await _download(metadata, worker, root, tool, args);
-              _status('Подготовка: ${i + 1} из ${sections.length}');
-            }
-            prepared.add(
-              await _prepared(
-                await _render(input, resolvedSection, root, worker, ffmpeg, i),
-                resolvedSection,
-                sourceID,
-                artists: artists,
-              ),
-            );
-          }
-          worker.check();
-          await music.accept(
-            prepared,
-            repairMissingArtists: true,
-            newPlaylistName: title.trim().substring(
-              0,
-              min(80, title.trim().length),
-            ),
-          );
-        } finally {
-          await music.repository.discard(prepared);
-        }
-        return 'Плейлист создан: ${sections.length} треков. $warning';
+    });
+  }
+
+  Future<String> _importLink(
+    ImportProvider provider,
+    String text,
+    MusicProcess worker,
+    Directory root,
+    String? destination,
+    int limit,
+    bool online,
+    String? youtubeBrowser, {
+    String? playlistKey,
+    bool background = false,
+  }) async {
+    if (provider == ImportProvider.web) {
+      return _web(mediaUri(text), worker, root, destination);
+    }
+    if (provider == ImportProvider.vk) {
+      try {
+        final link = MusicLink.parse(provider, text);
+        return await _vk(link, destination, worker, root, limit);
+      } finally {
+        vk.release();
       }
-      final entries = link.playlist
-          ? metadata['entries'] as List<dynamic>?
-          : [metadata];
-      if (entries == null || entries.isEmpty) {
-        throw StateError('Плейлист пуст или недоступен');
+    }
+    final link = MusicLink.parse(provider, text);
+    final ffmpeg = await _findTool('ffmpeg');
+    var tool = await _findTool('yt-dlp');
+    if (toolFinder == null &&
+        Platform.isMacOS &&
+        provider != ImportProvider.youtube &&
+        MusicProcess.hasSlowStartup(tool, 'yt-dlp') &&
+        !await Directory(p.join(p.dirname(tool), '_internal')).exists()) {
+      _status('Устанавливаем быструю runtime-сборку yt-dlp…');
+      try {
+        await toolInstaller('yt-dlp', worker, root, _status);
+        tool = await _findTool('yt-dlp', force: true);
+      } on ImportCancelled {
+        rethrow;
+      } catch (_) {
+        worker.check();
+        _status('Быстрая сборка недоступна. Используем установленный yt-dlp…');
       }
-      return _onlineEntries(
+    }
+    final args = await _arguments(provider, youtubeBrowser);
+    if (provider == ImportProvider.spotify) {
+      final message = await _spotify(
         link,
-        limit == 0 ? entries : entries.take(limit).toList(),
-        metadata['title'] as String? ?? provider.name,
         destination,
         worker,
         root,
         tool,
         args,
         ffmpeg,
+        limit,
+        online,
       );
-    });
+      worker.check();
+      return message;
+    }
+    _status('Получаем список и разметку…');
+    Future<Map<String, dynamic>> loadMetadata() => _metadata(
+      link.url,
+      worker,
+      root,
+      tool,
+      args,
+      flat: link.playlist,
+      limit: limit,
+    );
+    final metadata = provider == ImportProvider.soundcloud
+        ? await _soundcloudRetry(worker, loadMetadata)
+        : await loadMetadata();
+    if (provider == ImportProvider.youtube && !link.playlist) {
+      if (metadata['id'] != link.id) {
+        throw StateError('YouTube вернул другую запись');
+      }
+      final duration = _duration(metadata);
+      final title = metadata['title'] as String;
+      var sections = <AudioSection>[];
+      var warning = '';
+      try {
+        final chapters = metadata['chapters'] as List<dynamic>?;
+        sections = chapters != null && chapters.isNotEmpty
+            ? AudioSection.fromMarks(
+                chapters.map((r) {
+                  final row = r as Map<String, dynamic>;
+                  return (
+                    (row['start_time'] as num).toDouble(),
+                    row['title'] as String? ?? 'Трек',
+                  );
+                }).toList(),
+                duration,
+              )
+            : AudioSection.parse(
+                metadata['description'] as String? ?? '',
+                duration,
+                strict: false,
+              );
+      } catch (_) {
+        warning = 'Разметка некорректна. Запись сохранена целиком.';
+      }
+      if (sections.isEmpty) {
+        sections = [AudioSection(0, duration, title)];
+        if (warning.isEmpty) {
+          warning = 'Разметки нет. Запись можно разделить вручную.';
+        }
+      }
+      if (limit > 0) sections = sections.take(limit).toList();
+      String? input;
+      final prepared = <MusicTrack>[];
+      try {
+        for (var i = 0; i < sections.length; i++) {
+          worker.check();
+          _status('Подготовка: ${i + 1} из ${sections.length}');
+          final section = sections[i];
+          final details = trackDetails({'title': section.title});
+          final artists = details.artists.isEmpty
+              ? metadataArtistNames(metadata)
+              : details.artists;
+          final resolvedSection = AudioSection(
+            section.start,
+            section.end,
+            details.title,
+          );
+          final sourceID = 'youtube:${link.id}:${section.start}:${section.end}';
+          final existing = await _savedTrack(sourceID);
+          if (existing != null) {
+            prepared.add(
+              existing.artists.isEmpty &&
+                      existing.title == section.title &&
+                      artists.isNotEmpty
+                  ? existing.copyWith(
+                      title: details.title,
+                      artists: await _artists(artists),
+                    )
+                  : existing,
+            );
+            continue;
+          }
+          if (input == null) {
+            _status('Загружаем аудио YouTube…');
+            input = await _download(metadata, worker, root, tool, args);
+            _status('Подготовка: ${i + 1} из ${sections.length}');
+          }
+          prepared.add(
+            await _prepared(
+              await _render(input, resolvedSection, root, worker, ffmpeg, i),
+              resolvedSection,
+              sourceID,
+              artists: artists,
+            ),
+          );
+        }
+        worker.check();
+        await music.accept(
+          prepared,
+          repairMissingArtists: true,
+          importPlaylistID: playlistKey,
+          newPlaylistName: title.trim().substring(
+            0,
+            min(80, title.trim().length),
+          ),
+        );
+      } finally {
+        await music.repository.discard(prepared);
+      }
+      return 'Плейлист создан: ${sections.length} треков. $warning';
+    }
+    final entries = link.playlist
+        ? metadata['entries'] as List<dynamic>?
+        : [metadata];
+    if (entries == null || entries.isEmpty) {
+      throw StateError('Плейлист пуст или недоступен');
+    }
+    return _onlineEntries(
+      link,
+      limit == 0 ? entries : entries.take(limit).toList(),
+      metadata['title'] as String? ?? provider.name,
+      destination,
+      worker,
+      root,
+      tool,
+      args,
+      ffmpeg,
+      playlistKey: playlistKey,
+      background: background,
+    );
   }
 
   /// Ранее импортированный трек. Запись без файла не подходит: после частичного
@@ -981,8 +1056,10 @@ class ImportCubit extends Cubit<ImportState> {
     Directory root,
     String tool,
     List<String> args,
-    String ffmpeg,
-  ) async {
+    String ffmpeg, {
+    String? playlistKey,
+    bool background = false,
+  }) async {
     String? playlistID = link.playlist ? null : destination;
     final label = link.provider == ImportProvider.youtube
         ? 'YouTube'
@@ -1011,6 +1088,16 @@ class ImportCubit extends Cubit<ImportState> {
       MusicTrack? prepared;
       try {
         prepared = await _savedTrack(sourceID);
+        if (background &&
+            prepared != null &&
+            music.repository.library
+                    .playlist(playlistKey)
+                    ?.trackIDs
+                    .contains(prepared.id) ==
+                true) {
+          added++;
+          continue;
+        }
         if (prepared == null) {
           var useInitialMetadata =
               !link.playlist && row['spotifyID'] is! String;
@@ -1090,12 +1177,14 @@ class ImportCubit extends Cubit<ImportState> {
         worker.check();
         await music.accept(
           [prepared],
-          playlistID: playlistID,
+          playlistID: background ? playlistKey : playlistID,
+          importPlaylistID: playlistKey,
+          background: background,
           newPlaylistName: name.trim().isEmpty
               ? label
               : name.trim().substring(0, min(80, name.trim().length)),
         );
-        playlistID ??= music.repository.library.selectedID;
+        playlistID ??= playlistKey ?? music.repository.library.selectedID;
         added++;
       } finally {
         await music.repository.discard([prepared]);
@@ -2035,6 +2124,7 @@ class ImportCubit extends Cubit<ImportState> {
 
   @override
   Future<void> close() async {
+    _poll?.cancel();
     await cancel();
     await _task;
     vk.dispose();
