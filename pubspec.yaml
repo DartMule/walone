@@ -1,7 +1,7 @@
 name: walone
 description: "Walone — локальная музыка, атмосфера и концентрация."
 publish_to: 'none'
-version: 0.1.18+23
+version: 0.1.19+24
 
 environment:
   sdk: ^3.13.0
