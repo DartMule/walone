@@ -102,6 +102,8 @@ void main() {
     final date = DateTime.now().toUtc().add(const Duration(hours: 3));
     for (final (header, wait) in [
       ('7200', const Duration(hours: 2)),
+      ('2678400', const Duration(days: 31)),
+      ('9223372036854775807', const Duration(days: 36500)),
       (HttpDate.format(date), const Duration(hours: 3)),
       ('soon', const Duration(seconds: 30)),
       ('-5', Duration.zero),
@@ -115,7 +117,9 @@ void main() {
       await expectLater(lyrics.request(song()), throwsA(isA<LyricsBusy>()));
       final waited = lyrics.busyUntil!.difference(before);
       expect(waited, greaterThanOrEqualTo(wait - const Duration(seconds: 1)));
-      expect(waited, lessThan(wait + const Duration(seconds: 10)));
+      if (wait < const Duration(days: 36500)) {
+        expect(waited, lessThan(wait + const Duration(seconds: 10)));
+      }
     }
   });
 
