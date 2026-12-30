@@ -14,7 +14,18 @@ List<String> cleanArtistNames(Iterable<String> names) => {
     if (name.trim().isNotEmpty) name.trim(),
 }.toList();
 
-enum MusicRepeat { off, track, playlist }
+enum MusicRepeat {
+  off,
+  track,
+  playlist;
+
+  /// Порядок переключения кнопкой.
+  MusicRepeat get next => switch (this) {
+    off => playlist,
+    playlist => track,
+    track => off,
+  };
+}
 
 /// Снимок для явного продолжения на другом устройстве.
 typedef PlaybackPoint = ({String trackId, int milliseconds});

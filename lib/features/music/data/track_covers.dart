@@ -26,6 +26,9 @@ class TrackCovers {
 
   static const _limit = 2 * 1024 * 1024;
   static const _parallel = 4;
+
+  /// После неудачи обложку не просят заново, пока не пройдёт это время.
+  static const cooldown = Duration(minutes: 1);
   final _wanted = <String, int>{};
   final _active = <String, Future<File?>>{};
   final _failed = <String, DateTime>{};
@@ -68,8 +71,7 @@ class TrackCovers {
       final file = File(p.join(directory.path, '$name.jpg'));
       if (await file.exists()) return file;
       final failed = _failed[name];
-      if (failed != null &&
-          DateTime.now().difference(failed) < const Duration(minutes: 5)) {
+      if (failed != null && DateTime.now().difference(failed) < cooldown) {
         return null;
       }
       return await (_active[name] ??= _fetch(track, file, large)

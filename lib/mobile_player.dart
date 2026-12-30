@@ -387,11 +387,6 @@ class _Transport extends StatelessWidget {
       ),
     );
     final color = Theme.of(context).colorScheme.primary;
-    final nextRepeat = switch (repeat) {
-      MusicRepeat.off => MusicRepeat.playlist,
-      MusicRepeat.playlist => MusicRepeat.track,
-      MusicRepeat.track => MusicRepeat.off,
-    };
     return Wrap(
       alignment: WrapAlignment.spaceEvenly,
       crossAxisAlignment: WrapCrossAlignment.center,
@@ -440,7 +435,7 @@ class _Transport extends StatelessWidget {
             repeat == MusicRepeat.track ? Icons.repeat_one : Icons.repeat,
             color: repeat == MusicRepeat.off ? null : color,
           ),
-          onPressed: () => music.configure(repeatMode: nextRepeat),
+          onPressed: () => music.configure(repeatMode: repeat.next),
         ),
       ],
     );

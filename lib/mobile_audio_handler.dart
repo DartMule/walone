@@ -14,8 +14,10 @@ import 'features/timer/presentation/focus_widget_data.dart';
 import 'features/timer/presentation/sleep_timer_cubit.dart';
 import 'features/timer/presentation/timer_cubit.dart';
 
+import 'features/music/data/track_covers.dart';
 import 'features/music/domain/music.dart';
 import 'features/music/presentation/music_cubit.dart';
+import 'features/music/presentation/wave.dart';
 import 'playback_session.dart';
 import 'widget_favorites.dart';
 
@@ -62,6 +64,11 @@ class MobileAudioHandler extends BaseAudioHandler {
     });
     return handler;
   }
+
+  /// Чуть дольше, чем [TrackCovers] помнит неудачу.
+  @visibleForTesting
+  static Duration coverRetry =
+      TrackCovers.cooldown + const Duration(seconds: 1);
 
   AudioSession? _audio;
   PlaybackSession? _session;
@@ -153,9 +160,19 @@ class MobileAudioHandler extends BaseAudioHandler {
     final state = useMusic && m.loading
         ? AudioProcessingState.loading
         : AudioProcessingState.ready;
+    final controls = [
+      if (useMusic) MediaControl.skipToPrevious,
+      playing ? MediaControl.pause : MediaControl.play,
+      if (useMusic) MediaControl.skipToNext,
+      if (useMusic) ..._extraControls(track, m.library),
+    ];
     if (playing != previous.playing) {
       unawaited(_focus(playing));
     } else if (!changed &&
+        listEquals(
+          [for (final c in controls) c.androidIcon],
+          [for (final c in previous.controls) c.androidIcon],
+        ) &&
         state == previous.processingState &&
         (!useMusic ||
             (position - previous.position).abs() <
@@ -166,11 +183,7 @@ class MobileAudioHandler extends BaseAudioHandler {
       PlaybackState(
         processingState: state,
         playing: playing,
-        controls: [
-          if (useMusic) MediaControl.skipToPrevious,
-          playing ? MediaControl.pause : MediaControl.play,
-          if (useMusic) MediaControl.skipToNext,
-        ],
+        controls: controls,
         systemActions: {if (useMusic) MediaAction.seek},
         updatePosition: position,
         speed: useMusic && !m.loading ? 1 : 0,
@@ -178,18 +191,97 @@ class MobileAudioHandler extends BaseAudioHandler {
     );
   }
 
+  /// Рядом с тремя главными кнопками Android показывает ещё две.
+  List<MediaControl> _extraControls(MusicTrack track, MusicLibrary library) {
+    if (_desktop || defaultTargetPlatform != TargetPlatform.android) return [];
+    final russian = PlatformDispatcher.instance.locale.languageCode == 'ru';
+    MediaControl button(String name, String icon, String ru, String en) =>
+        MediaControl.custom(
+          androidIcon: 'drawable/$icon',
+          label: russian ? ru : en,
+          name: name,
+        );
+    // Порядок волны и так всегда новый, повторять её незачем.
+    if (MusicWave.playing(library)) {
+      return [
+        library.tracks.any((t) => t.id == track.id)
+            ? button('like', 'media_liked', 'Уже в медиатеке', 'In library')
+            : button('like', 'media_like', 'Нравится', 'Like'),
+      ];
+    }
+    return [
+      library.shuffle
+          ? button(
+              'shuffle',
+              'media_shuffle_on',
+              'Не перемешивать',
+              'Unshuffle',
+            )
+          : button('shuffle', 'media_shuffle', 'Перемешать', 'Shuffle'),
+      switch (library.repeatMode) {
+        MusicRepeat.off => button(
+          'repeat',
+          'media_repeat',
+          'Повторять очередь',
+          'Repeat queue',
+        ),
+        MusicRepeat.playlist => button(
+          'repeat',
+          'media_repeat_on',
+          'Повторять трек',
+          'Repeat track',
+        ),
+        MusicRepeat.track => button(
+          'repeat',
+          'media_repeat_one',
+          'Не повторять',
+          'Repeat off',
+        ),
+      },
+    ];
+  }
+
+  @override
+  Future<dynamic> customAction(
+    String name, [
+    Map<String, dynamic>? extras,
+  ]) async {
+    final music = _trackControls;
+    if (music == null) return;
+    final library = music.state.library;
+    switch (name) {
+      case 'shuffle':
+        await music.configure(shuffle: !library.shuffle);
+      case 'repeat':
+        await music.configure(repeatMode: library.repeatMode.next);
+      case 'like':
+        final track = library.queued(library.trackID);
+        if (track == null || library.tracks.any((t) => t.id == track.id)) {
+          return;
+        }
+        await music.wave.like(track);
+    }
+    _update();
+  }
+
   /// Обложка для экрана блокировки, шторки и виджета: трек её не ждёт.
   Future<void> _showCover(MusicTrack track, MediaItem item) async {
     final covers = _session?.music.repository.covers;
     if (covers == null) return;
-    for (final large in [true, false]) {
-      final file = await covers.request(track, large: large);
-      covers.release(track);
+    // Сеть могла пропасть на минуту: пока играет тот же трек, пробуем ещё.
+    while (true) {
+      for (final large in [true, false]) {
+        final file = await covers.request(track, large: large);
+        covers.release(track);
+        if (!identical(mediaItem.value, item)) return;
+        if (file == null) continue;
+        mediaItem.add(item.copyWith(artUri: file.uri));
+        _widgets?.update();
+        return;
+      }
+      if (TrackCovers.source(track) == null) return;
+      await Future<void>.delayed(coverRetry);
       if (!identical(mediaItem.value, item)) return;
-      if (file == null) continue;
-      mediaItem.add(item.copyWith(artUri: file.uri));
-      _widgets?.update();
-      return;
     }
   }
 
