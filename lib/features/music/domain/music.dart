@@ -6,6 +6,8 @@ import '../../../core/storage.dart';
 
 const _keep = Object();
 const allMusicID = '@all';
+const likedPlaylistName = 'Любимые треки';
+const likedPlaylistNameEn = 'Liked songs';
 const waveMusicID = '@wave';
 String artistMusicID(String name) => '@artist:${Uri.encodeComponent(name)}';
 
@@ -252,6 +254,14 @@ class MusicLibrary {
     }
     return playlists.where((p) => p.id == id).firstOrNull;
   }
+
+  /// Плейлист сердечка. Он обычный и передаётся при обмене, поэтому на
+  /// устройстве с другим языком его имя может быть вторым.
+  MusicPlaylist? get liked => playlists
+      .where(
+        (p) => p.name == likedPlaylistName || p.name == likedPlaylistNameEn,
+      )
+      .firstOrNull;
 
   bool isSavedPlaylist(String? id) => playlists.any((p) => p.id == id);
 

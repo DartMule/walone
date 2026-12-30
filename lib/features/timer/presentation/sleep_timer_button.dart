@@ -9,27 +9,33 @@ class SleepTimerButton extends StatelessWidget {
   const SleepTimerButton({super.key, required this.russian});
   final bool russian;
 
+  static Future<void> open(
+    BuildContext context,
+    SleepTimerCubit timer, {
+    required bool russian,
+  }) => showDialog<void>(
+    context: context,
+    builder: (_) => _SleepDialog(timer: timer, russian: russian),
+  );
+
   @override
   Widget build(BuildContext context) {
     final timer = context.watch<SleepTimerCubit?>();
     if (timer == null) return const SizedBox.shrink();
     final title = russian ? 'Таймер сна' : 'Sleep timer';
-    void open() => showDialog<void>(
-      context: context,
-      builder: (_) => _SleepDialog(timer: timer, russian: russian),
-    );
+    void show() => open(context, timer, russian: russian);
     final plan = timer.state;
     if (plan == null) {
       return IconButton(
         tooltip: title,
-        onPressed: open,
+        onPressed: show,
         icon: const Icon(Icons.bedtime_outlined),
       );
     }
     return Tooltip(
       message: title,
       child: TextButton.icon(
-        onPressed: open,
+        onPressed: show,
         icon: const Icon(Icons.bedtime),
         label: Text(timerTime(Duration(seconds: plan.seconds))),
       ),

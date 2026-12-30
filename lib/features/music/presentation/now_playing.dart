@@ -1,6 +1,5 @@
 import 'dart:async';
 import 'dart:io';
-import 'dart:math';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,23 +8,28 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../core/widgets.dart';
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
 import '../../atmosphere/presentation/sound_scene.dart';
+import '../../timer/presentation/sleep_timer_cubit.dart';
 import '../../timer/presentation/timer_cubit.dart';
-import '../../timer/presentation/timer_page.dart' show shortTimerTime;
-import '../../timer/presentation/timer_readout.dart';
 import '../domain/music.dart';
 import 'cover_color.dart';
 import 'music_cubit.dart';
-import 'music_page.dart';
+import 'player_view.dart';
 
-/// Плеер на всё окно: обложка во всю высоту, рядом фон в её цвете.
-/// Без обложки её место занимает сцена из «Атмосферы».
+/// Плеер на весь экран. Без обложки её место занимает сцена из «Атмосферы».
 class NowPlaying extends StatelessWidget {
-  const NowPlaying({super.key});
+  const NowPlaying({super.key, this.russian = true, this.output});
+  final bool russian;
+  final Widget? output;
 
-  static Future<void> open(BuildContext context) {
+  static Future<void> open(
+    BuildContext context, {
+    bool russian = true,
+    Widget? output,
+  }) {
     final music = context.read<MusicCubit>();
     final atmosphere = context.read<AtmosphereCubit?>();
     final timer = context.read<TimerCubit?>();
+    final sleep = context.read<SleepTimerCubit?>();
     final motion = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 300);
@@ -38,11 +42,19 @@ class NowPlaying extends StatelessWidget {
             BlocProvider.value(value: music),
             if (atmosphere != null) BlocProvider.value(value: atmosphere),
             if (timer != null) BlocProvider.value(value: timer),
+            if (sleep != null) BlocProvider.value(value: sleep),
           ],
-          child: const NowPlaying(),
+          child: NowPlaying(russian: russian, output: output),
         ),
-        transitionsBuilder: (_, animation, _, child) =>
-            FadeTransition(opacity: animation, child: child),
+        transitionsBuilder: (_, animation, _, child) => SlideTransition(
+          position: animation.drive(
+            Tween(
+              begin: const Offset(0, 1),
+              end: Offset.zero,
+            ).chain(CurveTween(curve: Curves.easeOutCubic)),
+          ),
+          child: child,
+        ),
       ),
     );
   }
@@ -85,28 +97,21 @@ class NowPlaying extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Theme(
-      data: theme(),
-      child: CallbackShortcuts(
-        bindings: {
-          const SingleActivator(LogicalKeyboardKey.escape): () =>
-              Navigator.maybePop(context),
-        },
-        // Область, а не узел: Escape работает и после нажатия на ползунок.
-        child: FocusScope(
-          autofocus: true,
-          child: Scaffold(
-            backgroundColor: Colors.black,
-            body: BlocBuilder<MusicCubit, MusicState>(
-              buildWhen: (a, b) =>
-                  a.library != b.library ||
-                  a.playing != b.playing ||
-                  a.loading != b.loading ||
-                  a.error != b.error,
-              builder: (context, state) => _Player(
-                track: state.library.queued(state.library.trackID),
-                error: state.error,
-              ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: Theme(
+        data: theme(),
+        child: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.escape): () =>
+                Navigator.maybePop(context),
+          },
+          // Область, а не узел: Escape работает и после нажатия на ползунок.
+          child: FocusScope(
+            autofocus: true,
+            child: Scaffold(
+              backgroundColor: Colors.black,
+              body: PlayerView(russian: russian, output: output),
             ),
           ),
         ),
@@ -122,7 +127,8 @@ class CoverBackdrop extends StatefulWidget {
   final MusicTrack? track;
 
   /// [art] заполняет отведённое место: обложка или сцена.
-  final Widget Function(BuildContext context, Widget art, Color back) builder;
+  final Widget Function(BuildContext context, Widget art, List<Color> colors)
+  builder;
 
   @override
   State<CoverBackdrop> createState() => _CoverBackdropState();
@@ -130,7 +136,7 @@ class CoverBackdrop extends StatefulWidget {
 
 class _CoverBackdropState extends State<CoverBackdrop> {
   File? _cover;
-  Color? _color;
+  List<Color>? _colors;
 
   @override
   void initState() {
@@ -158,12 +164,12 @@ class _CoverBackdropState extends State<CoverBackdrop> {
         if (!current()) return;
         if (file == null) continue;
         try {
-          final color = await coverColorOf(file);
+          final colors = await coverColorsOf(file);
           if (!current()) return;
           shown = true;
           setState(() {
             _cover = file;
-            _color = color;
+            _colors = colors;
           });
         } on Exception {
           // Битый файл — то же, что его отсутствие.
@@ -193,7 +199,7 @@ class _CoverBackdropState extends State<CoverBackdrop> {
             Colors.black,
             ScenePanorama.sky(scene).computeLuminance() > 0.2 ? 0.65 : 0.25,
           )!
-        : _color!;
+        : _colors!.first;
     final art = AnimatedSwitcher(
       duration: fade,
       layoutBuilder: (child, previous) =>
@@ -219,153 +225,13 @@ class _CoverBackdropState extends State<CoverBackdrop> {
     return AnimatedContainer(
       duration: fade,
       color: back,
-      child: widget.builder(context, art, back),
+      child: widget.builder(
+        context,
+        art,
+        _cover == null
+            ? [back, Color.lerp(back, Colors.white, 0.1)!, back]
+            : _colors!,
+      ),
     );
   }
-}
-
-class _Player extends StatelessWidget {
-  const _Player({required this.track, required this.error});
-  final MusicTrack? track;
-  final String? error;
-
-  @override
-  Widget build(BuildContext context) => CoverBackdrop(
-    track: track,
-    builder: (context, art, back) {
-      final theme = Theme.of(context);
-      return LayoutBuilder(
-        builder: (context, box) {
-          final wide = box.maxWidth >= 760;
-          final artWidth = min(box.maxHeight, box.maxWidth - 380);
-          final info = SafeArea(
-            top: wide,
-            child: _info(context, track, theme, wide),
-          );
-          return Stack(
-            children: [
-              Positioned.fill(
-                child: wide
-                    ? Row(
-                        children: [
-                          Expanded(child: info),
-                          SizedBox(
-                            width: artWidth,
-                            height: box.maxHeight,
-                            child: art,
-                          ),
-                        ],
-                      )
-                    : Column(
-                        children: [
-                          SizedBox(
-                            height: box.maxHeight * 0.42,
-                            width: box.maxWidth,
-                            child: art,
-                          ),
-                          Expanded(child: info),
-                        ],
-                      ),
-              ),
-              Positioned(
-                top: 16 + MediaQuery.paddingOf(context).top,
-                right: 16,
-                child: IconButton(
-                  tooltip: 'Свернуть плеер',
-                  style: IconButton.styleFrom(
-                    backgroundColor: back.withValues(alpha: 0.8),
-                    foregroundColor: Colors.white,
-                    minimumSize: const Size.square(40),
-                  ),
-                  onPressed: () => Navigator.maybePop(context),
-                  icon: const Icon(Icons.close_fullscreen_rounded, size: 20),
-                ),
-              ),
-            ],
-          );
-        },
-      );
-    },
-  );
-
-  Widget _info(
-    BuildContext context,
-    MusicTrack? track,
-    ThemeData theme,
-    bool wide,
-  ) => LayoutBuilder(
-    builder: (context, box) => SingleChildScrollView(
-      child: ConstrainedBox(
-        constraints: BoxConstraints(
-          minHeight: box.maxHeight,
-          minWidth: box.maxWidth,
-        ),
-        child: Padding(
-          padding: EdgeInsets.symmetric(
-            horizontal: wide ? 36 : 24,
-            vertical: wide ? 36 : 20,
-          ),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.end,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // Таймер тикает пять раз в секунду, цифры меняются раз.
-              if (context.select(
-                    (TimerCubit? c) => switch (c?.state) {
-                      final timer? when timer.current.running => (
-                        timer.label,
-                        shortTimerTime(timer.time),
-                      ),
-                      _ => null,
-                    },
-                  )
-                  case (final label, final time)?) ...[
-                Text(
-                  label,
-                  style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
-                ),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  child: TimerReadout(
-                    value: time,
-                    style: TextStyle(
-                      fontFamily: WaloneDesign.digits,
-                      fontSize: wide ? 88 : 56,
-                      height: 1.15,
-                    ),
-                  ),
-                ),
-                SizedBox(height: wide ? 56 : 16),
-              ],
-              Text(
-                track?.title ?? 'Выберите трек в медиатеке',
-                maxLines: 3,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontSize: wide ? 32 : 24,
-                  height: 1.15,
-                  fontWeight: FontWeight.w700,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                error ?? track?.artist ?? '',
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodyLarge?.copyWith(
-                  fontSize: 16,
-                  color: Colors.white.withValues(alpha: 0.85),
-                ),
-              ),
-              const SizedBox(height: 16),
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxWidth: 420),
-                child: const MusicTransport(),
-              ),
-            ],
-          ),
-        ),
-      ),
-    ),
-  );
 }

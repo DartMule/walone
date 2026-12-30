@@ -4,9 +4,10 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/painting.dart';
 
-/// Тёмный фон под светлый текст в главном цвете картинки. У чёрно-белой
-/// обложки фон остаётся серым.
-Color coverColor(Uint8List rgba) {
+/// Тёмный фон под светлый текст в главном цвете картинки и два пятна
+/// посветлее: главный оттенок и второй по силе. У чёрно-белой обложки фон
+/// остаётся серым. Светлота ограничена, чтобы белый текст читался и на пятнах.
+List<Color> coverColors(Uint8List rgba) {
   // Оттенки по 30 градусов: сильнее тот, где много насыщенных точек.
   final weight = List.filled(12, 0.0);
   final hue = List.filled(12, 0.0);
@@ -21,20 +22,25 @@ Color coverColor(Uint8List rgba) {
     hue[bin] += strength * color.hue;
     total += strength;
   }
-  var best = 0;
-  for (var i = 1; i < 12; i++) {
-    if (weight[i] > weight[best]) best = i;
-  }
+  final order = List.generate(12, (i) => i)
+    ..sort((a, b) {
+      final by = weight[b].compareTo(weight[a]);
+      return by == 0 ? a - b : by;
+    });
+  final best = order.first;
+  // Слабый второй оттенок — шум, а не цвет обложки.
+  final second = weight[order[1]] > weight[best] * 0.15 ? order[1] : best;
   final mean = rgba.length < 4 ? 0.0 : total / (rgba.length ~/ 4);
-  return HSLColor.fromAHSL(
+  Color tone(int bin, double light) => HSLColor.fromAHSL(
     1,
-    weight[best] == 0 ? 0 : hue[best] / weight[best],
+    weight[bin] == 0 ? 0 : hue[bin] / weight[bin],
     (mean * 1.5).clamp(0, 0.5),
-    0.17,
+    light,
   ).toColor();
+  return [tone(best, 0.17), tone(best, 0.3), tone(second, 0.26)];
 }
 
-Future<Color> coverColorOf(File file) async {
+Future<List<Color>> coverColorsOf(File file) async {
   final codec = await ui.instantiateImageCodec(
     await file.readAsBytes(),
     targetWidth: 24,
@@ -44,7 +50,7 @@ Future<Color> coverColorOf(File file) async {
     final image = (await codec.getNextFrame()).image;
     try {
       final data = await image.toByteData();
-      return coverColor(data!.buffer.asUint8List());
+      return coverColors(data!.buffer.asUint8List());
     } finally {
       image.dispose();
     }

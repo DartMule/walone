@@ -26,22 +26,18 @@ import 'features/profile/presentation/profile_page.dart';
 import 'features/music/domain/import.dart' show searchTitle;
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_dialogs.dart' show TrackEditDialog;
-import 'features/music/presentation/now_playing.dart'
-    show CoverBackdrop, NowPlaying;
+import 'features/music/presentation/now_playing.dart' show NowPlaying;
 import 'features/music/presentation/online_results.dart';
 import 'features/music/presentation/online_sources.dart';
 import 'features/music/presentation/playlist_exchange.dart';
 import 'features/music/presentation/playlist_picker.dart';
 import 'features/music/presentation/playlist_shelf.dart';
 import 'features/music/presentation/track_cover.dart';
-import 'features/music/presentation/wave.dart';
 import 'features/music/presentation/wave_controls.dart';
 import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/presentation/android_timer_controls.dart';
 import 'features/timer/presentation/sleep_timer_button.dart';
-import 'features/timer/presentation/sleep_timer_cubit.dart';
-import 'features/timer/presentation/timer_cubit.dart' show timerTime;
 import 'features/timer/presentation/timer_page.dart';
 
 import 'playback_session.dart';

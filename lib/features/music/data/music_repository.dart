@@ -16,6 +16,7 @@ import 'music_database.dart';
 import 'online_audio.dart';
 import 'partial_audio.dart';
 import 'track_covers.dart';
+import 'track_lyrics.dart';
 
 class MusicRepository {
   MusicRepository(this.directory, {this.audioFactory = DesktopAudio.new});
@@ -27,6 +28,9 @@ class MusicRepository {
   late final covers = TrackCovers(
     Directory(p.join(directory.parent.path, 'CoverCache')),
     () => library,
+  );
+  late final lyrics = TrackLyrics(
+    Directory(p.join(directory.parent.path, 'LyricsCache')),
   );
   late final copies = MergedCopies(
     File(p.join(directory.parent.path, 'MergedCopies.json')),

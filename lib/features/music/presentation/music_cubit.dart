@@ -370,18 +370,37 @@ class MusicCubit extends Cubit<MusicState> {
   /// Новый плейлист сразу с треком. Открытый список остаётся на экране.
   /// Возвращает false, если плейлист создать не удалось.
   Future<bool> createPlaylistWith(String trackID, String name) async {
-    final known = {for (final p in state.library.playlists) p.id};
-    final opened = state.library.selectedID;
-    await savePlaylist(name);
-    final id = state.library.playlists
-        .where((p) => !known.contains(p.id))
-        .firstOrNull
-        ?.id;
-    if (id == null) return false;
-    await addToPlaylist({trackID}, id);
-    if (opened != null) await select(opened);
-    return true;
+    var created = false;
+    await _run(() async {
+      if (_importing) return;
+      final library = repository.library;
+      final playlist = MusicPlaylist(
+        id: const Uuid().v4(),
+        name: checkedName(name),
+        trackIDs: [?library.track(trackID)?.id],
+      );
+      await repository.commit(
+        library.copyWith(playlists: [...library.playlists, playlist]),
+      );
+      created = true;
+    });
+    return created;
   }
+
+  /// Сердечко: первое нажатие заводит плейлист [name].
+  /// Нажатия идут по очереди: два быстрых завели бы два плейлиста.
+  Future<void> toggleLike(String trackID, {required String name}) =>
+      _liking = _liking.then((_) async {
+        final liked = repository.library.liked;
+        if (liked == null) {
+          await createPlaylistWith(trackID, name);
+        } else if (liked.trackIDs.contains(trackID)) {
+          await removeTrack(trackID, liked.id);
+        } else {
+          await addToPlaylist({trackID}, liked.id);
+        }
+      });
+  Future<void> _liking = Future.value();
 
   Future<void> artistPlaylist(String artist) => _run(() async {
     if (_importing) return;
