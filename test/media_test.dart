@@ -1440,8 +1440,12 @@ void main() {
       )!;
       appearance.setCompactPlayer(false);
       await settle();
-      // Под плеером ничего не проходит, снимки окна для стекла не нужны.
       expect(tester.widget<GlassHost>(find.byType(GlassHost)).maxCaptures, 0);
+      final floating = find.byKey(const ValueKey('floating-player'));
+      final blur = find.descendant(
+        of: floating,
+        matching: find.byType(BackdropFilter),
+      );
       expect(find.byType(MusicPage, skipOffstage: false), findsNothing);
       expect(find.byType(KeyboardPage, skipOffstage: false), findsNothing);
       expect(find.byType(SettingsPage, skipOffstage: false), findsNothing);
@@ -1461,6 +1465,10 @@ void main() {
         expect(
           decoration.boxShadow!.isEmpty,
           tier == GlassTier.opaque || increaseContrast,
+        );
+        expect(
+          tester.widget<BackdropFilter>(blur).enabled,
+          tier != GlassTier.opaque && !increaseContrast,
         );
         final surfaces = find.byType(FrostedPanel, skipOffstage: false);
         expect(surfaces.evaluate(), isNotEmpty);
@@ -2055,11 +2063,14 @@ void main() {
       final player = find.byType(MusicPlayerBar);
       final page = find.byType(AtmospherePage);
       expect(tester.getBottomRight(page).dy, tester.getBottomRight(content).dy);
-      // Плеер под страницей и ничего на ней не закрывает.
-      expect(
-        tester.getTopLeft(player).dy,
-        greaterThanOrEqualTo(tester.getBottomRight(page).dy),
-      );
+      final panel = tester.getRect(floating);
+      final bounds = tester.getRect(page);
+      expect(panel.left, greaterThan(bounds.left));
+      expect(panel.right, lessThan(bounds.right));
+      expect(panel.bottom, greaterThan(bounds.bottom));
+      expect(bounds.bottom - panel.top, 56);
+      expect(MediaQuery.paddingOf(tester.element(page)).bottom, 56);
+      expect(tester.getRect(player), panel);
       final footer = find.text(
         'Звуки работают без интернета. Набор запоминает и клавиатуру с её громкостью.',
       );

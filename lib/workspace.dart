@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:ui' show ImageFilter;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -288,6 +289,16 @@ class _WorkspacePageState extends State<WorkspacePage>
     _settings.onNavigate = _selectSection;
   }
 
+  void _toggleSound() {
+    setState(() => _soundOpen = !_soundOpen);
+    // Передаём фокус с кнопки на панель, чтобы Escape закрывал её.
+    if (_soundOpen) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && _soundOpen) _soundFocus.requestFocus();
+      });
+    }
+  }
+
   void _selectSection(int section) {
     if (!mounted) return;
     if (_section == 2 && section != 2) {
@@ -345,9 +356,12 @@ class _WorkspacePageState extends State<WorkspacePage>
       final wide = constraints.maxWidth >= 760;
       final appearance = _appearance = WaloneGlassHost.maybeOf(context);
       final compact = wide && (appearance?.compactPlayer ?? false);
-      // Плеер стоит под содержимым, а не поверх: панели читают ровный цвет
-      // GlassBackdrop.color, снимок окна не нужен.
+      // Стекло плеера размывает только свой прямоугольник.
       appearance?.setLiveBackdropNeeded(false);
+      final inset = wide ? 12.0 : 8.0;
+      final side = wide ? 24.0 : 12.0;
+      const playerHeight = 96.0;
+      final overlap = compact ? 0.0 : 56.0;
       void togglePlayer() {
         setState(() => _soundOpen = false);
         appearance?.setCompactPlayer(!compact);
@@ -390,16 +404,21 @@ class _WorkspacePageState extends State<WorkspacePage>
           children: [
             if (wide) GlassBackdrop.color(background, child: sidebar),
             Expanded(
-              child: _WorkspaceSheet(
-                wide: wide,
-                child: Stack(
-                  key: const ValueKey('workspace-content'),
-                  children: [
-                    Positioned.fill(
+              child: Stack(
+                fit: StackFit.expand,
+                children: [
+                  Padding(
+                    padding: EdgeInsets.only(
+                      bottom: compact ? 0 : playerHeight - overlap,
+                    ),
+                    child: _WorkspaceSheet(
+                      wide: wide,
+                      inset: inset,
+                      overlap: overlap,
                       child: RepaintBoundary(
+                        key: const ValueKey('workspace-content'),
                         child: Center(
                           child: ConstrainedBox(
-                            // Сцена «Фокуса» идёт до краёв карточки.
                             constraints: BoxConstraints(
                               maxWidth: _section == 4 ? double.infinity : 1320,
                             ),
@@ -411,22 +430,42 @@ class _WorkspacePageState extends State<WorkspacePage>
                         ),
                       ),
                     ),
-                    if (_soundOpen && !compact)
-                      Positioned(
-                        right: 12,
-                        bottom: 12,
-                        width: 360,
-                        child: _SoundPanel(
-                          focus: _soundFocus,
-                          onClose: () => setState(() => _soundOpen = false),
-                          onSectionSelected: _selectSection,
-                          onCompact: wide && appearance?.ready == true
-                              ? togglePlayer
-                              : null,
+                  ),
+                  if (!compact)
+                    Positioned(
+                      left: (wide ? 0 : inset) + side,
+                      right: inset + side,
+                      bottom: inset,
+                      height: playerHeight,
+                      child: _PlayerGlass(
+                        child: MusicPlayerBar(
+                          onOpenLibrary: _openMusicLibrary,
+                          onFindOther: _findOther,
+                          trailing: TapRegion(
+                            groupId: _SoundPanel,
+                            child: _SoundButton(
+                              open: _soundOpen,
+                              onPressed: _toggleSound,
+                            ),
+                          ),
                         ),
                       ),
-                  ],
-                ),
+                    ),
+                  if (_soundOpen && !compact)
+                    Positioned(
+                      right: inset + side,
+                      bottom: inset + playerHeight + 8,
+                      width: 360,
+                      child: _SoundPanel(
+                        focus: _soundFocus,
+                        onClose: () => setState(() => _soundOpen = false),
+                        onSectionSelected: _selectSection,
+                        onCompact: wide && appearance?.ready == true
+                            ? togglePlayer
+                            : null,
+                      ),
+                    ),
+                ],
               ),
             ),
           ],
@@ -435,31 +474,7 @@ class _WorkspacePageState extends State<WorkspacePage>
           mainAxisSize: MainAxisSize.min,
           children: [
             const MusicImportBar(),
-            if (!compact) ...[
-              const GlobalPauseNotice(),
-              MusicPlayerBar(
-                onOpenLibrary: _openMusicLibrary,
-                onFindOther: _findOther,
-                trailing: TapRegion(
-                  groupId: _SoundPanel,
-                  child: _SoundButton(
-                    open: _soundOpen,
-                    onPressed: () {
-                      setState(() => _soundOpen = !_soundOpen);
-                      // Кнопка держит фокус: без явной просьбы панель его не
-                      // получит, и Escape её не закроет.
-                      if (_soundOpen) {
-                        WidgetsBinding.instance.addPostFrameCallback((_) {
-                          if (mounted && _soundOpen) {
-                            _soundFocus.requestFocus();
-                          }
-                        });
-                      }
-                    },
-                  ),
-                ),
-              ),
-            ],
+            if (!compact) const GlobalPauseNotice(),
             if (!wide)
               FrostedPanel(
                 radius: 0,
@@ -488,10 +503,70 @@ class _WorkspacePageState extends State<WorkspacePage>
   );
 }
 
+/// Размытие ограничено плеером. Обложка и кнопки рисуются поверх фильтра.
+class _PlayerGlass extends StatelessWidget {
+  const _PlayerGlass({required this.child});
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final glass = GlassTheme.of(context);
+    final depth = glass.highContrast || glass.tier.tier == GlassTier.opaque
+        ? 0.0
+        : 1 - glass.finish.tint.a;
+    final radius = BorderRadius.circular(WaloneDesign.workspaceRadius);
+    return DecoratedBox(
+      key: const ValueKey('floating-player'),
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        boxShadow: [
+          if (depth > 0)
+            BoxShadow(
+              color: colors.shadow.withValues(alpha: 0.28 * depth),
+              blurRadius: 22,
+              offset: const Offset(0, 5),
+            ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: BackdropFilter(
+          enabled: depth > 0,
+          filter: ImageFilter.blur(sigmaX: 20 * depth, sigmaY: 20 * depth),
+          child: Material(
+            color: colors.surface.withValues(alpha: 1 - 0.32 * depth),
+            shape: RoundedRectangleBorder(
+              borderRadius: radius,
+              side: BorderSide(
+                color: glass.highContrast
+                    ? colors.outline
+                    : Colors.white.withValues(
+                        alpha: colors.brightness == Brightness.dark
+                            ? 0.20
+                            : 0.8,
+                      ),
+              ),
+            ),
+            child: child,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
 /// Одна поверхность для всех разделов, включая панораму «Фокуса».
 class _WorkspaceSheet extends StatelessWidget {
-  const _WorkspaceSheet({required this.wide, required this.child});
+  const _WorkspaceSheet({
+    required this.wide,
+    required this.inset,
+    required this.overlap,
+    required this.child,
+  });
 
+  final double inset;
+  final double overlap;
   final bool wide;
   final Widget child;
 
@@ -504,7 +579,6 @@ class _WorkspaceSheet extends StatelessWidget {
     final depth = contrast || glass.tier.tier == GlassTier.opaque
         ? 0.0
         : 1 - glass.finish.tint.a;
-    final inset = wide ? 12.0 : 8.0;
     final radius = BorderRadius.circular(WaloneDesign.workspaceRadius);
     return Padding(
       padding: EdgeInsets.fromLTRB(wide ? 0 : inset, inset, inset, inset),
@@ -542,9 +616,13 @@ class _WorkspaceSheet extends StatelessWidget {
           child: ClipRRect(
             borderRadius: radius,
             // В широком окне системные кнопки целиком над боковым меню.
-            child: MediaQuery.removePadding(
-              context: context,
-              removeTop: wide,
+            child: MediaQuery(
+              data: MediaQuery.of(context)
+                  .removePadding(removeTop: wide)
+                  .copyWith(
+                    padding: MediaQuery.paddingOf(context)
+                        .copyWith(top: wide ? 0 : null, bottom: overlap),
+                  ),
               child: child,
             ),
           ),

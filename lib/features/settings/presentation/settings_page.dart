@@ -313,7 +313,12 @@ class _SettingsPageState extends State<SettingsPage> {
                   width: 200,
                   child: ListView(
                     key: const PageStorageKey('settings-sections'),
-                    padding: const EdgeInsets.fromLTRB(12, 16, 0, 16),
+                    padding: EdgeInsets.fromLTRB(
+                      12,
+                      16,
+                      0,
+                      16 + MediaQuery.paddingOf(context).bottom,
+                    ),
                     children: [
                       for (final (i, (title, icon, _)) in sections.indexed)
                         Padding(

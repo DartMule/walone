@@ -1682,10 +1682,9 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         );
       }
-      final scheme = Theme.of(context).colorScheme;
       final name = Row(
         children: [
-          _openCover(context, track, 52),
+          _openCover(context, track, 64),
           const SizedBox(width: 12),
           Expanded(
             child: InkWell(
@@ -1730,87 +1729,53 @@ class MusicPlayerBar extends StatelessWidget {
           ],
         ],
       );
-      return Material(
-        color: scheme.surface,
-        shape: Border(
-          top: BorderSide(color: scheme.outlineVariant, width: 0.5),
-        ),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth >= 960) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: box.maxWidth >= 1200 ? 250 : 200,
-                      child: name,
-                    ),
-                    ?like,
-                    const SizedBox(width: 16),
-                    controls,
-                    const SizedBox(width: 16),
-                    Expanded(child: _MusicSeek(track: track)),
-                    const SizedBox(width: 16),
-                    end(volume: box.maxWidth >= 1100, queue: true),
-                  ],
-                ),
-              );
-            }
-            // Узкое окно: перемотка тонкой линией над единственной строкой.
-            final roomy = box.maxWidth >= 640;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
+      return LayoutBuilder(
+        builder: (context, box) {
+          final roomy = box.maxWidth >= 640;
+          final volume = box.maxWidth >= 1060;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
               children: [
-                SizedBox(
-                  height: 16,
-                  child: _MusicPosition(
-                    builder: (context, position) => GainSlider(
-                      value: track == null ? 0 : position,
-                      max: track?.duration ?? 1,
-                      label: 'Позиция',
-                      live: false,
-                      compact: true,
-                      showValue: false,
-                      onChanged: track == null || track.duration <= 0
-                          ? null
-                          : cubit.seek,
-                    ),
-                  ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                Expanded(
+                  flex: roomy ? 34 : 40,
                   child: Row(
                     children: [
                       Expanded(child: name),
-                      if (roomy) ...[
-                        _MusicPosition(
-                          builder: (context, position) =>
-                              TrackTime(track == null ? 0 : position),
-                        ),
-                        const Text(' / '),
-                        TrackTime(track?.duration ?? 0),
-                        const SizedBox(width: 8),
-                        ?like,
-                      ],
-                      const SizedBox(width: 8),
-                      if (roomy)
-                        controls
-                      else
-                        _MusicControls(state: state, brief: true),
-                      const SizedBox(width: 8),
-                      end(volume: false, queue: roomy),
+                      if (roomy) ?like,
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: roomy ? 40 : 42,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FittedBox(
+                        fit: BoxFit.scaleDown,
+                        child: roomy
+                            ? controls
+                            : _MusicControls(state: state, brief: true),
+                      ),
+                      const SizedBox(height: 4),
+                      _MusicSeek(track: track),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: roomy ? 26 : 20,
+                  child: FittedBox(
+                    alignment: Alignment.centerRight,
+                    fit: BoxFit.scaleDown,
+                    child: end(volume: volume, queue: roomy),
+                  ),
+                ),
               ],
-            );
-          },
-        ),
+            ),
+          );
+        },
       );
     },
   );

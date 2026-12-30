@@ -282,7 +282,7 @@ class _TimerPageState extends State<TimerPage> {
             side,
             (phone ? 4 : 24) + MediaQuery.paddingOf(context).top,
             side,
-            24,
+            24 + (phone ? 0 : MediaQuery.paddingOf(context).bottom),
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
