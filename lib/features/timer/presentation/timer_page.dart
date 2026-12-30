@@ -163,6 +163,7 @@ class _TimerPageState extends State<TimerPage> {
                   (widget.russian ? ambientTitles : ambientTitlesEn)[scene]!,
                 ),
               ),
+            if (!phone && atmosphere != null) const SizedBox(width: 8),
             if (!phone)
               IconButton(
                 tooltip: 'Показывать в трее',

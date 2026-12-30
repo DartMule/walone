@@ -402,7 +402,7 @@ class _WorkspacePageState extends State<WorkspacePage>
         backgroundColor: background,
         body: Row(
           children: [
-            if (wide) GlassBackdrop.color(background, child: sidebar),
+            GlassBackdrop.color(background, child: sidebar),
             Expanded(
               child: Stack(
                 fit: StackFit.expand,
@@ -412,7 +412,6 @@ class _WorkspacePageState extends State<WorkspacePage>
                       bottom: compact ? 0 : playerHeight - overlap,
                     ),
                     child: _WorkspaceSheet(
-                      wide: wide,
                       inset: inset,
                       overlap: overlap,
                       child: RepaintBoundary(
@@ -433,7 +432,7 @@ class _WorkspacePageState extends State<WorkspacePage>
                   ),
                   if (!compact)
                     Positioned(
-                      left: (wide ? 0 : inset) + side,
+                      left: side,
                       right: inset + side,
                       bottom: inset,
                       height: playerHeight,
@@ -475,27 +474,6 @@ class _WorkspacePageState extends State<WorkspacePage>
           children: [
             const MusicImportBar(),
             if (!compact) const GlobalPauseNotice(),
-            if (!wide)
-              FrostedPanel(
-                radius: 0,
-                sidebar: true,
-                child: NavigationBar(
-                  backgroundColor: Colors.transparent,
-                  elevation: 0,
-                  selectedIndex: _destinations.indexWhere(
-                    (item) => item.id == _section,
-                  ),
-                  onDestinationSelected: (index) =>
-                      _selectSection(_destinations[index].id),
-                  destinations: [
-                    for (final item in _destinations)
-                      NavigationDestination(
-                        icon: Icon(item.icon),
-                        label: item.title,
-                      ),
-                  ],
-                ),
-              ),
           ],
         ),
       );
@@ -559,7 +537,6 @@ class _PlayerGlass extends StatelessWidget {
 /// Одна поверхность для всех разделов, включая панораму «Фокуса».
 class _WorkspaceSheet extends StatelessWidget {
   const _WorkspaceSheet({
-    required this.wide,
     required this.inset,
     required this.overlap,
     required this.child,
@@ -567,7 +544,6 @@ class _WorkspaceSheet extends StatelessWidget {
 
   final double inset;
   final double overlap;
-  final bool wide;
   final Widget child;
 
   @override
@@ -581,7 +557,7 @@ class _WorkspaceSheet extends StatelessWidget {
         : 1 - glass.finish.tint.a;
     final radius = BorderRadius.circular(WaloneDesign.workspaceRadius);
     return Padding(
-      padding: EdgeInsets.fromLTRB(wide ? 0 : inset, inset, inset, inset),
+      padding: EdgeInsets.fromLTRB(0, inset, inset, inset),
       child: DecoratedBox(
         key: const ValueKey('workspace-sheet'),
         decoration: BoxDecoration(
@@ -615,13 +591,13 @@ class _WorkspaceSheet extends StatelessWidget {
           ),
           child: ClipRRect(
             borderRadius: radius,
-            // В широком окне системные кнопки целиком над боковым меню.
+            // Системные кнопки остаются над боковым меню при любой ширине.
             child: MediaQuery(
               data: MediaQuery.of(context)
-                  .removePadding(removeTop: wide)
+                  .removePadding(removeTop: true)
                   .copyWith(
                     padding: MediaQuery.paddingOf(context)
-                        .copyWith(top: wide ? 0 : null, bottom: overlap),
+                        .copyWith(top: 0, bottom: overlap),
                   ),
               child: child,
             ),
@@ -656,12 +632,12 @@ BoxDecoration _sidebarSelection(BuildContext context) {
 
 // Идентификаторы разделов сохраняют маршруты нативного меню и плеера.
 const _destinations = [
-  (id: 4, title: 'Фокус', icon: Icons.timer_outlined),
-  (id: 5, title: 'Статистика', icon: Icons.bar_chart_rounded),
-  (id: 0, title: 'Атмосфера', icon: Icons.air_rounded),
-  (id: 1, title: 'Моя музыка', icon: Icons.music_note_outlined),
-  (id: 2, title: 'Клавиатура', icon: Icons.keyboard_outlined),
-  (id: 3, title: 'Настройки', icon: Icons.settings_outlined),
+  (id: 4, title: 'Фокус'),
+  (id: 5, title: 'Статистика'),
+  (id: 0, title: 'Атмосфера'),
+  (id: 1, title: 'Моя музыка'),
+  (id: 2, title: 'Клавиатура'),
+  (id: 3, title: 'Настройки'),
 ];
 
 class WorkspaceSidebar extends StatelessWidget {

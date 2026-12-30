@@ -1682,9 +1682,9 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         );
       }
-      final name = Row(
+      Widget name(double size) => Row(
         children: [
-          _openCover(context, track, 64),
+          _openCover(context, track, size),
           const SizedBox(width: 12),
           Expanded(
             child: InkWell(
@@ -1699,17 +1699,16 @@ class MusicPlayerBar extends StatelessWidget {
       final like = track == null || MusicWave.playing(library)
           ? null
           : LikeButton(library: library, track: track);
-      Widget end({required bool volume, required bool queue}) => Row(
+      Widget end({required bool volume}) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (queue)
-            IconButton(
-              tooltip: 'Очередь',
-              onPressed: track == null
-                  ? null
-                  : () => _openPlayer(context, queue: true),
-              icon: const Icon(Icons.queue_music_rounded),
-            ),
+          IconButton(
+            tooltip: 'Очередь',
+            onPressed: track == null
+                ? null
+                : () => _openPlayer(context, queue: true),
+            icon: const Icon(Icons.queue_music_rounded),
+          ),
           ?trailing,
           const SleepTimerButton(russian: true),
           if (volume) ...[
@@ -1731,33 +1730,58 @@ class MusicPlayerBar extends StatelessWidget {
       );
       return LayoutBuilder(
         builder: (context, box) {
-          final roomy = box.maxWidth >= 640;
+          // На узкой панели отдаём перемотке всю вторую строку.
+          if (box.maxWidth < 680) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: name(44)),
+                      if (box.maxWidth >= 640) ?like,
+                      const SizedBox(width: 8),
+                      _MusicControls(state: state, brief: box.maxWidth < 560),
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: box.maxWidth * 0.28,
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: end(volume: false),
+                        ),
+                      ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  _MusicSeek(track: track),
+                ],
+              ),
+            );
+          }
           final volume = box.maxWidth >= 1060;
           return Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
             child: Row(
               children: [
                 Expanded(
-                  flex: roomy ? 34 : 40,
+                  flex: 34,
                   child: Row(
                     children: [
-                      Expanded(child: name),
-                      if (roomy) ?like,
+                      Expanded(child: name(64)),
+                      ?like,
                     ],
                   ),
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  flex: roomy ? 40 : 42,
+                  flex: 40,
                   child: Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      FittedBox(
-                        fit: BoxFit.scaleDown,
-                        child: roomy
-                            ? controls
-                            : _MusicControls(state: state, brief: true),
-                      ),
+                      FittedBox(fit: BoxFit.scaleDown, child: controls),
                       const SizedBox(height: 4),
                       _MusicSeek(track: track),
                     ],
@@ -1765,11 +1789,11 @@ class MusicPlayerBar extends StatelessWidget {
                 ),
                 const SizedBox(width: 8),
                 Expanded(
-                  flex: roomy ? 26 : 20,
+                  flex: 26,
                   child: FittedBox(
                     alignment: Alignment.centerRight,
                     fit: BoxFit.scaleDown,
-                    child: end(volume: volume, queue: roomy),
+                    child: end(volume: volume),
                   ),
                 ),
               ],

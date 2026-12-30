@@ -278,15 +278,13 @@ void main() {
           'Настройки',
           'Атмосфера',
         ]) {
-          final navigation = find.byType(WorkspaceSidebar).evaluate().isNotEmpty
-              ? find.byType(WorkspaceSidebar)
-              : find.byType(NavigationBar);
+          final sidebar = find.byType(WorkspaceSidebar);
           await tester.tap(
             find.descendant(
-              of: navigation,
-              matching: find.byType(WorkspaceSidebar).evaluate().isNotEmpty
-                  ? find.widgetWithText(ListTile, title)
-                  : find.text(title),
+              of: sidebar,
+              matching: tester.widget<WorkspaceSidebar>(sidebar).rail
+                  ? find.byTooltip(title)
+                  : find.widgetWithText(ListTile, title),
             ),
           );
           await tester.pump(const Duration(milliseconds: 350));
