@@ -194,7 +194,9 @@ class MusicRepository {
     for (final (file, target) in [
       (cover(from, '.jpg'), cover(to, '.jpg')),
       (cover(from, '_large.jpg'), cover(to, '_large.jpg')),
-      (lyrics.file(from), lyrics.file(to)),
+      // Метки времени подходят только записи той же длины.
+      if ((from.duration - to.duration).abs() <= 3)
+        (lyrics.file(from), lyrics.file(to)),
     ]) {
       try {
         if (await file.exists()) await file.copy(target.path);

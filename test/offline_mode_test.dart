@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -8,6 +9,7 @@ import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/data/online_audio.dart';
 import 'package:walone/features/music/data/source_chain.dart';
 import 'package:walone/features/music/domain/music.dart';
+import 'package:walone/features/music/presentation/import_cubit.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/music/presentation/offline_bar.dart';
 
@@ -120,6 +122,76 @@ void main() {
     final saved = repository.library.tracksIn(id);
     expect(saved.map((t) => t.title), ['a', 'b', 'c', 'd']);
     expect(saved.any((t) => t.online), isFalse);
+  });
+
+  test('Компьютер тоже останавливается после двух отказов подряд', () async {
+    final id = await playlist();
+    // Импорт ставит свой загрузчик, поэтому прежний берём до него.
+    final working = repository.online.loader!;
+    final importer = ImportCubit(music, FakeVkSession(root));
+    final asked = <String>[];
+    void refuse(Set<String> titles) {
+      asked.clear();
+      repository.online.loader = (track, target, worker) {
+        asked.add(track.title);
+        if (titles.contains(track.title)) {
+          throw ImportTemporaryFailure('Нет связи');
+        }
+        return working(track, target, worker);
+      };
+    }
+
+    Set<String> ids() => {
+      for (final t in repository.library.tracksIn(id))
+        if (t.online) t.id,
+    };
+    refuse({'b', 'c'});
+    await importer.downloadOnline(ids());
+    expect(asked, ['a', 'b', 'c']);
+    expect(importer.state.error, isNull);
+    expect(importer.state.status, contains('Скачано: 1 из 4'));
+    expect(importer.state.status, contains('Загрузка остановлена'));
+    // Одиночный отказ остальным не мешает.
+    refuse({'b'});
+    await importer.downloadOnline(ids());
+    expect(asked, ['b', 'c', 'd']);
+    expect(importer.state.status, contains('Скачано: 2 из 3'));
+    expect(importer.state.status, isNot(contains('остановлена')));
+    await importer.close();
+  });
+
+  test('Включение офлайна отменяет волну, которая подбирается', () async {
+    await playlist();
+    await repository.online.fetch(tracks[0]);
+    await music.play(trackID: tracks[0].id, playlistID: allMusicID);
+    final found = Completer<List<MusicTrack>>();
+    music.wave.radio = (_) => found.future;
+    final starting = music.wave.start();
+    await music.setOffline(true);
+    found.complete([online('новая')]);
+    await starting;
+    expect(repository.library.playingID, allMusicID);
+    expect(repository.library.trackID, tracks[0].id);
+    expect(music.state.playing, isTrue);
+    // И напрямую: проверка не зависит от того, кто запускает.
+    await music.playWave([online('новая')]);
+    expect(repository.library.playingID, allMusicID);
+    expect(music.state.playing, isTrue);
+  });
+
+  test('Текст другой версии не достаётся скачанной', () async {
+    final track = online('a');
+    final other = MusicTrack.online(
+      key: 'youtube:a',
+      title: track.title,
+      artists: track.artists,
+      duration: 200,
+    );
+    final file = repository.lyrics.file(track);
+    await file.create(recursive: true);
+    await file.writeAsString('[00:01.00]Слова');
+    await repository.carryExtras(track, other);
+    expect(await repository.lyrics.file(other).exists(), isFalse);
   });
 
   test('Песня, которую сервис не отдаёт, не мешает остальным', () async {
