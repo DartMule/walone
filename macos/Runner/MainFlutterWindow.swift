@@ -52,6 +52,7 @@ class MainFlutterWindow: NSWindow, NSWindowDelegate {
 
     minSize = NSSize(width: 560, height: 680)
     setContentSize(NSSize(width: 920, height: 820))
+    setFrameAutosaveName("WaloneMain")
     keyboardBridge = KeyboardBridge(controller: flutterViewController)
     desktopBridge = DesktopBridge(window: self, controller: flutterViewController)
 
