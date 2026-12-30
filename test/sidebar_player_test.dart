@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:walone/core/desktop_frame.dart';
 import 'package:walone/core/storage.dart';
 import 'package:walone/core/widgets.dart';
 import 'package:walone/features/atmosphere/data/atmosphere_audio.dart';
@@ -17,6 +18,41 @@ import 'package:walone/workspace.dart';
 import 'media_fakes.dart';
 
 void main() {
+  testWidgets('Разделитель узкого меню не заходит под кнопки окна macOS', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: ThemeData(platform: TargetPlatform.macOS),
+        home: DesktopFrame(
+          child: Scaffold(
+            body: Row(
+              children: [
+                WorkspaceSidebar(rail: true, selected: 0, onSelected: (_) {}),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+    final border = find.descendant(
+      of: find.byType(WorkspaceSidebar),
+      matching: find.byWidgetPredicate(
+        (widget) => switch (widget) {
+          DecoratedBox(
+            decoration: BoxDecoration(
+              border: Border(right: BorderSide(width: 0.5)),
+            ),
+          ) =>
+            true,
+          _ => false,
+        },
+      ),
+    );
+    expect(tester.getTopRight(border), const Offset(64, 28));
+    expect(tester.getTopLeft(find.byIcon(Icons.graphic_eq_rounded)).dy, 40);
+  });
+
   testWidgets('Плеер в меню помещается, в низком окне края карточки целы', (
     tester,
   ) async {
