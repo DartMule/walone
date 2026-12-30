@@ -196,6 +196,12 @@ abstract class WebLibrary {
     while (login || DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 500));
       if (!identical(_view, view)) {
+        if (view is SiteWindow && view.blocked) {
+          throw ImportTemporaryFailure(
+            '$service не работает в стране, через которую подключён телефон. '
+            'Смените сервер VPN и попробуйте ещё раз.',
+          );
+        }
         throw StateError('Окно $service закрыто до завершения входа');
       }
       Object? state;

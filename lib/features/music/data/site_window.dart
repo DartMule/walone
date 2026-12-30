@@ -10,6 +10,9 @@ class SiteWindow implements Webview {
 
   final int _id;
   final _closed = Completer<void>();
+
+  /// Сайт не работает в стране, из которой его открыли.
+  bool blocked = false;
   static final _open = <int, SiteWindow>{};
   static const _channel = MethodChannel('dev.soyjanks.walone/site');
 
@@ -24,6 +27,7 @@ class SiteWindow implements Webview {
   }) async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'closed') _open.remove(call.arguments)?._finish();
+      if (call.method == 'blocked') _open[call.arguments]?.blocked = true;
     });
     try {
       final id = await _channel.invokeMethod<int>('open', {

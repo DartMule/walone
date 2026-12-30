@@ -3,6 +3,7 @@ package dev.soyjanks.walone
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.View
 import android.view.WindowManager
@@ -102,6 +103,13 @@ internal object SiteWindows {
             // Ссылки в другие приложения не открываем.
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
                 request.url.scheme != "https"
+
+            override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+                if (!url.contains("spotify.com/") || !url.contains("/why-not-available")) return
+                channel?.invokeMethod("blocked", id)
+                // Страницу нельзя уничтожить внутри её собственного вызова.
+                view.post { closed(id) }
+            }
 
             override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
                 closed(id)

@@ -332,6 +332,13 @@ void main() {
       visible: true,
     );
     expect(await window.evaluateJavaScript('1'), '"ready"');
+    expect(window.blocked, isFalse);
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(const MethodCall('blocked', 7)),
+      (_) {},
+    );
+    expect(window.blocked, isTrue);
     await messenger.handlePlatformMessage(
       channel.name,
       channel.codec.encodeMethodCall(const MethodCall('closed', 7)),
