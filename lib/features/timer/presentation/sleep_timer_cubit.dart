@@ -44,7 +44,14 @@ class SleepTimerCubit extends Cubit<SleepState?> {
     if (duration == null) {
       _trackID = music.state.library.trackID;
       _trackChanges = music.stream.listen((m) {
-        if (m.library.trackID != _trackID) cancel();
+        final id = m.library.trackID;
+        if (id == _trackID) return;
+        // Скачанный трек получает новый ID, но доигрывает та же песня.
+        if (id != null && music.renamed == (from: _trackID, to: id)) {
+          _trackID = id;
+        } else {
+          cancel();
+        }
       });
     }
     emit((target: target, seconds: 0, duration: duration, fade: fade));

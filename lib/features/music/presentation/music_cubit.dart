@@ -1201,6 +1201,9 @@ class MusicCubit extends Cubit<MusicState> {
     );
   }
 
+  /// Последняя смена ID у текущего трека: песня та же, другой только файл.
+  ({String from, String to})? renamed;
+
   Future<void> _commitAccepted(
     MusicLibrary next, {
     Set<String> replaced = const {},
@@ -1220,6 +1223,10 @@ class MusicCubit extends Cubit<MusicState> {
         next.trackID != null &&
             !(playing?.trackIDs.contains(next.trackID) ?? false)) {
       next = next.copyWith(playingID: allMusicID);
+    }
+    if ((previous, next.trackID) case (final from?, final to?)
+        when from != to) {
+      renamed = (from: from, to: to);
     }
     await repository.commit(next, replaced: replaced, moved: moved);
     if (_fetching == null ||
