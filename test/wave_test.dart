@@ -363,6 +363,46 @@ void main() {
       await open();
     });
 
+    test('«Далее» в конце волны на паузе не включает звук', () async {
+      music.wave.radio = (_) async => [song('1')];
+      await music.wave.start();
+      await until(() => music.state.playing);
+      await music.pause();
+      final more = Completer<List<MusicTrack>>();
+      music.wave.radio = (_) => more.future;
+      await music.next();
+      more.complete([song('2')]);
+      await until(() => current().title == '2');
+      await until(() => !music.wave.extending);
+      expect(music.state.active, isFalse);
+      expect(audio.playing, isFalse);
+    });
+
+    test('Второе «Далее» в ожидании продолжения музыку не глушит', () async {
+      music.wave.radio = (_) async => [song('1')];
+      await music.wave.start();
+      await until(() => music.state.playing);
+      final more = Completer<List<MusicTrack>>();
+      music.wave.radio = (_) => more.future;
+      await music.next();
+      await music.next();
+      more.complete([song('2')]);
+      await until(() => current().title == '2' && music.state.playing);
+    });
+
+    test('Повтор плейлиста не возвращает волну к началу', () async {
+      await music.configure(repeatMode: MusicRepeat.playlist);
+      music.wave.radio = (_) async => [song('1'), song('2')];
+      await music.wave.start();
+      await until(() => music.state.playing);
+      expect(music.playbackQueue, hasLength(2));
+      await music.next();
+      expect(music.playbackQueue, hasLength(1));
+      await music.next();
+      await until(() => !music.wave.extending);
+      expect(current().title, '2');
+    });
+
     test('Без сети видна причина, играющее не обрывается', () async {
       await music.play(trackID: own.id, playlistID: allMusicID);
       await until(() => music.state.playing);

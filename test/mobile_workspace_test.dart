@@ -534,6 +534,24 @@ void main() {
     expect(find.text('Плейлисты'), findsNothing);
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
+    // Новый плейлист сразу открывается: отмеченное в прежнем списке не
+    // должно попасть под удаление.
+    await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Создать плейлист'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Пока пусто');
+    await tester.tap(find.text('Сохранить'));
+    await saved(() => session.music.state.library.selectedID != allMusicID);
+    expect(find.text('Выбрано: 1'), findsNothing);
+    expect(find.text('Пока пусто'), findsWidgets);
+    expect(find.widgetWithIcon(IconButton, Icons.delete_outline), findsNothing);
+    final empty = session.music.state.library.selectedID!;
+    await tester.runAsync(() => session.music.deletePlaylist(empty));
+    await saved(() => session.music.state.library.selectedID == allMusicID);
     // Долгое нажатие отмечает трек, «Назад» снимает отметку.
     await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
     await tester.pumpAndSettle();

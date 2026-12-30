@@ -41,6 +41,9 @@ class MusicWave {
   String? _extended;
   // Счётчик действий, на котором кончилась очередь: дальше решал пользователь?
   int? _waiting;
+
+  /// Играла ли музыка, когда очередь кончилась.
+  bool _resume = false;
   bool _closed = false;
 
   /// Подбирается продолжение. Кнопку волны это не занимает.
@@ -188,7 +191,9 @@ class MusicWave {
 
   /// Очередь кончилась раньше, чем пришло продолжение: ждём его и играем
   /// дальше. Без сети новую попытку даёт следующее нажатие «Дальше» или Play.
-  void ended() {
+  void ended({required bool playing}) {
+    // Пока ждём, музыка молчит: повторное «Дальше» не означает паузу.
+    _resume = playing || _resume && _waiting == music.gestures - 1;
     _waiting = music.gestures;
     if (!loading.value && !extending) unawaited(_extend());
   }
@@ -205,7 +210,7 @@ class MusicWave {
       final library = music.repository.library;
       final index = library.wave.indexWhere((t) => t.id == library.trackID);
       if (playing(library) && index >= 0 && index + 1 < library.wave.length) {
-        await music.resumeWave(library.wave[index + 1].id);
+        await music.resumeWave(library.wave[index + 1].id, playing: _resume);
       }
     } catch (_) {
       // Попробует следующий трек или конец очереди.

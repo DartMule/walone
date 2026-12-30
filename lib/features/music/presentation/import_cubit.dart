@@ -1388,30 +1388,31 @@ class ImportCubit extends Cubit<ImportState> {
         .where((t) => t.online && ids.contains(t.id))
         .toList();
     if (tracks.isEmpty) throw StateError('Нет онлайн-треков для скачивания');
-    var saved = 0;
-    final failures = <String>[];
-    for (var i = 0; i < tracks.length; i++) {
-      worker.check();
-      final track = tracks[i];
-      _status('Скачиваем ${i + 1} из ${tracks.length}: ${track.title}');
-      try {
-        await music.downloadOnline(track, worker: worker);
-        saved++;
-      } on ImportCancelled {
-        rethrow;
-      } on ImportRateLimited {
-        rethrow;
-      } on StorageFailure {
-        rethrow;
-      } catch (error) {
-        worker.check();
-        failures.add(error is StateError ? error.message : '$error');
-      }
+    final (:saved, :failures, :error) = await music.downloadEach(
+      [for (final track in tracks) track.id],
+      worker,
+      onStep: (done, track) =>
+          _status('Скачиваем ${done + 1} из ${tracks.length}: ${track.title}'),
+    );
+    if (error is ImportCancelled ||
+        error is ImportRateLimited ||
+        error is StorageFailure) {
+      throw error!;
     }
-    if (saved == 0) throw StateError(failures.take(5).join('\n'));
+    final reasons = failures.toSet().take(5);
+    if (saved == 0) {
+      throw StateError(
+        reasons.isEmpty
+            ? 'Нет онлайн-треков для скачивания'
+            : reasons.join('\n'),
+      );
+    }
     return [
       'Скачано: $saved из ${tracks.length}.',
-      ...failures.take(5),
+      ...reasons,
+      if (error is ImportTemporaryFailure &&
+          saved + failures.length < tracks.length)
+        'Загрузка остановлена. Повторите, когда появится связь.',
     ].join('\n');
   });
 
