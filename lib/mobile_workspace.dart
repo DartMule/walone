@@ -133,7 +133,11 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
                         russian: context.russian,
                         header: _Header(title: tabs[0].$3),
                       ),
-                      1 => _Library(key: _library),
+                      1 => _Library(
+                        key: _library,
+                        // Внутри Scaffold клавиатуры уже не видно.
+                        typing: MediaQuery.viewInsetsOf(context).bottom > 0,
+                      ),
                       2 => const _Sounds(),
                       _ => const _Stats(),
                     },
@@ -276,14 +280,6 @@ void _openMenu(BuildContext context) {
                   title: Text(
                     context.text('Источники музыки', 'Music sources'),
                   ),
-                  subtitle: context.read<SpotifySync?>() == null
-                      ? null
-                      : Text(
-                          context.text(
-                            'Вход в Spotify и порядок поиска',
-                            'Spotify sign-in and search order',
-                          ),
-                        ),
                   onTap: go(() => _openSources(context, sources)),
                 ),
               if (access != null) ...[
@@ -464,7 +460,10 @@ Future<void> _chooseFavorites(BuildContext context) async {
 }
 
 class _Library extends StatefulWidget {
-  const _Library({super.key});
+  const _Library({super.key, this.typing = false});
+
+  /// Открыта клавиатура: места хватает только поиску и списку.
+  final bool typing;
   @override
   State<_Library> createState() => _LibraryState();
 }
@@ -663,6 +662,23 @@ class _LibraryState extends State<_Library> {
   Future<void> _importSpotify({required bool csv}) async {
     final importer = context.read<ImportCubit>();
     final messenger = ScaffoldMessenger.of(context);
+    void say(String text) {
+      if (!messenger.mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text)));
+    }
+
+    // Пока выбирали файл или вводили ссылку, мог начаться другой импорт.
+    final wait = context.text(
+      'Дождитесь окончания импорта',
+      'Wait for the current import to finish',
+    );
+    final started = context.text(
+      'Импортируем… Звук трека ищется при запуске: название и исполнители уходят в SoundCloud, YouTube и VK, если вы вошли.',
+      'Importing… Audio is found on play: title and artists are sent to SoundCloud, YouTube, and VK if signed in.',
+    );
+    bool busy() => importer.state.busy || importer.music.state.importing;
     // Спрашивать о написании каждого исполнителя на телефоне незачем.
     Future<String?> artist(String _, List<String> matches) async =>
         matches.first;
@@ -670,14 +686,22 @@ class _LibraryState extends State<_Library> {
       final file = await openFile(
         acceptedTypeGroups: const [
           // Android не всегда знает тип CSV, поэтому подходит любой файл.
-          XTypeGroup(label: 'CSV', mimeTypes: ['*/*']),
+          XTypeGroup(
+            label: 'CSV',
+            mimeTypes: ['*/*'],
+            uniformTypeIdentifiers: ['public.data'],
+          ),
         ],
       );
       if (file == null) return;
+      if (busy()) return say(wait);
+      say(started);
       await importer.importTrackList(file.path, chooseArtist: artist);
     } else {
       final link = await _askSpotifyLink(context);
       if (link == null) return;
+      if (busy()) return say(wait);
+      say(started);
       await importer.remote(
         ImportProvider.spotify,
         link,
@@ -687,11 +711,7 @@ class _LibraryState extends State<_Library> {
       );
     }
     final result = importer.state;
-    if (messenger.mounted) {
-      messenger.showSnackBar(
-        SnackBar(content: Text(result.error ?? result.status)),
-      );
-    }
+    say(result.error ?? result.status);
   }
 
   Future<void> _add(BuildContext context) async {
@@ -983,6 +1003,7 @@ class _LibraryState extends State<_Library> {
             _found == null &&
             kind == 0 &&
             query.isEmpty &&
+            !widget.typing &&
             !offline &&
             tracks.isNotEmpty)
           Padding(
@@ -1232,7 +1253,10 @@ class _LibraryState extends State<_Library> {
     );
     // Телефон боком: закреплённая шапка не оставила бы места списку. Смотрим
     // на экран, а не на остаток над клавиатурой: переезд поля сбил бы ввод.
-    final low = MediaQuery.sizeOf(context).height < 500;
+    // Крупный шрифт растягивает шапку так же.
+    final low =
+        MediaQuery.sizeOf(context).height <
+        MediaQuery.textScalerOf(context).scale(14) / 14 * 500;
     final head = low ? SliverToBoxAdapter(child: header) : null;
     final page = Column(
       children: [

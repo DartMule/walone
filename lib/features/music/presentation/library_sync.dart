@@ -680,13 +680,19 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => ConfirmDialog(
-        title: 'Удалить треки $service?',
-        message:
-            'Из медиатеки уйдёт ${trackCount(sync.tracks.length)}, '
-            'плейлистов: ${sync.playlists.length}. '
-            'Скачанные файлы и песни из других источников останутся. '
-            'Вход сохранится, галочки у плейлистов снимутся. В самом $service '
-            'ничего не изменится. Чтобы вернуть треки, отметьте плейлист снова.',
+        russian: russian,
+        title: _t('Удалить треки $service?', 'Delete $service tracks?'),
+        message: _t(
+          'Из медиатеки уйдёт ${trackCount(sync.tracks.length)}, '
+              'плейлистов: ${sync.playlists.length}. '
+              'Скачанные файлы и песни из других источников останутся. '
+              'Вход сохранится, галочки у плейлистов снимутся. В самом $service '
+              'ничего не изменится. Чтобы вернуть треки, отметьте плейлист снова.',
+          'Tracks to remove: ${sync.tracks.length}, playlists: ${sync.playlists.length}. '
+              'Downloaded files and songs from other sources stay. '
+              'You stay signed in and playlists are unchecked. Nothing changes '
+              'in $service. To bring tracks back, check the playlist again.',
+        ),
       ),
     );
     if (confirmed == true) await sync.removeAll();

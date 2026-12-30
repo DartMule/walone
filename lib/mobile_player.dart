@@ -5,18 +5,24 @@ void _openPlayer(BuildContext context, ValueChanged<MusicTrack> onFindOther) =>
       NowPlaying.open(
         context,
         russian: context.russian,
-        menu: (track) => IconButton(
-          tooltip: context.text('Действия с треком', 'Track actions'),
-          onPressed: () => _trackMenu(
-            context,
-            track,
-            context.read<MusicCubit>().state.library.playingID ?? allMusicID,
-            onFindOther: (track) {
-              Navigator.pop(context);
-              onFindOther(track);
-            },
+        menu: (track) => Builder(
+          builder: (button) => IconButton(
+            tooltip: context.text('Действия с треком', 'Track actions'),
+            // Во время импорта медиатека не меняется, как и в списке.
+            onPressed: button.select((MusicCubit c) => c.state.importing)
+                ? null
+                : () => _trackMenu(
+                    context,
+                    track,
+                    context.read<MusicCubit>().state.library.playingID ??
+                        allMusicID,
+                    onFindOther: (track) {
+                      Navigator.pop(context);
+                      onFindOther(track);
+                    },
+                  ),
+            icon: const Icon(Icons.more_horiz_rounded),
           ),
-          icon: const Icon(Icons.more_horiz_rounded),
         ),
         output: Platform.isIOS
             ? Row(

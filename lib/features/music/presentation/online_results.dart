@@ -346,7 +346,7 @@ class _OnlineResultsState extends State<OnlineResults> {
                   ? _t('Уже добавлен', 'Already added')
                   : _t(
                       'Добавить «${found.title}» в «${playlist.name}»',
-                      'Add “${found.title}” to “${playlist.name}”',
+                      'Add “${found.title}” to “${playlist.id == allMusicID ? 'All tracks' : playlist.name}”',
                     ),
               onPressed: added ? null : () => _add(found),
               icon: Icon(added ? Icons.check : Icons.add),
