@@ -33,6 +33,28 @@ class ImportRateLimited extends StateError {
 }
 
 class MusicProcess {
+  void Function(String)? progress;
+
+  static String? progressText(String line) {
+    final parts = line.trim().split('|');
+    if (parts.length != 6 || parts.first != 'walone') return null;
+    final bytes = int.tryParse(parts[1]);
+    final size = int.tryParse(parts[2]) ?? int.tryParse(parts[3]);
+    final speed = double.tryParse(parts[4]);
+    final seconds = int.tryParse(parts[5]);
+    if (bytes == null || bytes < 0) return null;
+    return [
+      if (size != null && size > 0)
+        '${(100 * bytes / size).clamp(0, 100).floor()}%'
+      else
+        '${(bytes / 1048576).toStringAsFixed(1)} МБ',
+      if (speed != null && speed.isFinite && speed > 0)
+        '${(speed / 1048576).toStringAsFixed(1)} МБ/с',
+      if (seconds != null && seconds >= 0)
+        'осталось ${seconds ~/ 60}:${(seconds % 60).toString().padLeft(2, '0')}',
+    ].join(' · ');
+  }
+
   Process? _process;
   void Function()? _stop;
   bool cancelled = false;
@@ -269,7 +291,9 @@ class MusicProcess {
   }) async {
     check();
     final Process process;
-    final proxy = arguments.indexOf('-http_proxy');
+    final proxy = arguments.indexWhere(
+      (arg) => arg == '-http_proxy' || arg == '--proxy',
+    );
     try {
       process = await Process.start(
         tool,
@@ -340,8 +364,20 @@ class MusicProcess {
       exceeded = true;
       terminate();
     });
+    var partial = '';
     final stdout = process.stdout.listen((bytes) {
-      if (!capture) return;
+      if (!capture) {
+        if (progress != null && arguments.contains('--progress-template')) {
+          final lines = (partial + latin1.decode(bytes)).split('\n');
+          partial = lines.removeLast();
+          if (partial.length > 512) partial = '';
+          for (final line in lines) {
+            final message = progressText(line);
+            if (message != null) progress?.call(message);
+          }
+        }
+        return;
+      }
       if (output.length + bytes.length > 16777216) {
         exceeded = true;
         terminate();

@@ -88,7 +88,7 @@ class AudioSection {
   }
 }
 
-enum ImportProvider { youtube, soundcloud, vk, spotify }
+enum ImportProvider { youtube, soundcloud, vk, spotify, web }
 
 class MusicLink {
   const MusicLink({

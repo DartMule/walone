@@ -9,6 +9,8 @@ import '../../../core/widgets.dart';
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
 import '../domain/import.dart';
 import '../data/import_tools.dart';
+import '../data/import_queue.dart';
+import '../data/public_media.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
 import 'music_cubit.dart';
@@ -134,6 +136,33 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
   bool _online = false;
   String? _linkError;
   String? _checkError;
+  List<MusicLink> _links = [];
+  bool _follow = false;
+  bool _has(ImportProvider provider) => _links.isEmpty
+      ? _provider == provider
+      : _links.any((link) => link.provider == provider);
+  bool get _canFollow =>
+      _youtubeBrowser.isEmpty &&
+      _links.any((link) => link.playlist && ImportJob.canSave(link));
+  List<String> get _needed => _links.isEmpty
+      ? requiredImportTools(_provider, spotifyPlaylist: _spotifyPlaylist)
+      : {
+          for (final link in _links)
+            if (link.provider != ImportProvider.web ||
+                !directAudio(Uri.parse(link.url)))
+              ...requiredImportTools(
+                link.provider,
+                spotifyPlaylist: link.url.contains('/playlist/'),
+              ),
+        }.toList();
+  Future<String?> _choose(String name, List<String> matches) {
+    if (!mounted) return Future.value(name);
+    return showDialog<String>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => ArtistMatchDialog(name: name, matches: matches),
+    );
+  }
 
   @override
   void initState() {
@@ -145,6 +174,14 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
     if (request != null) {
       _link.text = request.link;
       _provider = request.provider;
+      try {
+        _links = parseBatch(
+          request.link,
+          other: _provider == ImportProvider.web,
+        );
+      } on FormatException catch (error) {
+        _linkError = error.message;
+      }
       _youtubeBrowser = request.youtubeBrowser ?? '';
       _spotifyPlaylist =
           request.provider == ImportProvider.spotify &&
@@ -167,6 +204,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
     try {
       while (mounted) {
         final provider = _provider;
+        final needed = _needed;
         final spotifyPlaylist = _spotifyPlaylist;
         final forceCheck = _forceCheck;
         _forceCheck = false;
@@ -175,11 +213,13 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
         final tools = await cubit.checkTools(
           onVersion: (name, version) => versions[name] = version,
           provider: provider,
+          requiredTools: needed,
           spotifyPlaylist: spotifyPlaylist,
           force: forceCheck,
         );
         if (!mounted) return;
-        if (provider != _provider ||
+        if (needed.join() != _needed.join() ||
+            provider != _provider ||
             spotifyPlaylist != _spotifyPlaylist ||
             _forceCheck) {
           continue;
@@ -286,32 +326,25 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
   }
 
   void _changed(String text) {
-    final needed = requiredImportTools(
-      _provider,
-      spotifyPlaylist: _spotifyPlaylist,
-    ).join(',');
+    final before = _needed.join();
     context.read<ImportCubit>().clearResult();
     setState(() {
       _linkError = null;
       _spotifyPlaylist = false;
+      _links = [];
       if (text.trim().isEmpty) return;
       try {
-        final link = MusicLink.detect(text);
-        _provider = link.provider;
+        _links = parseBatch(text, other: _provider == ImportProvider.web);
+        _provider = _links.first.provider;
         _spotifyPlaylist =
             _provider == ImportProvider.spotify &&
-            link.url.contains('/playlist/');
+            _links.first.url.contains('/playlist/');
+        if (!_has(ImportProvider.youtube)) _youtubeBrowser = '';
       } on FormatException catch (error) {
         _linkError = error.message;
       }
     });
-    if (needed !=
-        requiredImportTools(
-          _provider,
-          spotifyPlaylist: _spotifyPlaylist,
-        ).join(',')) {
-      unawaited(_checkTools());
-    }
+    if (before != _needed.join()) unawaited(_checkTools());
   }
 
   @override
@@ -331,10 +364,8 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
       final cubit = context.read<ImportCubit>();
       final imported = cubit.hasImported(_provider, _link.text);
       final theme = Theme.of(context);
-      final needed = requiredImportTools(
-        _provider,
-        spotifyPlaylist: _spotifyPlaylist,
-      );
+      final needed = _needed;
+      final queue = cubit.queue;
       final ready = !_checking && needed.every((name) => _tools[name] == true);
       return PopScope(
         canPop: true,
@@ -347,14 +378,16 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(
-                  'Вставьте ссылку на запись или плейлист',
+                  'Вставьте ссылки по одной на строку. Повторы пропускаются.',
                   style: theme.textTheme.bodyLarge,
                 ),
                 const SizedBox(height: 16),
                 TextField(
                   controller: _link,
                   enabled: !state.busy,
-                  keyboardType: TextInputType.url,
+                  maxLines: 4,
+                  minLines: 1,
+                  keyboardType: TextInputType.multiline,
                   autocorrect: false,
                   onChanged: _changed,
                   decoration: InputDecoration(
@@ -381,6 +414,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                         'SoundCloud',
                         Icons.cloud_outlined,
                       ),
+                      (ImportProvider.web, 'Другая ссылка', Icons.public),
                       (ImportProvider.vk, 'VK', Icons.music_note_outlined),
                       (
                         ImportProvider.spotify,
@@ -391,13 +425,16 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                       ChoiceChip(
                         avatar: Icon(icon, size: 18),
                         label: Text(label),
-                        selected: _provider == provider,
+                        selected: _has(provider),
                         onSelected: state.busy
                             ? null
                             : (_) {
-                                if (_link.text.trim().isEmpty) {
+                                if (_link.text.trim().isEmpty ||
+                                    provider == ImportProvider.web ||
+                                    _provider == ImportProvider.web) {
                                   cubit.clearResult();
                                   setState(() => _provider = provider);
+                                  _changed(_link.text);
                                   unawaited(_checkTools());
                                 } else {
                                   _changed(_link.text);
@@ -412,13 +449,19 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 16),
-                Text(switch (_provider) {
-                  ImportProvider.youtube => 'Плейлист сохранится отдельным списком. В одиночном видео главы и таймкоды станут треками.',
-                  ImportProvider.soundcloud => 'Трек добавится в открытый плейлист. Альбом, плейлист или треки исполнителя сохранятся отдельным списком. Для всех доступных загрузок профиля укажите лимит 0; репосты не включаются.',
-                  ImportProvider.spotify => 'Записи из Spotify будут найдены на SoundCloud. Проверяются название, исполнители, версия и длительность; приоритет получают совпадающие профили, затем популярность. Неподходящие записи и превью пропускаются.',
-                  ImportProvider.vk => 'Войдите в VK и вставьте ссылку на трек, плейлист или «Мою музыку» (https://vk.com/music). Для входа и загрузки Walone проверяет прямой выход через Wi-Fi или Ethernet в обход VPN на компьютере. VK и DNS-сервис Cloudflare могут видеть ваш IP. Если проверка не пройдёт, импорт остановится.',
-                }),
-                if (_provider == ImportProvider.youtube) ...[
+                if (_links.length > 1)
+                  Text(
+                    'Источники: ${_links.map((link) => Uri.parse(link.url).host).toSet().join(', ')}',
+                  )
+                else
+                  Text(switch (_provider) {
+                    ImportProvider.youtube => 'Плейлист сохранится отдельным списком. В одиночном видео главы и таймкоды станут треками.',
+                    ImportProvider.soundcloud => 'Трек добавится в открытый плейлист. Альбом, плейлист или треки исполнителя сохранятся отдельным списком. Для всех доступных загрузок профиля укажите лимит 0; репосты не включаются.',
+                    ImportProvider.spotify => 'Записи из Spotify будут найдены на SoundCloud. Проверяются название, исполнители, версия и длительность; приоритет получают совпадающие профили, затем популярность. Неподходящие записи и превью пропускаются.',
+                    ImportProvider.web => 'Прямая HTTPS-ссылка на аудио или одна публичная запись с сайта, который поддерживает yt-dlp. Без входа и cookies.',
+                    ImportProvider.vk => 'Войдите в VK и вставьте ссылку на трек, плейлист или «Мою музыку» (https://vk.com/music). Для входа и загрузки Walone проверяет прямой выход через Wi-Fi или Ethernet в обход VPN на компьютере. VK и DNS-сервис Cloudflare могут видеть ваш IP. Если проверка не пройдёт, импорт остановится.',
+                  }),
+                if (_has(ImportProvider.youtube)) ...[
                   const SizedBox(height: 12),
                   DesktopSelect<String>(
                     value: _youtubeBrowser,
@@ -440,7 +483,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                     style: theme.textTheme.bodySmall,
                   ),
                 ],
-                if (_provider == ImportProvider.spotify)
+                if (_has(ImportProvider.spotify))
                   CheckboxListTile(
                     contentPadding: EdgeInsets.zero,
                     controlAffinity: ListTileControlAffinity.leading,
@@ -453,7 +496,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                       'Запись ищется при запуске трека: сначала на SoundCloud, затем на YouTube. Нужен интернет. Недавние треки хранятся в кэше, его размер задаётся в настройках.',
                     ),
                   ),
-                if (_provider == ImportProvider.vk)
+                if (_has(ImportProvider.vk))
                   Wrap(
                     spacing: 8,
                     children: [
@@ -470,6 +513,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                   ),
                 const SizedBox(height: 16),
                 TextField(
+                  key: const ValueKey('importLimit'),
                   controller: _limit,
                   enabled: !state.busy,
                   keyboardType: TextInputType.number,
@@ -516,6 +560,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                                     : () async {
                                         await cubit.installTools(
                                           _provider,
+                                          requiredTools: needed,
                                           spotifyPlaylist: _spotifyPlaylist,
                                         );
                                         if (mounted) await _checkTools();
@@ -550,6 +595,91 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                     ],
                   ),
                 ),
+                if (_links.isNotEmpty) ...[
+                  Text('Уникальных ссылок: ${_links.length}'),
+                  if (_links.any(ImportJob.canSave))
+                    const Text(
+                      'Публичные задания YouTube и SoundCloud без cookies сохраняются в профиле до завершения или удаления.',
+                    ),
+                  if (_links.any((link) => !ImportJob.canSave(link)) ||
+                      _youtubeBrowser.isNotEmpty)
+                    const Text(
+                      'VK, Spotify, другие сайты и задания с cookies остаются в очереди только до выхода.',
+                    ),
+                  if (_links.length == 1 &&
+                      !_has(ImportProvider.vk) &&
+                      !_has(ImportProvider.spotify))
+                    TextButton.icon(
+                      icon: const Icon(Icons.visibility_outlined),
+                      label: const Text('Предпросмотр'),
+                      onPressed: state.busy || !ready
+                          ? null
+                          : () => cubit.preview(
+                              _links.single,
+                              browser: _youtubeBrowser.isEmpty
+                                  ? null
+                                  : _youtubeBrowser,
+                            ),
+                    ),
+                  if (_canFollow)
+                    CheckboxListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: const Text('Добавлять новые треки каждые 6 часов'),
+                      subtitle: const Text(
+                        'Пока приложение открыто и есть сеть, проверяются только первые N треков. Новинки в конце списка за пределами лимита не попадут в подписку. Укажите 0, чтобы проверять весь список.',
+                      ),
+                      value: _follow,
+                      onChanged: state.busy
+                          ? null
+                          : (value) => setState(() => _follow = value == true),
+                    ),
+                ],
+                if (queue.pending.isNotEmpty || queue.subscriptions.isNotEmpty)
+                  for (final list in [queue.pending, queue.subscriptions])
+                    if (list.isNotEmpty)
+                      ExpansionTile(
+                        key: ValueKey(list == queue.pending),
+                        initiallyExpanded: list == queue.pending,
+                        title: Text(
+                          list == queue.pending
+                              ? 'Очередь · ${list.length}'
+                              : 'Подписки · ${list.length}',
+                        ),
+                        children: [
+                          for (final job in list)
+                            ListTile(
+                              title: Text(
+                                job.persistent
+                                    ? job.link.url
+                                    : Uri.parse(job.link.url).host,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                              trailing: IconButton(
+                                tooltip: 'Убрать',
+                                icon: const Icon(Icons.close),
+                                onPressed: state.busy
+                                    ? null
+                                    : () => cubit.removeJob(job),
+                              ),
+                            ),
+                          TextButton(
+                            onPressed:
+                                state.busy ||
+                                    (list == queue.subscriptions &&
+                                        cubit.music.offline.value)
+                                ? null
+                                : () => list == queue.pending
+                                      ? cubit.runQueue(chooseArtist: _choose)
+                                      : cubit.refreshSubscriptions(force: true),
+                            child: Text(
+                              list == queue.pending
+                                  ? 'Продолжить очередь'
+                                  : 'Обновить подписки',
+                            ),
+                          ),
+                        ],
+                      ),
                 if (imported) ...[
                   const SizedBox(height: 12),
                   const Text('Эта ссылка уже импортирована.'),
@@ -587,10 +717,11 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                   state.busy ||
                       imported ||
                       !ready ||
-                      _link.text.trim().isEmpty ||
+                      _links.isEmpty ||
                       _linkError != null
                   ? null
                   : () {
+                      if (_links.isEmpty || _linkError != null) return;
                       final limit = int.tryParse(_limit.text.trim());
                       if (limit == null || limit < 0 || limit > 100000) {
                         setState(
@@ -598,22 +729,32 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                         );
                         return;
                       }
-                      final navigator = Navigator.of(context);
-                      cubit.remote(
-                        _provider,
-                        _link.text,
-                        limit: limit,
-                        online: _online && _provider == ImportProvider.spotify,
-                        youtubeBrowser: _youtubeBrowser.isEmpty
-                            ? null
-                            : _youtubeBrowser,
-                        chooseArtist: (name, matches) => showDialog<String>(
-                          context: navigator.context,
-                          barrierDismissible: false,
-                          builder: (_) =>
-                              ArtistMatchDialog(name: name, matches: matches),
-                        ),
-                      );
+                      final browser = _youtubeBrowser.isEmpty
+                          ? null
+                          : _youtubeBrowser;
+                      if (_links.length == 1 &&
+                          queue.pending.isEmpty &&
+                          (_provider == ImportProvider.spotify ||
+                              _provider == ImportProvider.vk)) {
+                        cubit.remote(
+                          _provider,
+                          _link.text,
+                          limit: limit,
+                          online:
+                              _online && _provider == ImportProvider.spotify,
+                          youtubeBrowser: browser,
+                          chooseArtist: _choose,
+                        );
+                      } else {
+                        cubit.runQueue(
+                          links: _links,
+                          limit: limit,
+                          online: _online,
+                          browser: browser,
+                          follow: _canFollow && _follow,
+                          chooseArtist: _choose,
+                        );
+                      }
                     },
               icon: const Icon(Icons.playlist_add),
               label: const Text('Импортировать'),

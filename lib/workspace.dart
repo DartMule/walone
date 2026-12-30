@@ -160,6 +160,9 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
           VkLibrary(directory, player: true),
         );
         await vk.initialize();
+        await importer.startQueue(
+          JsonStore(File(p.join(active.path, 'imports.json'))),
+        );
         final settings = _settings = SettingsCubit(
           session.atmosphere,
           timer: session.timer,

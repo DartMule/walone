@@ -22,6 +22,7 @@ import 'features/atmosphere/presentation/sound_scene.dart';
 import 'features/music/data/mobile_sources.dart';
 import 'features/music/data/online_audio.dart' show OnlineUnavailable;
 import 'features/music/data/shared_audio.dart';
+import 'features/music/data/public_media.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
 import 'features/music/domain/import.dart'
@@ -545,6 +546,7 @@ class _LibraryState extends State<_Library> {
 
   @override
   void dispose() {
+    _download?.close();
     _availability.removeListener(_changed);
     _search.dispose();
     super.dispose();
@@ -658,6 +660,91 @@ class _LibraryState extends State<_Library> {
       ),
     ],
   );
+
+  DirectAudio? _download;
+
+  Future<void> _addLink(BuildContext context) async {
+    final music = context.read<MusicCubit>();
+    var input = '';
+    final url = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: Text(context.text('Ссылка на аудиофайл', 'Audio file link')),
+        content: TextField(
+          autofocus: true,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          decoration: const InputDecoration(hintText: 'https://…/track.mp3'),
+          onChanged: (value) => input = value,
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: Text(context.text('Отмена', 'Cancel')),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, input),
+            child: Text(context.text('Скачать', 'Download')),
+          ),
+        ],
+      ),
+    );
+    if (url == null ||
+        !context.mounted ||
+        music.state.importing ||
+        music.offline.value) {
+      return;
+    }
+    final library = music.state.library;
+    final target = library.isSavedPlaylist(library.selectedID)
+        ? library.selectedID
+        : allMusicID;
+    final download = _download = DirectAudio();
+    music.setImporting(true);
+    Directory? root;
+    try {
+      final uri = mediaUri(url);
+      root = await Directory.systemTemp.createTemp('walone-audio-');
+      final file = await download.download(uri, root);
+      if (!mounted || music.isClosed || _download == null) return;
+      final track = await music.repository.prepareFile(
+        file.path,
+        title: p.basenameWithoutExtension(uri.pathSegments.last),
+      );
+      try {
+        if (mounted && !music.isClosed && _download != null) {
+          await music.accept([track], playlistID: target);
+        }
+      } finally {
+        await music.repository.discard([track]);
+      }
+    } catch (_) {
+      if (context.mounted && _download != null) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              context.text(
+                'Не удалось скачать аудио. Нужна прямая HTTPS-ссылка на файл до 2 ГиБ.',
+                'Could not download audio. Use a direct HTTPS file link up to 2 GiB.',
+              ),
+            ),
+          ),
+        );
+      }
+    } finally {
+      download.close();
+      _download = null;
+      if (!music.isClosed) music.setImporting(false);
+      if (root != null) {
+        try {
+          await root.delete(recursive: true);
+        } on FileSystemException {
+          // Временные файлы также очищает система.
+        }
+      }
+    }
+  }
 
   /// Плейлист Spotify по ссылке или CSV из Exportify: треки играют онлайн.
   Future<void> _importSpotify({required bool csv}) async {
@@ -823,6 +910,13 @@ class _LibraryState extends State<_Library> {
                   value: 'files',
                   child: Text(context.text('Добавить файлы', 'Add files')),
                 ),
+                if (!offline)
+                  PopupMenuItem(
+                    value: 'audioLink',
+                    child: Text(
+                      context.text('Ссылка на аудиофайл', 'Audio file link'),
+                    ),
+                  ),
                 if (context.read<ImportCubit?>() != null) ...[
                   PopupMenuItem(
                     value: 'spotify',
@@ -878,6 +972,8 @@ class _LibraryState extends State<_Library> {
               onSelected: (action) async {
                 if (action == 'files') {
                   await _add(context);
+                } else if (action == 'audioLink') {
+                  await _addLink(context);
                 } else if (action == 'spotify' || action == 'csv') {
                   await _importSpotify(csv: action == 'csv');
                 } else if (action == 'account') {
@@ -1122,6 +1218,14 @@ class _LibraryState extends State<_Library> {
           russian: context.russian,
         ),
         if (busy) const LinearProgressIndicator(),
+        if (busy && _download != null)
+          TextButton(
+            onPressed: () {
+              _download?.close();
+              _download = null;
+            },
+            child: Text(context.text('Отменить загрузку', 'Cancel download')),
+          ),
         if (error != null)
           Container(
             width: double.infinity,
