@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/storage.dart';
 import '../domain/import.dart';
 import '../domain/music.dart';
+import 'mp4_index.dart';
 import 'music_process.dart';
 
 /// Записывает аудио трека в указанный файл.
@@ -155,6 +156,11 @@ class OnlineAudio {
   /// Обращение обновляет давность, чтобы любимые треки не вытеснялись первыми.
   Future<bool> ready(MusicTrack track) async {
     if (!await file(track).exists()) return false;
+    try {
+      await indexFragments(file(track));
+    } on FileSystemException {
+      // Нет места или файл занят: трек сыграет и со старым оглавлением.
+    }
     await file(track).setLastModified(DateTime.now());
     return true;
   }
