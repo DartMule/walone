@@ -570,8 +570,7 @@ class WorkspaceSidebar extends StatelessWidget {
       ),
     );
     return Container(
-      // Центр значков совпадает с серединой группы кнопок окна macOS.
-      width: theme.platform == TargetPlatform.macOS ? 78 : 64,
+      width: 64,
       decoration: BoxDecoration(
         border: Border(
           right: BorderSide(
