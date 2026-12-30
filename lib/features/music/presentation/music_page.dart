@@ -1431,10 +1431,19 @@ class TrackMenuButton extends StatefulWidget {
         }
       case 'select':
         onSelect?.call(true);
-      case 'up':
-        await cubit.reorder(playlist.id, index, index - 1);
-      case 'down':
-        await cubit.reorder(playlist.id, index, index + 2);
+      case 'up' || 'down':
+        // Пока меню было открыто, порядок мог измениться.
+        final from =
+            cubit.repository.library
+                .playlist(playlist.id)
+                ?.trackIDs
+                .indexOf(track.id) ??
+            -1;
+        await cubit.reorder(
+          playlist.id,
+          from,
+          action == 'up' ? from - 1 : from + 2,
+        );
       case 'remove':
         final confirmed = await showDialog<bool>(
           context: context,

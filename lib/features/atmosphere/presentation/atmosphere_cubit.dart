@@ -297,15 +297,20 @@ class AtmosphereCubit extends Cubit<AtmosphereState> {
     await audio.stop();
   });
 
-  Future<void> toggleBackground() => _run(() async {
-    _running = !_running;
-    if (_running) {
-      _paused = false;
-      _until = null;
-      _timer?.cancel();
-    }
-    await _environment();
-  });
+  Future<void> toggleBackground() {
+    // Цель берём при нажатии: в очереди состояние уже могло смениться.
+    final on = !_running;
+    return _run(() async {
+      _running = on;
+      if (on) {
+        _paused = false;
+        _until = null;
+        _timer?.cancel();
+      }
+      await _environment();
+    });
+  }
+
   Future<void> pause({Duration? duration}) => _run(() async {
     _paused = true;
     _until = duration == null ? null : DateTime.now().add(duration);

@@ -74,6 +74,12 @@ class VkRoute {
   Completer<void>? _observed;
   void Function()? onFailure;
 
+  /// Пока [waiting] истинно, уход из Walone не закрывает маршрут.
+  void waitWhile(bool Function() waiting) => _watch
+    ..waiting = waiting
+    // Отказ закроет маршрут сам и сообщит через [onFailure].
+    ..returned = () => checkAccess().ignore();
+
   // Только рабочее окно Android проверяет собственный CONNECT.
   // Диагностический адаптер всегда остаётся в режиме проб.
   VkRoute.library() : _lookup = null {
@@ -86,6 +92,9 @@ class VkRoute {
   static bool _configuringWindows = false;
   Future<void>? _windowClosed;
   static Future<void> _clearing = Future.value();
+
+  /// Прокси прежнего окна Android снят.
+  static Future<void> get cleared => _clearing;
   int? _androidOwner;
 
   VkRoute() : _lookup = null {
@@ -216,6 +225,16 @@ class VkRoute {
         _desktopOwner = this;
       }
       final proxyPort = port;
+      if (Platform.isAndroid && !_diagnostic) {
+        // До установки прокси: отмена должна снять и тот, что ещё ставится.
+        _androidOwner = proxyPort;
+        mobileChannel.setMethodCallHandler((call) async {
+          if (call.method == 'vkNetworkChanged' &&
+              call.arguments == _androidOwner) {
+            invalidate();
+          }
+        });
+      }
       if (await _channel.invokeMethod<bool>('vkProxy', proxyPort) != true) {
         throw VkRouteError();
       }
@@ -232,15 +251,6 @@ class VkRoute {
       if (_closed && (_diagnostic || Platform.isAndroid)) {
         await mobileChannel.invokeMethod<void>('vkClose', proxyPort);
         throw VkRouteError();
-      }
-      if (Platform.isAndroid && !_diagnostic) {
-        _androidOwner = proxyPort;
-        mobileChannel.setMethodCallHandler((call) async {
-          if (call.method == 'vkNetworkChanged' &&
-              call.arguments == _androidOwner) {
-            invalidate();
-          }
-        });
       }
       try {
         view = await createView();

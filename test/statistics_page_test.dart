@@ -14,6 +14,55 @@ import 'package:walone/features/statistics/presentation/statistics_cubit.dart';
 import 'package:walone/features/statistics/presentation/statistics_page.dart';
 
 void main() {
+  testWidgets('Новая цель не перекрашивает прошлые дни недели', (tester) async {
+    final now = DateTime(2026, 10, 19, 12);
+    final yesterday = DateTime(2026, 10, 18, 12);
+    final db = StatisticsDatabase(NativeDatabase.memory());
+    final cubit = StatisticsCubit(
+      db,
+      clock: () => now,
+      syncKeys: (_) async => 0,
+    );
+    final pending = ActivityAccumulator();
+    for (final day in [yesterday, now]) {
+      pending.recordFocus(
+        day,
+        day.add(const Duration(minutes: 70)),
+        pomodoro: true,
+        stopwatch: false,
+      );
+    }
+    await db.record(pending.days, await db.preferences(), {});
+    await cubit.initialize();
+    await cubit.configure(focusGoalMinutes: 120);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: BlocProvider.value(
+          value: cubit,
+          child: const Scaffold(
+            body: WeekBars(metric: DailyGoalMetric.focus, goalMinutes: 120),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final bars = [
+      for (final box in tester.widgetList<Container>(
+        find.descendant(
+          of: find.byType(WeekBars),
+          matching: find.byType(Container),
+        ),
+      ))
+        if (box.decoration case final BoxDecoration face
+            when box.constraints?.minHeight == 70)
+          face.color,
+    ];
+    expect(bars, hasLength(2));
+    expect(bars.first, isNot(bars.last));
+    await tester.pumpWidget(const SizedBox());
+    await tester.runAsync(cubit.close);
+  });
+
   testWidgets(
     'Календарь, цели и очистка истории работают в широком и узком окне',
     (tester) async {

@@ -12,6 +12,12 @@ class VkNetworkWatch with WidgetsBindingObserver {
   final Future<String> Function() _snapshot;
 
   final VoidCallback _changed;
+
+  /// Пользователь подтверждает вход в приложении VK: окно его дождётся,
+  /// а после возвращения маршрут проверит [returned].
+  bool Function()? waiting;
+  VoidCallback? returned;
+  bool _away = false;
   Timer? _timer;
   bool _checking = false;
   String? _last;
@@ -48,9 +54,14 @@ class VkNetworkWatch with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state == AppLifecycleState.detached ||
+    if (state == AppLifecycleState.paused && (waiting?.call() ?? false)) {
+      _away = true;
+    } else if (state == AppLifecycleState.detached ||
         state == AppLifecycleState.paused) {
       _changed();
+    } else if (state == AppLifecycleState.resumed && _away) {
+      _away = false;
+      returned?.call();
     }
   }
 

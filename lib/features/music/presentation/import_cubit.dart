@@ -769,6 +769,22 @@ class ImportCubit extends Cubit<ImportState> {
         }
       }
       final link = MusicLink.parse(provider, text);
+      if (provider == ImportProvider.spotify &&
+          online &&
+          link.url.contains('/playlist/')) {
+        // Список без файлов читается сам: так импорт работает и на телефоне.
+        return _spotify(
+          link,
+          destination,
+          worker,
+          root,
+          '',
+          const [],
+          '',
+          limit,
+          true,
+        );
+      }
       final ffmpeg = await _findTool('ffmpeg');
       var tool = await _findTool('yt-dlp');
       if (toolFinder == null &&
@@ -1273,9 +1289,9 @@ class ImportCubit extends Cubit<ImportState> {
     required bool onTop,
     required void Function() check,
   }) async {
-    // Ждём импорт пользователя и обновление другого сервиса.
-    while (_task != null) {
-      await _task;
+    // Ждём импорт пользователя, выбор файлов и обновление другого сервиса.
+    while (_task != null || music.state.importing) {
+      await (_task ?? music.stream.firstWhere((s) => !s.importing));
     }
     check();
     final before = state;

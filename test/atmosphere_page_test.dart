@@ -151,6 +151,17 @@ void main() {
       expect(atmosphere.state.running, isTrue);
       await atmosphere.setLayer('wind', enabled: false);
     });
+    // «Включить фон» сразу после выбора звука тоже не выключает его.
+    await tester.runAsync(() async {
+      await atmosphere.toggleBackground();
+      expect(atmosphere.state.running, isFalse);
+      await Future.wait([
+        atmosphere.setLayer('wind', enabled: true, start: true),
+        atmosphere.toggleBackground(),
+      ]);
+      expect(atmosphere.state.running, isTrue);
+      await atmosphere.setLayer('wind', enabled: false);
+    });
     // Второй звук подряд не выключает только что включённый фон.
     await tester.runAsync(() async {
       await atmosphere.toggleBackground();

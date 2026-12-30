@@ -578,6 +578,27 @@ void main() {
       expect(repository.online.missing.value, isEmpty);
     });
 
+    test('не даёт скачанному прежнему звуку занять место новой', () async {
+      final old = online('a');
+      await playlist([old]);
+      final gate = Completer<void>();
+      final asked = Completer<void>();
+      repository.online.loader = (_, target, _) async {
+        asked.complete();
+        await gate.future;
+        await target.writeAsString('10');
+      };
+      final download = music.downloadOnline(old);
+      final failed = expectLater(download, throwsStateError);
+      await asked.future;
+      await sync(old);
+      gate.complete();
+      await failed;
+      final track = repository.library.tracks.single;
+      expect(track.online, isTrue);
+      expect(track.title, 'Новая');
+    });
+
     test('после перезапуска начинается с нуля и молчит', () async {
       final old = online('a');
       final id = await playlist([old]);
@@ -1010,6 +1031,60 @@ void main() {
     await importer.close();
   });
 
+  test('Синхронизация ждёт, пока пользователь добавляет файлы', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+    );
+    music.setImporting(true);
+    final added = importer.addSynced(
+      [
+        {
+          'song_id': 'x',
+          'name': 'Песня',
+          'artists': ['Автор'],
+          'duration': 200,
+        },
+      ],
+      service: 'Spotify',
+      playlistID: 'online:x',
+      name: 'Список',
+      onTop: false,
+      check: () {},
+    );
+    await pumpEventQueue();
+    music.setImporting(false);
+    expect(await added, 1);
+    await importer.close();
+  });
+
+  test('Плейлист Spotify онлайн читается без программ компьютера', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+      toolFinder: (name) async => throw StateError('На телефоне нет $name'),
+      spotifyPlaylistLoader: (_, _, limit, _) async {
+        expect(limit, 0);
+        return [
+          {
+            'song_id': 'song',
+            'name': 'Песня',
+            'artist': 'Автор',
+            'duration': 200,
+            'list_name': 'Список',
+          },
+        ];
+      },
+    );
+    const url = 'https://open.spotify.com/playlist/1234567890123456789012';
+    await importer.remote(ImportProvider.spotify, url, limit: 0, online: true);
+    expect(importer.state.error, isNull);
+    expect(repository.library.tracks.single.online, isTrue);
+    await importer.close();
+  });
+
   test('CSV создаёт плейлисты, повторный импорт не дублирует', () async {
     final csv = File(p.join(root.path, 'Любимые.csv'));
     await csv.writeAsString(
@@ -1378,7 +1453,10 @@ void main() {
     await importer.loadOnline(track, target, worker);
     expect(worker.searches, isEmpty);
     expect(await target.readAsString(), '200.0');
-    expect(worker.render, containsAllInOrder(['-http_proxy', 'http://127.0.0.1:32124', '-i']));
+    expect(
+      worker.render,
+      containsAllInOrder(['-http_proxy', 'http://127.0.0.1:32124', '-i']),
+    );
 
     final reopened = OnlineAudio(repository.online.directory);
     await reopened.loadSettings();

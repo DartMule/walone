@@ -141,6 +141,32 @@ void main() {
     expect(player.volume, closeTo(0.49, 1e-6));
   });
 
+  test('Скачанный трек не снимает остановку в конце трека', () async {
+    final track = MusicTrack.online(
+      key: 'spotify:a',
+      title: 'a',
+      artists: const ['a'],
+      duration: 10,
+    );
+    music.repository.online.loader = (_, target, _) async {
+      await target.writeAsString('10');
+    };
+    await music.accept([track], playlistID: allMusicID);
+    await music.play(trackID: track.id, playlistID: allMusicID);
+    sleep.start(target: SleepTarget.music, fade: false);
+    // Проверка скачанного файла заводит свой плеер.
+    final output = player;
+    await music.downloadOnline(track);
+    await pumpEventQueue();
+    // Песня та же, у неё только появился файл.
+    expect(music.state.library.trackID, isNot(track.id));
+    expect(sleep.state, isNotNull);
+    output.complete.add(null);
+    await pumpEventQueue();
+    expect(music.state.playing, isFalse);
+    expect(sleep.state, isNull);
+  });
+
   test('Ручной переход отменяет остановку в конце трека', () async {
     sleep.start(target: SleepTarget.both, fade: true);
     await music.next();

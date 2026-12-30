@@ -661,7 +661,13 @@ class _NameDialogState extends State<NameDialog> {
 }
 
 class ConfirmDialog extends StatelessWidget {
-  const ConfirmDialog({super.key, required this.title, required this.message});
+  const ConfirmDialog({
+    super.key,
+    required this.title,
+    required this.message,
+    this.russian = true,
+  });
+  final bool russian;
   final String title;
   final String message;
   @override
@@ -671,7 +677,7 @@ class ConfirmDialog extends StatelessWidget {
     actions: [
       OutlinedButton(
         onPressed: () => Navigator.pop(context, false),
-        child: const Text('Отмена'),
+        child: Text(russian ? 'Отмена' : 'Cancel'),
       ),
       FilledButton(
         style: FilledButton.styleFrom(
@@ -679,7 +685,7 @@ class ConfirmDialog extends StatelessWidget {
           foregroundColor: Theme.of(context).colorScheme.onError,
         ),
         onPressed: () => Navigator.pop(context, true),
-        child: const Text('Удалить'),
+        child: Text(russian ? 'Удалить' : 'Delete'),
       ),
     ],
   );

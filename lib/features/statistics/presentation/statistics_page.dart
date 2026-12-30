@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 
+import '../../music/domain/music.dart';
 import '../../../core/widgets.dart';
 import '../../atmosphere/domain/atmosphere.dart';
 import '../../atmosphere/presentation/atmosphere_cubit.dart';
@@ -360,6 +361,14 @@ class WeekBars extends StatelessWidget {
           final spent = [
             for (final day in days) metric.progressMs(byKey[dayKey(day)]),
           ];
+          // У каждого дня своя цель: новая не перекрашивает прошлое.
+          final goals = [
+            for (final day in days)
+              (metric == DailyGoalMetric.focus
+                      ? byKey[dayKey(day)]?.focusGoalMinutes
+                      : byKey[dayKey(day)]?.goalMinutes) ??
+                  goal,
+          ];
           final top = math.max(goal * 60000, spent.reduce(math.max));
           final bars = Row(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -383,7 +392,7 @@ class WeekBars extends StatelessWidget {
                                   context,
                                   ms <= 0
                                       ? 0
-                                      : ms < goal * 60000
+                                      : ms < goals[i] * 60000
                                       ? 1
                                       : 4,
                                 ),
@@ -653,6 +662,9 @@ class _RankRow extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit?>();
+    final name = !russian && rank.kind == 'music' && rank.id == allMusicID
+        ? 'All tracks'
+        : rank.name;
     // Рейтинг хранит сочетание звуков: рисуем самый громкий из них.
     final loudest = context
         .read<AtmosphereCubit?>()
@@ -695,7 +707,7 @@ class _RankRow extends StatelessWidget {
                   children: [
                     Expanded(
                       child: Text(
-                        rank.name,
+                        name,
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                       ),
@@ -715,7 +727,7 @@ class _RankRow extends StatelessWidget {
                   color: _shade(context, 3),
                   backgroundColor: _shade(context, 0),
                   semanticsLabel:
-                      '${rank.name}, ${listeningTime(rank.milliseconds, russian: russian)}',
+                      '$name, ${listeningTime(rank.milliseconds, russian: russian)}',
                 ),
               ],
             ),

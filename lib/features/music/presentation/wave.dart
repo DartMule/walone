@@ -46,6 +46,12 @@ class MusicWave {
   bool _resume = false;
   bool _closed = false;
 
+  /// Подбирается продолжение. Кнопку волны это не занимает.
+  bool extending = false;
+
+  /// Номер волны: продолжение, которое подбирали для прежней, ей не нужно.
+  int _run = 0;
+
   static const _seeds = 5;
   static const _batch = 25;
 
@@ -55,10 +61,14 @@ class MusicWave {
     if (_closed || _subscription != null) return;
     try {
       if (await _store.read() case final saved?) {
-        _played = (saved['played'] as List).cast<String>();
-        _heard = (saved['heard'] as List).cast<String>().toSet();
-        _hidden = (saved['hidden'] as List).cast<String>().toSet();
-        _skips = (saved['skips'] as Map).cast<String, int>();
+        // Копии сразу проверяют типы: иначе ошибка всплыла бы при подборе.
+        final played = List<String>.from(saved['played'] as List);
+        final heard = Set<String>.from(saved['heard'] as List);
+        final hidden = Set<String>.from(saved['hidden'] as List);
+        _skips = Map<String, int>.from(saved['skips'] as Map);
+        _played = played;
+        _heard = heard;
+        _hidden = hidden;
       }
     } catch (_) {
       // Без памяти волна только хуже подбирает.
@@ -112,6 +122,9 @@ class MusicWave {
       }
       // Пока подбирали, пользователь поставил паузу или включил другое.
       if (music.gestures != before) return;
+      _run++;
+      extending = false;
+      _extended = null;
       await music.playWave(tracks);
     } catch (_) {
       if (!_closed) {
@@ -172,7 +185,9 @@ class MusicWave {
         _save();
       }
     }
-    if (!playing(library) || loading.value || _extended == id) return;
+    if (!playing(library) || loading.value || extending || _extended == id) {
+      return;
+    }
     final index = library.wave.indexWhere((t) => t.id == id);
     if (library.wave.length - 1 - index > 5) return;
     // Неудачу повторит следующий трек, а не каждое обновление плеера.
@@ -186,17 +201,18 @@ class MusicWave {
     // Пока ждём, музыка молчит: повторное «Дальше» не означает паузу.
     _resume = playing || _resume && _waiting == music.gestures - 1;
     _waiting = music.gestures;
-    if (!loading.value) unawaited(_extend());
+    if (!loading.value && !extending) unawaited(_extend());
   }
 
   Future<void> _extend() async {
     if (music.offline.value) return;
-    loading.value = true;
+    final run = _run;
+    extending = true;
     try {
       final tracks = await _pick();
-      if (_closed) return;
+      if (_closed || run != _run) return;
       await music.extendWave(tracks);
-      if (_closed || _waiting != music.gestures) return;
+      if (_closed || run != _run || _waiting != music.gestures) return;
       _waiting = null;
       final library = music.repository.library;
       final index = library.wave.indexWhere((t) => t.id == library.trackID);
@@ -206,7 +222,7 @@ class MusicWave {
     } catch (_) {
       // Попробует следующий трек или конец очереди.
     } finally {
-      if (!_closed) loading.value = false;
+      if (run == _run) extending = false;
     }
   }
 
