@@ -10,6 +10,7 @@ import 'package:walone/features/atmosphere/domain/atmosphere.dart';
 import 'package:walone/features/atmosphere/presentation/atmosphere_cubit.dart';
 import 'package:walone/features/atmosphere/presentation/atmosphere_page.dart';
 import 'package:walone/features/atmosphere/presentation/sound_scene.dart';
+import 'package:walone/features/keyboard/presentation/keyboard_cubit.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/timer/presentation/timer_cubit.dart';
@@ -18,6 +19,52 @@ import 'package:walone/features/timer/presentation/timer_page.dart';
 import 'media_fakes.dart';
 
 void main() {
+  testWidgets('Набор из одной клавиатуры можно сохранить', (tester) async {
+    late Directory root;
+    late MusicCubit music;
+    late KeyboardCubit keyboard;
+    late AtmosphereCubit atmosphere;
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('walone-atmosphere-');
+      music = MusicCubit(
+        MusicRepository(
+          Directory('${root.path}/Music'),
+          audioFactory: FakeAudio.new,
+        ),
+      );
+      await music.initialize();
+      keyboard = KeyboardCubit(FakeKeyboard()..enabled = true);
+      atmosphere = AtmosphereCubit(
+        store: JsonStore(File('${root.path}/atmosphere.json')),
+        audio: AtmosphereAudio(factory: FakeAudio.new),
+        music: music,
+        keyboard: keyboard,
+        keyboardEnvironment: (_, _) async {},
+        lifecycle: const Stream.empty(),
+      );
+      await atmosphere.initialize();
+      await keyboard.initialize();
+      await atmosphere.setMaster(atmosphere.state.master);
+    });
+    expect(atmosphere.state.mix.keyboard.enabled, isTrue);
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: atmosphere,
+        child: MaterialApp(
+          home: Scaffold(body: AtmosphereBar(onSave: () {})),
+        ),
+      ),
+    );
+    expect(find.text('Сохранить набор'), findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      await atmosphere.close();
+      await keyboard.close();
+      await music.close();
+      await root.delete(recursive: true);
+    });
+  });
+
   testWidgets('Плитка включает звук, набор хранит его сцену', (tester) async {
     tester.view.physicalSize = const Size(560, 1600);
     tester.view.devicePixelRatio = 1;
@@ -68,10 +115,16 @@ void main() {
     expect(find.byType(SoundScene), findsNWidgets(ambientTitles.length));
     expect(slider, findsNothing);
 
-    // Набор только с клавиатурой: фоновых звуков нет.
+    expect(find.text('Тишина'), findsOneWidget);
+    expect(find.text('Сохранить набор'), findsNothing);
+    await tap(find.descendant(of: rain, matching: find.byType(InkWell)));
+    expect(atmosphere.state.running, isTrue);
+    expect(slider, findsOneWidget);
+    expect(find.text('Свой микс'), findsOneWidget);
+
     await tester.tap(find.text('Сохранить набор'));
     await tester.pumpAndSettle();
-    await tester.enterText(find.byType(TextField), 'Клавиатура');
+    await tester.enterText(find.byType(TextField), 'Проба');
     await tester.pump();
     await tap(find.text('Сохранить'));
     // Сохранение начинается после закрытия окна и пишет настоящий файл.
@@ -81,16 +134,11 @@ void main() {
       );
       await tester.pump();
     }
-    expect(atmosphere.state.presets.single.name, 'Клавиатура');
+    expect(atmosphere.state.presets.single.name, 'Проба');
     await tester.runAsync(
       () => atmosphere.deletePreset(atmosphere.state.presets.single.id),
     );
     await tester.pumpAndSettle();
-
-    await tap(find.descendant(of: rain, matching: find.byType(InkWell)));
-    expect(atmosphere.state.running, isTrue);
-    expect(slider, findsOneWidget);
-    expect(find.text('Звучит: 1'), findsOneWidget);
 
     // Звук, выбранный сразу после «Включить фон», не выключает его.
     await tester.runAsync(() async {
@@ -143,6 +191,9 @@ void main() {
     );
     await tester.pumpAndSettle();
     ScenePanorama scene() => tester.widget(find.byType(ScenePanorama));
+    // Ряд звуков раскрывает кнопка с названием сцены.
+    await tester.tap(find.widgetWithText(TextButton, 'Дождь'));
+    await tester.pumpAndSettle();
     expect(timer.state.current.running, isFalse);
     expect((scene().id, scene().lit), ('rain', true));
     await tap(find.byKey(const ValueKey(('scene', 'wind'))));

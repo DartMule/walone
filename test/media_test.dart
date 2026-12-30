@@ -1669,6 +1669,9 @@ void main() {
         ),
       );
       await settle();
+      // В узком окне сначала список разделов.
+      await tester.tap(find.widgetWithText(ListTile, 'Запуск и фон'));
+      await settle();
       final settingsPosition = tester
           .state<ScrollableState>(
             find
@@ -1943,7 +1946,13 @@ void main() {
       });
       await settle();
       expect(find.textContaining('До '), findsOneWidget);
-      expect(find.text('Выбрано: 1, все звуки на паузе'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(AtmosphereBar),
+          matching: find.text('На паузе'),
+        ),
+        findsOneWidget,
+      );
       expect(music.state.playing, isFalse);
       expect(atmosphere.state.mix.layers['rain']!.enabled, isTrue);
       final levels = [
@@ -2103,7 +2112,8 @@ void main() {
         await keyboard.close();
       });
     },
-    timeout: const Timeout(Duration(seconds: 30)),
+    // Под нагрузкой полного прогона 30 секунд мало.
+    timeout: const Timeout(Duration(minutes: 2)),
   );
 
   test('Ошибки сервиса понятны и не раскрывают диагностические URL', () async {

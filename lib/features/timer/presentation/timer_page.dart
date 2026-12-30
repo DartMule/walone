@@ -28,6 +28,12 @@ class _TimerPageState extends State<TimerPage> {
   /// Последний включённый здесь звук: его сцена главнее остальных.
   String? _picked;
 
+  /// Раскрыт ли ряд звуков.
+  bool _scenes = false;
+
+  /// Открыты счётчики «Своё»; для готовых вариантов они не нужны.
+  bool _own = false;
+
   /// Без включённых звуков рисуется океан: он ничего не воспроизводит.
   String _scene(AtmosphereState? atmosphere) {
     final on = {
@@ -146,12 +152,15 @@ class _TimerPageState extends State<TimerPage> {
           mainAxisSize: MainAxisSize.min,
           children: [
             if (atmosphere != null)
-              Flexible(
-                child: _ScenePicker(
-                  atmosphere: atmosphere,
-                  ink: ink,
-                  russian: widget.russian,
-                  onPicked: (id) => setState(() => _picked = id),
+              TextButton.icon(
+                style: _soft(ink),
+                onPressed: () => setState(() => _scenes = !_scenes),
+                icon: ClipRRect(
+                  borderRadius: BorderRadius.circular(8),
+                  child: SoundScene(id: scene, size: 28),
+                ),
+                label: Text(
+                  (widget.russian ? ambientTitles : ambientTitlesEn)[scene]!,
                 ),
               ),
             if (!phone)
@@ -176,23 +185,56 @@ class _TimerPageState extends State<TimerPage> {
       tooltip: current.running ? t('Пауза', 'Pause') : t('Запустить', 'Start'),
       onPressed: cubit.toggle,
     );
+    final resting = current.phase.isOdd;
     final keys = [
       if (!configurable) ...[
-        IconButton(
-          tooltip: t('Сбросить', 'Reset'),
-          onPressed: cubit.reset,
-          icon: const Icon(Icons.stop_rounded, size: 26),
-        ),
-      ],
-      if (focus && !configurable) ...[
-        const SizedBox(width: 4),
-        IconButton(
-          tooltip: t('Следующий этап', 'Next phase'),
-          onPressed: current.finished ? null : cubit.skip,
-          icon: const Icon(Icons.skip_next_rounded, size: 28),
-        ),
+        if (focus && !current.finished && current.phase < state.repeats * 2 - 1)
+          TextButton.icon(
+            style: _soft(ink),
+            onPressed: cubit.skip,
+            icon: const Icon(Icons.skip_next_rounded, size: 20),
+            label: Text(
+              resting ? t('К работе', 'To focus') : t('К отдыху', 'To rest'),
+            ),
+          ),
+        if (focus || current.running || current.elapsed > Duration.zero)
+          TextButton(
+            onPressed: cubit.reset,
+            child: Text(t('Закончить', 'Finish')),
+          ),
       ],
     ];
+    const sets = [(25, 5), (50, 10), (90, 15)];
+    final own = _own || !sets.contains((state.workMinutes, state.restMinutes));
+    final choices = [
+      for (final (work, rest) in sets)
+        _Choice(
+          label: '$work / $rest',
+          semantics: t(
+            '$work минут работы, $rest отдыха',
+            '$work minutes of focus, $rest of rest',
+          ),
+          ink: ink,
+          selected:
+              !own && (work, rest) == (state.workMinutes, state.restMinutes),
+          onPressed: () {
+            setState(() => _own = false);
+            cubit.configure(workMinutes: work, restMinutes: rest);
+          },
+        ),
+      _Choice(
+        label: t('Своё', 'Custom'),
+        ink: ink,
+        selected: own,
+        onPressed: () => setState(() => _own = true),
+      ),
+    ];
+    // Числа могут совпасть с готовыми: счётчики остаются, пока их крутят.
+    void tune({int? work, int? rest, int? repeats}) {
+      setState(() => _own = true);
+      cubit.configure(workMinutes: work, restMinutes: rest, repeats: repeats);
+    }
+
     final steps = [
       _Stepper(
         label: t('Работа, мин', 'Focus, min'),
@@ -200,7 +242,7 @@ class _TimerPageState extends State<TimerPage> {
         value: state.workMinutes,
         min: 1,
         max: 180,
-        onChanged: (v) => cubit.configure(workMinutes: v),
+        onChanged: (v) => tune(work: v),
       ),
       _Stepper(
         label: t('Отдых, мин', 'Rest, min'),
@@ -208,7 +250,7 @@ class _TimerPageState extends State<TimerPage> {
         value: state.restMinutes,
         min: 1,
         max: 60,
-        onChanged: (v) => cubit.configure(restMinutes: v),
+        onChanged: (v) => tune(rest: v),
       ),
       _Stepper(
         label: t('Повторы', 'Repeats'),
@@ -216,7 +258,7 @@ class _TimerPageState extends State<TimerPage> {
         value: state.repeats,
         min: 1,
         max: 12,
-        onChanged: (v) => cubit.configure(repeats: v),
+        onChanged: (v) => tune(repeats: v),
       ),
     ];
     return LayoutBuilder(
@@ -248,6 +290,16 @@ class _TimerPageState extends State<TimerPage> {
               ?widget.header,
               if (phone) const SizedBox(height: 8),
               SizedBox(width: width, child: top),
+              if (_scenes && atmosphere != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 12),
+                  child: _ScenePicker(
+                    atmosphere: atmosphere,
+                    ink: ink,
+                    russian: widget.russian,
+                    onPicked: (id) => setState(() => _picked = id),
+                  ),
+                ),
               SizedBox(
                 height: phone ? 20 : (box.maxHeight * 0.075).clamp(20, 64),
               ),
@@ -299,44 +351,26 @@ class _TimerPageState extends State<TimerPage> {
                       _Phases(ink: ink),
                       const SizedBox(height: 10),
                     ],
-                    if (!phone) note,
+                    note,
                   ],
                 ),
               ),
-              if (phone) ...[
-                const SizedBox(height: 4),
-                Row(
-                  children: [
-                    Expanded(child: note),
+              const SizedBox(height: 20),
+              Wrap(
+                spacing: 12,
+                runSpacing: 12,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                children: [
+                  key,
+                  if (configurable)
+                    Wrap(spacing: 8, runSpacing: 8, children: choices)
+                  else
                     ...keys,
-                    const SizedBox(width: 12),
-                    key,
-                  ],
-                ),
-              ] else ...[
-                const SizedBox(height: 24),
-                Wrap(
-                  spacing: 20,
-                  runSpacing: 16,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [key, const SizedBox(width: 12), ...keys],
-                    ),
-                    if (configurable) ...steps,
-                  ],
-                ),
-              ],
-              if (configurable && phone) ...[
+                ],
+              ),
+              if (configurable && own) ...[
                 const SizedBox(height: 16),
-                SizedBox(
-                  width: width,
-                  child: FittedBox(
-                    fit: BoxFit.scaleDown,
-                    child: Row(spacing: 12, children: steps),
-                  ),
-                ),
+                Wrap(spacing: 20, runSpacing: 12, children: steps),
               ],
             ],
           ),
@@ -424,6 +458,47 @@ String _note(TimerState s, _Text t) {
   return s.resting
       ? t('Работа в $next, закончите в $end', 'Focus at $next, done at $end')
       : t('Перерыв в $next, закончите в $end', 'Break at $next, done at $end');
+}
+
+/// Спокойная кнопка в цвете сцены.
+ButtonStyle _soft(Color ink) => TextButton.styleFrom(
+  foregroundColor: ink,
+  backgroundColor: ink.withValues(alpha: 0.12),
+  minimumSize: const Size(44, 44),
+  padding: const EdgeInsets.symmetric(horizontal: 12),
+);
+
+/// Готовая длина работы и отдыха; выбранная залита цветом текста сцены.
+class _Choice extends StatelessWidget {
+  const _Choice({
+    required this.label,
+    required this.ink,
+    required this.selected,
+    required this.onPressed,
+    this.semantics,
+  });
+  final String label;
+  final String? semantics;
+  final Color ink;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) => Semantics(
+    selected: selected,
+    child: TextButton(
+      style: selected
+          ? _soft(ink).copyWith(
+              backgroundColor: WidgetStatePropertyAll(ink),
+              foregroundColor: WidgetStatePropertyAll(
+                ink.computeLuminance() > 0.5 ? Colors.black87 : Colors.white,
+              ),
+            )
+          : _soft(ink),
+      onPressed: onPressed,
+      child: Text(label, semanticsLabel: semantics),
+    ),
+  );
 }
 
 /// Этапы отрезками по их длине: 25 минут работы, 5 отдыха и так далее.

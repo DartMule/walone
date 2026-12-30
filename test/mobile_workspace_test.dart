@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:walone/core/widgets.dart' show WaloneGlassHost;
 import 'package:walone/core/design_system.dart';
 import 'package:walone/features/atmosphere/domain/atmosphere.dart';
 import 'package:walone/features/music/domain/music.dart';
@@ -128,6 +129,7 @@ void main() {
     tester.view.devicePixelRatio = 1;
     tester.view.physicalSize = const Size(360, 720);
     addTearDown(tester.view.reset);
+    ThemeMode? theme;
     await tester.pumpWidget(
       MultiBlocProvider(
         providers: [
@@ -144,6 +146,11 @@ void main() {
           BlocProvider.value(value: session.statistics),
         ],
         child: MaterialApp(
+          builder: (_, child) => WaloneGlassHost(
+            flat: true,
+            onThemeModeChanged: (mode) => theme = mode,
+            child: child!,
+          ),
           theme: WaloneDesign.theme(Brightness.light),
           locale: const Locale('ru'),
           localizationsDelegates: GlobalMaterialLocalizations.delegates,
@@ -154,6 +161,17 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(NavigationBar), findsOneWidget);
+    await tester.tap(find.byTooltip('Профиль и устройства'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Вид'));
+    await tester.pumpAndSettle();
+    expect(find.text('Использовать системный цвет'), findsNothing);
+    expect(find.text('Глубина интерфейса'), findsNothing);
+    await tester.tap(find.text('Тёмная'));
+    await tester.pumpAndSettle();
+    expect(theme, ThemeMode.dark);
+    await tester.tap(find.byType(BackButton));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Профиль и устройства'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Подключить устройство'));

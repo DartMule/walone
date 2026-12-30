@@ -15,12 +15,13 @@ import '../data/statistics_database.dart';
 import '../domain/activity.dart';
 import 'statistics_cubit.dart';
 
-String listeningTime(int milliseconds) {
+String listeningTime(int milliseconds, {bool russian = true}) {
+  final (h, m, s) = russian ? ('ч', 'мин', 'с') : ('h', 'min', 's');
   final seconds = milliseconds ~/ 1000;
-  if (seconds < 60) return '$seconds с';
+  if (seconds < 60) return '$seconds $s';
   final minutes = seconds ~/ 60;
-  if (minutes < 60) return '$minutes мин';
-  return '${minutes ~/ 60} ч ${minutes % 60} мин';
+  if (minutes < 60) return '$minutes $m';
+  return '${minutes ~/ 60} $h ${minutes % 60} $m';
 }
 
 String _clock(int milliseconds) {
@@ -135,26 +136,26 @@ class _StatisticsContent extends StatelessWidget {
               const SliverToBoxAdapter(child: _CollectionNotice()),
               const SliverToBoxAdapter(child: _StatisticsErrors()),
               const SliverToBoxAdapter(child: _TodayStatistics()),
-              const SliverToBoxAdapter(child: SizedBox(height: 36)),
-              const SliverToBoxAdapter(child: ActivityCalendar()),
-              const SliverToBoxAdapter(child: SizedBox(height: 36)),
-              const SliverToBoxAdapter(child: _PeriodPicker()),
-              const SliverToBoxAdapter(child: SizedBox(height: 16)),
-              const SliverToBoxAdapter(child: _PeriodStatistics()),
+              const SliverToBoxAdapter(child: SizedBox(height: 28)),
+              const SliverToBoxAdapter(child: PeriodPicker()),
+              const SliverToBoxAdapter(child: SizedBox(height: 14)),
+              const SliverToBoxAdapter(child: PeriodStatistics()),
               if (wide)
                 const SliverCrossAxisGroup(
                   slivers: [
                     SliverPadding(
-                      padding: EdgeInsets.only(right: 24),
+                      padding: EdgeInsets.only(right: 16),
                       sliver: _musicRanking,
                     ),
                     SliverPadding(
-                      padding: EdgeInsets.only(left: 24),
+                      padding: EdgeInsets.only(left: 16),
                       sliver: _soundRanking,
                     ),
                   ],
                 )
               else ...const [_musicRanking, _soundRanking],
+              const SliverToBoxAdapter(child: SizedBox(height: 28)),
+              const SliverToBoxAdapter(child: ActivityCalendar()),
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.only(top: 28),
@@ -290,22 +291,26 @@ class _TodayStatistics extends StatelessWidget {
               ),
             ],
           );
+          final day = SectionCard(child: progress);
           return LayoutBuilder(
             builder: (context, box) => box.maxWidth < 680
                 ? Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      progress,
-                      const SizedBox(height: 28),
-                      const _WeekBars(),
+                      day,
+                      const SizedBox(height: 14),
+                      const WeekBars(),
                     ],
                   )
-                : Row(
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(flex: 2, child: progress),
-                      const SizedBox(width: 48),
-                      const Expanded(flex: 3, child: _WeekBars()),
-                    ],
+                : IntrinsicHeight(
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Expanded(flex: 2, child: day),
+                        const SizedBox(width: 14),
+                        const Expanded(flex: 3, child: WeekBars()),
+                      ],
+                    ),
                   ),
           );
         },
@@ -313,9 +318,18 @@ class _TodayStatistics extends StatelessWidget {
 }
 
 /// Последние семь дней по метрике цели; тёмные столбцы — цель выполнена.
-class _WeekBars extends StatelessWidget {
-  const _WeekBars();
-  static const _weekdays = ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'];
+class WeekBars extends StatelessWidget {
+  const WeekBars({
+    super.key,
+    this.metric,
+    this.goalMinutes,
+    this.russian = true,
+  });
+
+  /// По умолчанию — цель из настроек статистики.
+  final DailyGoalMetric? metric;
+  final int? goalMinutes;
+  final bool russian;
 
   @override
   Widget build(BuildContext context) =>
@@ -331,7 +345,12 @@ class _WeekBars extends StatelessWidget {
           s.preferences?.dailyGoalMinutes ?? 30,
         ),
         builder: (context, value) {
-          final (_, now, metric, goal) = value;
+          final (_, now, chosen, dailyGoal) = value;
+          final metric = this.metric ?? chosen;
+          final goal = goalMinutes ?? dailyGoal;
+          final weekdays = russian
+              ? const ['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс']
+              : const ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
           final byKey = context.read<StatisticsCubit>().state.daysByKey;
           final small = Theme.of(context).textTheme.bodySmall;
           final days = [
@@ -342,14 +361,14 @@ class _WeekBars extends StatelessWidget {
             for (final day in days) metric.progressMs(byKey[dayKey(day)]),
           ];
           final top = math.max(goal * 60000, spent.reduce(math.max));
-          return Row(
+          final bars = Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             children: [
               for (final (i, ms) in spent.indexed)
                 Expanded(
                   child: Semantics(
                     label:
-                        '${_weekdays[days[i].weekday - 1]}, ${listeningTime(ms)}',
+                        '${weekdays[days[i].weekday - 1]}, ${listeningTime(ms, russian: russian)}',
                     child: ExcludeSemantics(
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 5),
@@ -373,7 +392,7 @@ class _WeekBars extends StatelessWidget {
                             ),
                             const SizedBox(height: 8),
                             Text(
-                              _weekdays[days[i].weekday - 1],
+                              weekdays[days[i].weekday - 1],
                               style: i == 6
                                   ? small?.copyWith(
                                       fontWeight: FontWeight.w700,
@@ -391,46 +410,70 @@ class _WeekBars extends StatelessWidget {
                 ),
             ],
           );
+          final title = metric == DailyGoalMetric.focus
+              ? (russian ? 'Фокус за неделю' : 'Focus this week')
+              : (russian ? 'Прослушивание за неделю' : 'Listening this week');
+          return SectionCard(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: Text(title, style: small)),
+                    Text(
+                      russian ? 'цель $goal мин' : 'goal $goal min',
+                      style: small,
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 12),
+                bars,
+              ],
+            ),
+          );
         },
       );
 }
 
-class _PeriodPicker extends StatelessWidget {
-  const _PeriodPicker();
+class PeriodPicker extends StatelessWidget {
+  const PeriodPicker({super.key, this.russian = true});
+  final bool russian;
   @override
-  Widget build(
-    BuildContext context,
-  ) => BlocSelector<StatisticsCubit, StatisticsState, StatisticsPeriod>(
-    selector: (s) => s.period,
-    builder: (context, selected) => Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Wrap(
-          spacing: 8,
-          runSpacing: 8,
+  Widget build(BuildContext context) =>
+      BlocSelector<StatisticsCubit, StatisticsState, StatisticsPeriod>(
+        selector: (s) => s.period,
+        builder: (context, selected) => Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            for (final period in StatisticsPeriod.values)
-              ChoiceChip(
-                label: Text(period.title),
-                selected: selected == period,
-                onSelected: (_) =>
-                    context.read<StatisticsCubit>().selectPeriod(period),
-              ),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                for (final period in StatisticsPeriod.values)
+                  ChoiceChip(
+                    label: Text(
+                      russian
+                          ? period.title
+                          : switch (period) {
+                              StatisticsPeriod.week => 'Week',
+                              StatisticsPeriod.month => 'Month',
+                              StatisticsPeriod.all => 'All time',
+                            },
+                    ),
+                    selected: selected == period,
+                    onSelected: (_) =>
+                        context.read<StatisticsCubit>().selectPeriod(period),
+                  ),
+              ],
+            ),
           ],
         ),
-        const SizedBox(height: 8),
-        Text(
-          selected == StatisticsPeriod.all
-              ? 'За всю историю'
-              : 'Последние ${selected == StatisticsPeriod.week ? 7 : 30} дней, включая сегодня',
-        ),
-      ],
-    ),
-  );
+      );
 }
 
-class _PeriodStatistics extends StatelessWidget {
-  const _PeriodStatistics();
+class PeriodStatistics extends StatelessWidget {
+  const PeriodStatistics({super.key, this.russian = true});
+  final bool russian;
   @override
   Widget build(BuildContext context) =>
       BlocSelector<
@@ -457,64 +500,102 @@ class _PeriodStatistics extends StatelessWidget {
             pomodoro += day.pomodoroMs;
             stopwatch += day.stopwatchMs;
           }
-          return Wrap(
-            spacing: 32,
-            runSpacing: 20,
-            children: [
+          String t(String ru, String en) => russian ? ru : en;
+          String time(int ms) => listeningTime(ms, russian: russian);
+          final cards = [
+            _Metric(
+              t('Общее время', 'Total time'),
+              time(listening),
+              Icons.headphones_rounded,
+            ),
+            _Metric(
+              t('Музыка', 'Music'),
+              time(music),
+              Icons.music_note_outlined,
+            ),
+            _Metric(
+              t('Атмосфера', 'Ambience'),
+              time(atmosphere),
+              Icons.waves_rounded,
+            ),
+            _Metric(
+              t('Концентрация', 'Focus'),
+              time(focus),
+              Icons.psychology_outlined,
+            ),
+            // На телефоне нажатия не считаются.
+            if (keys > 0)
               _Metric(
-                'Общее время',
-                listeningTime(listening),
-                Icons.headphones_rounded,
+                t('Нажатия', 'Key presses'),
+                '$keys',
+                Icons.keyboard_outlined,
               ),
-              _Metric(
-                'Музыка',
-                listeningTime(music),
-                Icons.music_note_outlined,
-              ),
-              _Metric(
-                'Атмосфера',
-                listeningTime(atmosphere),
-                Icons.waves_rounded,
-              ),
-              _Metric('Нажатия', '$keys', Icons.keyboard_outlined),
-              _Metric(
-                'Концентрация',
-                listeningTime(focus),
-                Icons.psychology_outlined,
-              ),
-              _Metric(
-                'Помидоро',
-                listeningTime(pomodoro),
-                Icons.timelapse_rounded,
-              ),
-              _Metric(
-                'Секундомер',
-                listeningTime(stopwatch),
-                Icons.timer_outlined,
-              ),
-            ],
+          ];
+          return LayoutBuilder(
+            builder: (context, box) {
+              const gap = 10.0;
+              final columns = (box.maxWidth / 180).floor().clamp(
+                2,
+                cards.length,
+              );
+              final width =
+                  (box.maxWidth - gap * (columns - 1)) / columns - 0.01;
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Wrap(
+                    spacing: gap,
+                    runSpacing: gap,
+                    children: [
+                      for (final card in cards)
+                        SizedBox(width: width, child: card),
+                    ],
+                  ),
+                  if (focus > 0)
+                    Padding(
+                      padding: const EdgeInsets.only(top: 10),
+                      child: Text(
+                        t(
+                          'Концентрация: помидоро ${time(pomodoro)}, секундомер ${time(stopwatch)}',
+                          'Focus: pomodoro ${time(pomodoro)}, stopwatch ${time(stopwatch)}',
+                        ),
+                        style: Theme.of(context).textTheme.bodySmall,
+                      ),
+                    ),
+                ],
+              );
+            },
           );
         },
       );
 }
 
-class _RankingSliver extends StatelessWidget {
+/// Сначала пять первых мест: длинный список не прячет календарь.
+class _RankingSliver extends StatefulWidget {
   const _RankingSliver({required this.kind, required this.title});
   final String kind;
   final String title;
+  @override
+  State<_RankingSliver> createState() => _RankingSliverState();
+}
+
+class _RankingSliverState extends State<_RankingSliver> {
+  static const _top = 5;
+  bool _all = false;
+
   @override
   Widget build(BuildContext context) =>
       BlocSelector<StatisticsCubit, StatisticsState, List<ListeningRank>>(
         selector: (s) => s.rankings,
         builder: (context, ranks) {
-          final entries = ranks.where((r) => r.kind == kind).toList();
+          final entries = ranks.where((r) => r.kind == widget.kind).toList();
           return SliverMainAxisGroup(
             slivers: [
               SliverToBoxAdapter(
                 child: Padding(
                   padding: const EdgeInsets.only(top: 20, bottom: 12),
                   child: Text(
-                    title,
+                    widget.title,
                     style: Theme.of(context).textTheme.titleMedium,
                   ),
                 ),
@@ -527,15 +608,29 @@ class _RankingSliver extends StatelessWidget {
                   ),
                 ),
               SliverList.builder(
-                itemCount: entries.length,
+                itemCount: _all
+                    ? entries.length
+                    : math.min(_top, entries.length),
                 itemBuilder: (context, i) => _RankRow(
-                  key: ValueKey((kind, entries[i].id)),
+                  key: ValueKey((widget.kind, entries[i].id)),
                   rank: entries[i],
                   share:
                       entries[i].milliseconds /
                       math.max(1, entries.first.milliseconds),
                 ),
               ),
+              if (entries.length > _top)
+                SliverToBoxAdapter(
+                  child: Align(
+                    alignment: Alignment.centerLeft,
+                    child: TextButton(
+                      onPressed: () => setState(() => _all = !_all),
+                      child: Text(
+                        _all ? 'Свернуть' : 'Показать все (${entries.length})',
+                      ),
+                    ),
+                  ),
+                ),
             ],
           );
         },
@@ -543,7 +638,13 @@ class _RankingSliver extends StatelessWidget {
 }
 
 class _RankRow extends StatelessWidget {
-  const _RankRow({super.key, required this.rank, required this.share});
+  const _RankRow({
+    super.key,
+    required this.rank,
+    required this.share,
+    this.russian = true,
+  });
+  final bool russian;
   final ListeningRank rank;
 
   /// Доля от первого места.
@@ -601,7 +702,7 @@ class _RankRow extends StatelessWidget {
                     ),
                     const SizedBox(width: 12),
                     Text(
-                      listeningTime(rank.milliseconds),
+                      listeningTime(rank.milliseconds, russian: russian),
                       style: Theme.of(context).textTheme.bodySmall,
                     ),
                   ],
@@ -614,7 +715,7 @@ class _RankRow extends StatelessWidget {
                   color: _shade(context, 3),
                   backgroundColor: _shade(context, 0),
                   semanticsLabel:
-                      '${rank.name}, ${listeningTime(rank.milliseconds)}',
+                      '${rank.name}, ${listeningTime(rank.milliseconds, russian: russian)}',
                 ),
               ],
             ),
@@ -675,8 +776,7 @@ class _Metric extends StatelessWidget {
   final IconData icon;
 
   @override
-  Widget build(BuildContext context) => SizedBox(
-    width: 170,
+  Widget build(BuildContext context) => SectionCard(
     child: Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -684,14 +784,55 @@ class _Metric extends StatelessWidget {
           children: [
             Icon(icon, size: 18),
             const SizedBox(width: 8),
-            Expanded(child: Text(title)),
+            Expanded(
+              child: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
+            ),
           ],
         ),
         const SizedBox(height: 6),
-        Text(value, style: Theme.of(context).textTheme.headlineSmall),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          child: Text(value, style: Theme.of(context).textTheme.titleLarge),
+        ),
       ],
     ),
   );
+}
+
+/// Первые места рейтинга для телефона; весь список — на компьютере.
+class TopPlaylists extends StatelessWidget {
+  const TopPlaylists({super.key, this.russian = true});
+  final bool russian;
+
+  @override
+  Widget build(BuildContext context) =>
+      BlocSelector<StatisticsCubit, StatisticsState, List<ListeningRank>>(
+        selector: (s) => s.rankings,
+        builder: (context, ranks) {
+          final top = ranks.where((r) => r.kind == 'music').take(5).toList();
+          if (top.isEmpty) return const SizedBox.shrink();
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(top: 20, bottom: 12),
+                child: Text(
+                  russian ? 'Плейлисты' : 'Playlists',
+                  style: Theme.of(context).textTheme.titleMedium,
+                ),
+              ),
+              for (final rank in top)
+                _RankRow(
+                  key: ValueKey(rank.id),
+                  rank: rank,
+                  russian: russian,
+                  share:
+                      rank.milliseconds / math.max(1, top.first.milliseconds),
+                ),
+            ],
+          );
+        },
+      );
 }
 
 class _CalendarSelectionCubit extends Cubit<String?> {

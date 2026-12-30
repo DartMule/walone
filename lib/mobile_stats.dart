@@ -127,6 +127,13 @@ class _StatsState extends State<_Stats> {
         ),
         if (stats.error case final error?) Text(error),
         const SizedBox(height: 16),
+        WeekBars(metric: _metric, goalMinutes: goal, russian: context.russian),
+        const SizedBox(height: 20),
+        PeriodPicker(russian: context.russian),
+        const SizedBox(height: 12),
+        PeriodStatistics(russian: context.russian),
+        TopPlaylists(russian: context.russian),
+        const SizedBox(height: 20),
         Row(
           children: [
             Expanded(

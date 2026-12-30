@@ -49,6 +49,17 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    // Свёрнутый рейтинг не отодвигает календарь.
+    expect(rows, inInclusiveRange(1, 5));
+    final all = find.text('Показать все (1000)');
+    await tester.scrollUntilVisible(
+      all,
+      200,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.tap(all);
+    await tester.pumpAndSettle();
+    rows = 0;
     tester
         .state<ScrollableState>(find.byType(Scrollable).first)
         .position

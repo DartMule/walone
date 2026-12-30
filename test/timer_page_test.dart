@@ -33,6 +33,14 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
+    await tester.tap(find.text('50 / 10'));
+    await tester.pumpAndSettle();
+    expect((timer.state.workMinutes, timer.state.restMinutes), (50, 10));
+    await tester.tap(find.text('25 / 5'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Увеличить: Работа, мин'), findsNothing);
+    await tester.tap(find.text('Своё'));
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Увеличить: Работа, мин'));
     await tester.pump();
     expect(timer.state.workMinutes, 26);
@@ -54,6 +62,27 @@ void main() {
     await timer.close();
   });
 
+  testWidgets('Счётчики не исчезают, когда числа совпали с готовыми', (
+    tester,
+  ) async {
+    final timer = TimerCubit()..configure(workMinutes: 26);
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: timer,
+        child: const MaterialApp(home: TimerPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+    final less = find.byTooltip('Уменьшить: Работа, мин');
+    await tester.ensureVisible(less);
+    await tester.tap(less);
+    await tester.pumpAndSettle();
+    expect(timer.state.workMinutes, 25);
+    expect(less, findsOneWidget);
+    await tester.pumpWidget(const SizedBox.shrink());
+    await timer.close();
+  });
+
   testWidgets('Без звука сцена в цвете, пока таймер идёт, лишних кадров нет', (
     tester,
   ) async {
@@ -67,12 +96,13 @@ void main() {
     await tester.pumpAndSettle();
     bool lit() => tester.widget<ScenePanorama>(find.byType(ScenePanorama)).lit;
     expect(lit(), isFalse);
-    expect(find.byTooltip('Увеличить: Работа, мин'), findsOneWidget);
+    expect(find.text('Своё'), findsOneWidget);
     timer.toggle();
     await tester.pumpAndSettle();
     expect(lit(), isTrue);
     // Длительность этапов на ходу не меняется, поэтому настроек нет.
-    expect(find.byTooltip('Увеличить: Работа, мин'), findsNothing);
+    expect(find.text('Своё'), findsNothing);
+    expect(find.text('К отдыху'), findsOneWidget);
     expect(find.text('Работа, 1 из 2'), findsOneWidget);
     expect(tester.binding.hasScheduledFrame, isFalse);
     timer.skip();

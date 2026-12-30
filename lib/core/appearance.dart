@@ -14,8 +14,12 @@ class WaloneGlassHost extends StatefulWidget {
     this.store,
     this.onThemeModeChanged,
     this.onAccentColorChanged,
+    this.flat = false,
   });
   final Widget child;
+
+  /// Телефон: только тема и цвет, без стекла и опроса системы.
+  final bool flat;
   final JsonStore? store;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
   final ValueChanged<Color>? onAccentColorChanged;
@@ -136,6 +140,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
   }
 
   Future<void> _refresh() async {
+    if (widget.flat) return;
     Map<String, dynamic>? settings;
     try {
       settings = await _channel.invokeMapMethod<String, dynamic>(
@@ -195,7 +200,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
   }
 
   void _startPolling() {
-    if (!_windowVisible) return;
+    if (!_windowVisible || widget.flat) return;
     // У приватного ключа нет подтверждённого уведомления об изменении.
     _poll = Timer.periodic(const Duration(seconds: 2), (_) => _refresh());
   }
@@ -304,6 +309,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
 
   @override
   Widget build(BuildContext context) {
+    if (widget.flat) return _AppearanceScope(state: this, child: widget.child);
     final base = _base(context);
     final value = transparency(context);
     return _AppearanceScope(
