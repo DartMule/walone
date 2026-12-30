@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -112,12 +113,12 @@ abstract class WebLibrary {
 
   bool _loggingIn = false;
 
-  /// Страница сейчас нужна: фоновое обновление другого сервиса подождёт.
+  /// Страница сейчас нужна: другой сервис подождёт.
   bool get busy => _loggingIn;
 
   /// Прокси VK на Android действует на все страницы приложения, поэтому
   /// VK и другой сервис не открываются одновременно.
-  Future<void> _separateVk(bool login) async {
+  Future<void> _separateVk() async {
     if (!Platform.isAndroid) return;
     if (this is VkLibrary) {
       if (_open.any((library) => library is! VkLibrary)) {
@@ -127,18 +128,24 @@ abstract class WebLibrary {
       }
       return;
     }
-    final pages = _open.whereType<VkLibrary>().toList();
-    if (pages.any((vk) => login ? vk._loggingIn : vk.busy)) {
+    releaseVk(_open.whereType<VkLibrary>().toList());
+    await VkRoute.cleared;
+  }
+
+  /// Занятая страница остаётся открытой и при ручном входе в другой сервис:
+  /// иначе прокси оборвёт загрузку трека.
+  @visibleForTesting
+  static void releaseVk(List<VkLibrary> pages) {
+    if (pages.any((vk) => vk.busy)) {
       throw ImportTemporaryFailure('Сейчас открыт VK. Попробуйте позже.');
     }
     for (final vk in pages) {
       vk.stop();
     }
-    await VkRoute.cleared;
   }
 
   Future<void> _start(bool login, int turn) async {
-    await _separateVk(login);
+    await _separateVk();
     if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',

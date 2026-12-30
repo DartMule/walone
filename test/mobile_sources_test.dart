@@ -34,6 +34,13 @@ class _Vk extends VkLibrary {
   final asked = <String>[];
   @override
   Future<void> start({bool login = false}) async => signedOut = false;
+  var stops = 0;
+  @override
+  void stop() {
+    stops++;
+    super.stop();
+  }
+
   @override
   Future<void> forget() async {}
   @override
@@ -370,7 +377,7 @@ void main() {
     expect(again.offline.value, isTrue);
   });
 
-  test('Пока аудио VK загружается, страница занята', () async {
+  test('Вход в другой сервис ждёт загрузку аудио из VK', () async {
     vk.rows = [row('1_1')];
     final sources = create();
     await sources.initialize();
@@ -378,10 +385,17 @@ void main() {
     slow = Completer();
     final loading = online.fetch(track);
     await asked.future;
-    expect(vk.busy, isTrue);
+    final stops = vk.stops;
+    expect(
+      () => WebLibrary.releaseVk([vk]),
+      throwsA(isA<ImportTemporaryFailure>()),
+    );
+    expect(vk.stops, stops);
     slow!.complete();
     await loading;
-    expect(vk.busy, isFalse);
+    expect(online.cached.value, contains(track.id));
+    WebLibrary.releaseVk([vk]);
+    expect(vk.stops, stops + 1);
   });
 
   test('Старый WebView при очистке входа просит обновление', () async {
