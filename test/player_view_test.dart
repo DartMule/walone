@@ -143,6 +143,32 @@ void main() {
     expect(music.state.library.tracks, hasLength(1));
   });
 
+  testWidgets('Текст и очередь берут системный размер шрифта', (tester) async {
+    await start(tester);
+    tester.view.devicePixelRatio = 1;
+    tester.platformDispatcher.textScaleFactorTestValue = 2;
+    addTearDown(tester.platformDispatcher.clearTextScaleFactorTestValue);
+    for (final size in const [Size(320, 568), Size(360, 720), Size(667, 375)]) {
+      tester.view.physicalSize = size;
+      await tester.pump(const Duration(seconds: 1));
+      for (final (panel, content) in [
+        ('Текст', find.textContaining('Строка 0 подлиннее')),
+        ('Очередь', find.widgetWithText(ListTile, 'Sunrise')),
+      ]) {
+        await tester.ensureVisible(find.text(panel));
+        await tap(tester, find.text(panel));
+        expect(tester.takeException(), isNull, reason: '$size $panel');
+        expect(
+          MediaQuery.textScalerOf(tester.element(content)).scale(10),
+          20,
+          reason: '$size $panel',
+        );
+      }
+      await tap(tester, find.text('Очередь'));
+      expect(tester.takeException(), isNull, reason: '$size');
+    }
+  });
+
   testWidgets('Плеер помещается в окна любых размеров', (tester) async {
     await start(tester);
     tester.view.devicePixelRatio = 1;
