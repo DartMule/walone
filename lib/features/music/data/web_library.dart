@@ -143,6 +143,11 @@ abstract class WebLibrary {
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
       );
     }
+    if (Platform.isAndroid && login && profile != null) {
+      // Сайт помнит страну и отказ прошлого входа даже после смены VPN.
+      await SiteWindow.clear(profile);
+      if (turn != _turn) throw StateError('Окно $service закрыто');
+    }
     final source = await rootBundle.loadString('assets/import/$script');
     // На macOS плагин всегда показывает новое окно. Для фонового обновления
     // оно создаётся крошечным, а рабочий размер получает уже скрытым.
@@ -198,8 +203,8 @@ abstract class WebLibrary {
       if (!identical(_view, view)) {
         if (view is SiteWindow && view.blocked) {
           throw ImportTemporaryFailure(
-            '$service не работает в стране, через которую подключён телефон. '
-            'Смените сервер VPN и попробуйте ещё раз.',
+            '$service решил, что телефон в стране, где он не работает. '
+            'Проверьте, что VPN пропускает через себя Walone, или смените сервер.',
           );
         }
         throw StateError('Окно $service закрыто до завершения входа');

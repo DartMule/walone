@@ -184,6 +184,10 @@ class MobileSources {
           response.statusCode >= 500) {
         throw ImportTemporaryFailure('${source.label} временно не отвечает');
       }
+      if (source == AudioSource.youtube &&
+          response.statusCode == HttpStatus.forbidden) {
+        throw YoutubeRefused();
+      }
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {
         throw OnlineUnavailable('запись не загрузилась');

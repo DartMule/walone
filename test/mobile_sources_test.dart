@@ -61,6 +61,9 @@ class _Headers implements HttpHeaders {
 class _Youtube implements HttpClient {
   final asked = <Object?>[];
   var host = 'r1.googlevideo.com';
+
+  /// Сколько меток подряд YouTube не примет.
+  var rejects = 0;
   @override
   Future<HttpClientRequest> postUrl(Uri url) async => _PlayerRequest(this);
   @override
@@ -79,7 +82,7 @@ class _PlayerRequest implements HttpClientRequest {
     site.asked.add(label);
     return _Response(
       jsonEncode(
-        label == null
+        label == null || site.rejects-- > 0
             ? {
                 'playabilityStatus': {'status': 'LOGIN_REQUIRED'},
                 'responseContext': {'visitorData': 'label'},
@@ -170,6 +173,7 @@ void main() {
   var body = '200';
   var status = 200;
   var catalog = <MusicTrack>[];
+  var refusals = 0;
   late _Youtube youtube;
   late _Client download;
   final track = MusicTrack.online(
@@ -191,8 +195,15 @@ void main() {
     audio: FakeAudio.new,
     vk: vk,
     soundcloud: _Soundcloud(),
-    youtube: YoutubeAudio(client: () => youtube, search: (_) async => catalog),
-    client: () => download = _Client(body, status),
+    youtube: YoutubeAudio(
+      client: () => youtube,
+      search: (_) async => catalog,
+      retryDelay: Duration.zero,
+    ),
+    client: () => download = _Client(
+      body,
+      refusals-- > 0 ? HttpStatus.forbidden : status,
+    ),
   );
   setUp(() async {
     root = await Directory.systemTemp.createTemp('walone-sources-');
@@ -201,6 +212,7 @@ void main() {
     body = '200';
     status = 200;
     catalog = [];
+    refusals = 0;
     youtube = _Youtube();
   });
   tearDown(() => root.delete(recursive: true));
@@ -250,6 +262,34 @@ void main() {
     vk.rows = [row('1_1', ext: 'm3u8')];
     await expectLater(online.fetch(track), unavailable('другом формате'));
     expect(online.file(track).existsSync(), isFalse);
+  });
+
+  test('YouTube: негодные адрес и метка запрашиваются заново', () async {
+    final track = MusicTrack.online(
+      key: 'youtube:abcdefghijk',
+      title: 'Песня',
+      artists: ['Автор'],
+      duration: 200,
+    );
+    await create().initialize();
+    refusals = 2;
+    youtube.rejects = 1;
+    await online.fetch(track);
+    expect(await online.ready(track), isTrue);
+    // Постоянный отказ не зацикливается и не значит, что записи нет.
+    await online.remove(track);
+    refusals = 100;
+    await expectLater(
+      online.fetch(track),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('YouTube временно отказывает'),
+        ),
+      ),
+    );
+    expect(refusals, 94);
   });
 
   test('YouTube играет без входа: метку берёт из отказа и помнит', () async {

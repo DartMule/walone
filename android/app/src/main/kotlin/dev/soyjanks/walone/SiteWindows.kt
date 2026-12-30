@@ -117,6 +117,8 @@ internal object SiteWindows {
             }
         }
         WebViewCompat.addDocumentStartJavaScript(view, script, origins.toSet())
+        // Общий профиль не трогаем: в нём страницы VK.
+        if (visible && profile != null) view.clearCache(true)
         val page = Page(view, profile)
         pages[id] = page
         if (visible) runCatching {
