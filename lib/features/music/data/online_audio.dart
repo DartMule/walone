@@ -73,6 +73,11 @@ class OnlineAudio {
     await _save();
   }
 
+  /// Откуда взят звук, который лежит в кэше. Для загруженного прежними
+  /// версиями источник неизвестен.
+  Map<String, AudioSource> _from = const {};
+  AudioSource? sourceOf(MusicTrack track) => _from[track.id];
+
   /// ID записи сервиса, которую означает трек.
   String? ownID(MusicTrack track, AudioSource source) {
     final key = _chosen[track.id] ?? track.sourceID!;
@@ -117,6 +122,7 @@ class OnlineAudio {
     // Пустой [browser] вместе с [order] означает выход.
     'browser': order == null ? this.browser : browser,
     'chosen': _chosen,
+    'from': {for (final e in _from.entries) e.key: e.value.name},
   });
 
   /// Лежит рядом с кэшем: внутри его удалила бы очистка.
@@ -136,6 +142,11 @@ class OnlineAudio {
       if (saved?['chosen'] case final Map<dynamic, dynamic> rows)
         for (final MapEntry(:key, :value) in rows.entries)
           if (key is String && value is String) key: value,
+    };
+    _from = {
+      if (saved?['from'] case final Map<dynamic, dynamic> rows)
+        for (final MapEntry(:key, :value) in rows.entries)
+          if (key is String) key: ?AudioSource.values.asNameMap()[value],
     };
     final login = saved?['browser'];
     browser = youtubeBrowsers.containsKey(login) ? login as String : null;
@@ -207,6 +218,7 @@ class OnlineAudio {
       worker.check();
       // Синхронно, чтобы отмена не успела встать между проверкой и записью.
       draft.renameSync(target.path);
+      _setSource(track.id, worker.source);
     } finally {
       if (await draft.exists()) await draft.delete();
     }
@@ -214,6 +226,20 @@ class OnlineAudio {
       missing.value = {...missing.value}..remove(track.id);
     }
     await prune(keep: target.path);
+    await _saveSources();
+  }
+
+  void _setSource(String id, AudioSource? source) {
+    _from = {..._from, id: ?source};
+    if (source == null) _from.remove(id);
+  }
+
+  Future<void> _saveSources() async {
+    try {
+      await _save();
+    } catch (_) {
+      // Без отметки пропадёт только значок, звук уже на диске.
+    }
   }
 
   /// Скачанному треку временная копия больше не нужна.
@@ -246,6 +272,7 @@ class OnlineAudio {
         if (await file(track).exists()) await file(track).delete();
         if (await file(other).exists()) {
           await file(other).rename(file(track).path);
+          _setSource(track.id, _from[other.id]);
           break;
         }
       } on FileSystemException {
@@ -254,6 +281,7 @@ class OnlineAudio {
     }
     missing.value = {...missing.value}..remove(track.id);
     await prune();
+    await _saveSources();
   }
 
   /// Удаляет давние записи сверх лимита и обновляет [cached].
@@ -281,6 +309,13 @@ class OnlineAudio {
         // Windows не удаляет файл, который сейчас играет.
       }
     }
+    _from = {
+      for (final e in _from.entries)
+        // Трек мог загрузиться, пока шёл обход папки.
+        if (ids.contains(e.key) ||
+            File(p.join(directory.path, '${e.key}.m4a')).existsSync())
+          e.key: e.value,
+    };
     cached.value = ids;
   }
 

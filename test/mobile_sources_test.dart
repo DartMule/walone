@@ -129,6 +129,7 @@ class _Client implements HttpClient {
   set findProxy(String Function(Uri)? resolve) {
     proxy = resolve;
   }
+
   String Function(Uri)? proxy;
   final String body;
   final int status;
@@ -226,7 +227,10 @@ void main() {
     expect(sources.connected.value, isTrue);
     await online.fetch(track);
     expect(await online.file(track).readAsString(), '200');
-    expect(download.proxy!(Uri.parse('https://cdn.invalid/')), 'PROXY 127.0.0.1:32123');
+    expect(
+      download.proxy!(Uri.parse('https://cdn.invalid/')),
+      'PROXY 127.0.0.1:32123',
+    );
 
     final found = sources.search('песня');
     expect(found.keys, containsAll(['SoundCloud', 'VK']));
@@ -261,9 +265,17 @@ void main() {
     expect(await online.file(track).readAsString(), '200');
     expect(youtube.asked, [null, 'label']);
 
+    // Источник звука помнится и после перезапуска.
+    expect(online.sourceOf(track), AudioSource.youtube);
+    final reopened = OnlineAudio(online.directory);
+    await reopened.loadSettings();
+    await reopened.prune();
+    expect(reopened.sourceOf(track), AudioSource.youtube);
+
     // Метка уже есть, а чужой адрес в ответе не открывается.
     youtube.host = 'example.com';
     await online.remove(track);
+    expect(online.sourceOf(track), isNull);
     await expectLater(
       online.fetch(track),
       unavailable('YouTube — запись недоступна'),
@@ -472,6 +484,21 @@ void main() {
     await tester.runAsync(() => online.fetch(other));
     await tester.pump();
     expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
+    // Если источник известен, вместо облачка его логотип.
+    online.loader = (_, target, worker) async {
+      await target.writeAsString('200');
+      worker.source = AudioSource.vk;
+    };
+    await tester.runAsync(() async {
+      await online.remove(other);
+      await online.fetch(other);
+    });
+    await tester.pump();
+    expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
+    expect(
+      find.image(const AssetImage('assets/sources/vk.png')),
+      findsOneWidget,
+    );
 
     await menu('Другое', 'Download');
     await until(() => all().any((t) => t.title == 'Другое' && !t.online));

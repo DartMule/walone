@@ -57,6 +57,7 @@ flutter:
   # BEGIN KEYBOARD ASSETS — генерируется tool/prepare_assets.py
   assets:
     - assets/licenses/
+    - assets/sources/
     - assets/atmosphere/
     - assets/timer/
     - path: assets/import/

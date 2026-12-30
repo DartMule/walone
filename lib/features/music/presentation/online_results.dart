@@ -412,15 +412,20 @@ class TrackBadge extends StatelessWidget {
       final online = repository.online;
       final saved = online.cached.value.contains(track.id);
       final error = online.missing.value[track.id];
+      final source = saved ? online.sourceOf(track) : null;
       // Обычный онлайн-трек без значка: иначе облачко стоит почти у каждого.
       if (!saved && error == null && !loading) return const SizedBox.shrink();
       final (icon, message) = saved
           ? (
               Icons.cloud_done_outlined,
-              t(
-                'Уже на диске: играет сразу, пока его не вытеснят другие',
-                'On this device: plays at once until newer tracks replace it',
-              ),
+              [
+                if (source != null)
+                  t('Звук из ${source.label}', 'Audio from ${source.label}'),
+                t(
+                  'Уже на диске: играет сразу, пока его не вытеснят другие',
+                  'On this device: plays at once until newer tracks replace it',
+                ),
+              ].join('\n'),
             )
           : error != null
           ? (
@@ -443,6 +448,14 @@ class TrackBadge extends StatelessWidget {
             ? const SizedBox.square(
                 dimension: 16,
                 child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : source != null
+            ? Image.asset(
+                'assets/sources/${source.name}.png',
+                width: 16,
+                height: 16,
+                filterQuality: FilterQuality.medium,
+                excludeFromSemantics: true,
               )
             : Icon(
                 icon,
