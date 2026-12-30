@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:flutter/material.dart';
@@ -11,13 +12,17 @@ import '../../timer/presentation/sleep_timer_button.dart';
 import '../../timer/presentation/sleep_timer_cubit.dart';
 import '../../timer/presentation/timer_cubit.dart';
 import '../../timer/presentation/timer_page.dart' show shortTimerTime;
+import '../data/music_bands.dart';
 import '../domain/music.dart';
+import 'liquid_background.dart';
 import 'lyrics_view.dart';
 import 'music_cubit.dart';
 import 'now_playing.dart' show CoverBackdrop;
 import 'online_results.dart' show TrackTime;
 import 'wave.dart';
 import 'wave_controls.dart';
+
+part 'player_effects.dart';
 
 enum _Panel { lyrics, atmosphere, queue }
 
@@ -26,11 +31,13 @@ enum _Panel { lyrics, atmosphere, queue }
 class PlayerView extends StatefulWidget {
   const PlayerView({
     super.key,
+    this.desktop = false,
     this.russian = true,
     this.output,
     this.queue = false,
     this.menu,
   });
+  final bool desktop;
   final bool russian;
 
   /// Кнопка «•••»; у песни волны, которой нет в медиатеке, её нет.
@@ -58,38 +65,54 @@ class _PlayerViewState extends State<PlayerView> {
           final track = library.queued(library.trackID);
           return CoverBackdrop(
             track: track,
-            builder: (context, art, colors) => Stack(
-              fit: StackFit.expand,
-              children: [
-                LivingBackdrop(colors: colors, running: active),
-                SafeArea(
-                  child: Column(
-                    children: [
-                      _bar(context, library.track(track?.id)),
-                      Expanded(
-                        child: MediaQuery.withClampedTextScaling(
-                          maxScaleFactor: 1.3,
-                          child: _body(
-                            context,
-                            library,
-                            track,
-                            art,
-                            active: active,
-                            loading: loading,
-                            error: error,
-                          ),
+            desktop: widget.desktop,
+            builder: (context, art, colors) {
+              Widget controls(Widget cover, Widget? effects) => SafeArea(
+                child: Column(
+                  children: [
+                    Builder(
+                      builder: (context) =>
+                          _bar(context, library.track(track?.id), effects),
+                    ),
+                    Expanded(
+                      child: MediaQuery.withClampedTextScaling(
+                        maxScaleFactor: 1.3,
+                        child: _body(
+                          context,
+                          library,
+                          track,
+                          cover,
+                          active: active,
+                          loading: loading,
+                          error: error,
                         ),
                       ),
-                    ],
-                  ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              );
+              if (widget.desktop) {
+                return _PlayerEffects(
+                  art: art,
+                  colors: colors,
+                  playing: active && !loading,
+                  canHide: _panel == null && error == null,
+                  builder: controls,
+                );
+              }
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  LivingBackdrop(colors: colors, running: active),
+                  controls(art, null),
+                ],
+              );
+            },
           );
         },
       );
 
-  Widget _bar(BuildContext context, MusicTrack? track) {
+  Widget _bar(BuildContext context, MusicTrack? track, Widget? effects) {
     // Таймер тикает пять раз в секунду, цифры меняются раз.
     final timer = context.select(
       (TimerCubit? c) => switch (c?.state) {
@@ -107,14 +130,16 @@ class _PlayerViewState extends State<PlayerView> {
             onPressed: () => Navigator.maybePop(context),
             icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 28),
           ),
-          Expanded(
-            child: Text(
-              timer ?? '',
-              textAlign: TextAlign.center,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
+          if (effects != null) Expanded(child: Center(child: effects)),
+          if (effects == null || timer != null)
+            Expanded(
+              child: Text(
+                timer ?? '',
+                textAlign: TextAlign.center,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
-          ),
           if (widget.output case final output?) Flexible(child: output),
           if (track != null && widget.menu != null)
             // Меню и окна из него в обычной тёмной теме, а не в белой плеера.

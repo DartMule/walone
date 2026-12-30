@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
 import 'package:flutter/foundation.dart';
@@ -7,6 +8,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/data/music_waveform.dart';
+import 'package:walone/features/music/data/music_bands.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/music/presentation/music_logo.dart';
 import 'package:walone/features/music/domain/music.dart';
@@ -59,6 +61,9 @@ void main() {
       if (call.method == 'readWaveform') {
         return {
           'levels': Float64List.fromList(List.filled(50, 0.25)),
+          'bands': Float64List.fromList([
+            for (var i = 0; i < 50; i++) ...[.2, 0, 0],
+          ]),
           'done': true,
         };
       }
@@ -71,6 +76,8 @@ void main() {
     final waveform = MusicWaveform();
     await waveform.load(r'C:\Музыка\track.mp3');
     expect(waveform.bars(0.8, 1), everyElement(closeTo(0.9, 0.001)));
+    expect(waveform.bandsAt(.8).bass, greaterThan(.5));
+    expect(waveform.bandsAt(.8).high, 0);
     expect(calls.first.method, 'startWaveform');
     expect((calls.first.arguments as Map)['path'], r'C:\Музыка\track.mp3');
     waveform.cancel();
@@ -130,18 +137,41 @@ void main() {
     }
   });
   test('PCM: тишина, противофаза стерео и неполные блоки', () async {
-    final levels = await MusicWaveform.amplitudes(
+    final levels = await analyzeStereo(
       Stream.fromIterable([
         List.filled(137, 128),
         [
-          ...List.filled(183, 128),
-          ...List.generate(320, (i) => i.isEven ? 64 : 192),
+          ...List.filled(503, 128),
+          ...List.generate(640, (i) => i.isEven ? 64 : 192),
           128,
         ],
       ]),
     ).toList();
-    expect(levels, [0, 0.5, 0]);
+    expect(levels.map((frame) => frame.level), [0, 0.5, 0]);
   });
+  for (final (hz, band) in [(70, 0), (800, 1), (5500, 2)]) {
+    test('Полосы: $hz Гц в противофазе попадают в полосу $band', () async {
+      final bytes = <int>[];
+      for (var i = 0; i < 3200; i++) {
+        final sample = (80 * math.sin(2 * math.pi * hz * i / analysisRate))
+            .round();
+        bytes.addAll([128 + sample, 128 - sample]);
+      }
+      final waveform = MusicWaveform();
+      await for (final f in analyzeStereo(
+        Stream.fromIterable([bytes.sublist(0, 137), bytes.sublist(137)]),
+      )) {
+        waveform.addLevel(f.level, f.bands);
+      }
+      final b = waveform.bandsAt(.16);
+      final values = [b.bass, b.mid, b.high];
+      expect(values.removeAt(band), greaterThan(.7));
+      expect(values, everyElement(lessThan(.55)));
+      expect(waveform.bandsAt(1), silentBands);
+      waveform.cancel();
+      expect(waveform.bandsAt(.16), silentBands);
+    });
+  }
   test('Полоски следуют амплитуде, позиции и громкости трека', () {
     final waveform = MusicWaveform();
     waveform.addLevels(List.generate(50, (i) => i < 25 ? 0.0 : 0.25));
@@ -151,6 +181,58 @@ void main() {
     expect(waveform.bars(0.8, 0.25).first, lessThan(0.9));
     expect(waveform.bars(2, 1), everyElement(0));
     expect(waveform.bars(0.2, 1), everyElement(0));
+  });
+
+  test('Синхронизация ритма: максимум совпадает с началом удара', () {
+    final waveform = MusicWaveform()
+      ..addLevels(List.generate(50, (i) => i == 25 ? .4 : .1));
+    expect(waveform.pulse(.5), 1);
+    expect(waveform.pulse(.54), lessThan(waveform.pulse(.5)));
+  });
+
+  test('Синхронизация ритма: тихий удар через 120 мс виден отдельно', () {
+    final waveform = MusicWaveform()
+      ..addLevels(
+        List.generate(
+          50,
+          (i) => switch (i) {
+            25 => .4,
+            31 => .19,
+            _ => .1,
+          },
+        ),
+      );
+    expect(waveform.pulse(.62) - waveform.pulse(.60), greaterThan(.25));
+  });
+
+  test('Подсветка реагирует на акценты и затухает между ударами', () {
+    final waveform = MusicWaveform()
+      ..addLevels(List.generate(100, (i) => i == 25 || i == 50 ? .4 : .1));
+    expect(waveform.pulse(.48), 0);
+    expect(waveform.pulse(.49), closeTo(.5, .001));
+    expect(waveform.pulse(.5), 1);
+    expect(waveform.pulse(.59), closeTo(.25, .001));
+    expect(waveform.pulse(.84), 0);
+    expect(waveform.pulse(1), 1);
+    expect(waveform.pulse(.2), 0);
+    expect(waveform.pulse(3), 0);
+  });
+
+  test('Средний удар даёт заметный импульс с запасом для сильного', () {
+    final waveform = MusicWaveform()
+      ..addLevels(List.generate(50, (i) => i == 25 ? .205 : .1));
+    expect(waveform.pulse(.5), closeTo(.75, .001));
+    expect(waveform.pulse(.84), 0);
+  });
+
+  test('Тишина, тихий шум и ровный звук не вызывают вспышек', () {
+    final waveform = MusicWaveform()
+      ..addLevels(List.filled(25, 0))
+      ..addLevels(List.generate(25, (i) => i.isEven ? .01 : 0))
+      ..addLevels(List.filled(50, .6));
+    expect(waveform.pulse(.2), 0);
+    expect(waveform.pulse(.8), 0);
+    expect(waveform.pulse(1.8), 0);
   });
 
   test('Отмена расчёта освобождает накопленные амплитуды', () async {

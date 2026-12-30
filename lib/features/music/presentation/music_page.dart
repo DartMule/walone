@@ -1563,6 +1563,7 @@ class MusicPlayerBar extends StatelessWidget {
   void _openPlayer(BuildContext context, {bool queue = false}) =>
       NowPlaying.open(
         context,
+        desktop: true,
         queue: queue,
         menu: (track) => BlocBuilder<MusicCubit, MusicState>(
           buildWhen: _musicContentChanged,

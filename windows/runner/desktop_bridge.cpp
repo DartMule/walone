@@ -211,12 +211,15 @@ DesktopBridge::DesktopBridge(HWND window, flutter::BinaryMessenger* messenger,
           if (*id == waveform_id_) waveform_.reset();
         } else {
           const auto batch = waveform_ && *id == waveform_id_
-              ? waveform_->Read() : MusicWaveformReader::Batch{{}, true, false};
+              ? waveform_->Read() : MusicWaveformReader::Batch{{}, {}, true, false};
           result->Success(flutter::EncodableValue(flutter::EncodableMap{
               // C++ codec пишет пустой типизированный список без выравнивания для Dart.
               {flutter::EncodableValue("levels"), batch.levels.empty()
                   ? flutter::EncodableValue(flutter::EncodableList{})
                   : flutter::EncodableValue(batch.levels)},
+              {flutter::EncodableValue("bands"), batch.bands.empty()
+                  ? flutter::EncodableValue(flutter::EncodableList{})
+                  : flutter::EncodableValue(batch.bands)},
               {flutter::EncodableValue("done"), flutter::EncodableValue(batch.done)},
               {flutter::EncodableValue("failed"), flutter::EncodableValue(batch.failed)}}));
           return;

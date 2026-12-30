@@ -11,6 +11,7 @@ import '../../../core/audio.dart';
 import '../../../core/storage.dart';
 import '../data/music_process.dart';
 import '../data/music_repository.dart';
+import '../data/music_bands.dart';
 import '../data/music_waveform.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
@@ -138,18 +139,26 @@ class MusicCubit extends Cubit<MusicState> {
     }
   }
 
+  double get _visualizationPosition =>
+      state.position +
+      (_visualizationClock.elapsedMicroseconds / 1000000).clamp(0, 0.25);
+
+  bool get _reactToAudio => state.playing && outputVolume > 0;
+
+  MusicBands get coverBands => _reactToAudio
+      ? _waveform?.bandsAt(_visualizationPosition) ?? silentBands
+      : silentBands;
+
+  double get coverPulse {
+    if (!_reactToAudio) return 0;
+    return _waveform?.pulse(_visualizationPosition) ?? 0;
+  }
+
   void _updateVisualization() {
     final waveform = _waveform;
     _visualization.value = waveform == null || waveform.levels.isEmpty
         ? null
-        : waveform.bars(
-            state.position +
-                (_visualizationClock.elapsedMicroseconds / 1000000).clamp(
-                  0,
-                  0.25,
-                ),
-            state.library.volume * _master,
-          );
+        : waveform.bars(_visualizationPosition, state.library.volume * _master);
   }
 
   /// Включён режим «Только скачанное».

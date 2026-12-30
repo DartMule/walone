@@ -12,6 +12,7 @@ class MusicWaveformReader {
  public:
   struct Batch {
     std::vector<double> levels;
+    std::vector<double> bands;
     bool done = false;
     bool failed = false;
   };

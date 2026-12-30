@@ -17,7 +17,12 @@ void main() {
       'readWaveform',
       'missing-waveform',
     );
-    expect(batch, {'levels': isEmpty, 'done': true, 'failed': false});
+    expect(batch, {
+      'levels': isEmpty,
+      'bands': isEmpty,
+      'done': true,
+      'failed': false,
+    });
   }, skip: !Platform.isWindows);
 
   testWidgets(
@@ -86,6 +91,7 @@ void main() {
       expect(waveform.levels[0], closeTo(0, 0.001));
       expect(waveform.levels[1], closeTo(0.5, 0.001));
       expect(waveform.levels[2], closeTo(0, 0.001));
+      expect(waveform.bandsAt(.02).bass, greaterThan(.5));
       expect(waveform.bars(0.02, 0), everyElement(0));
       waveform.cancel();
       expect(waveform.levels, isEmpty);
