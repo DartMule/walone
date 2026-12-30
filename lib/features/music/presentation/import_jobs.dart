@@ -49,7 +49,7 @@ extension ImportJobs on ImportCubit {
         } on ImportRateLimited {
           rethrow;
         } catch (_) {
-          failed++;
+          if (music.repository.library.isSavedPlaylist(job.target)) failed++;
         } finally {
           if (!music.repository.library.isSavedPlaylist(job.target)) {
             queue.subscriptions.remove(job);

@@ -19,6 +19,8 @@ import 'media_fakes.dart';
 import 'music_library_test.dart' show PlaylistProcess;
 
 class WaitingPlaylist extends PlaylistProcess {
+  WaitingPlaylist({this.pauseAt = '--flat-playlist'});
+  final String pauseAt;
   final started = Completer<void>();
   final resume = Completer<void>();
 
@@ -30,7 +32,7 @@ class WaitingPlaylist extends PlaylistProcess {
     Duration timeout = const Duration(minutes: 60),
     bool capture = false,
   }) async {
-    if (arguments.contains('--flat-playlist')) {
+    if (arguments.contains(pauseAt)) {
       started.complete();
       await resume.future;
     }
@@ -232,6 +234,8 @@ void main() {
       worker = process;
       await cubit.runQueue(links: parseBatch(playlist), follow: true);
       expect(cubit.state.error, isNull);
+      await cubit.refreshSubscriptions(force: true);
+      expect(cubit.state.status, contains('Не удалось обновить подписки: 1'));
       failed.clear();
       await cubit.refreshSubscriptions(force: true);
       await cubit.refreshSubscriptions(force: true);
@@ -239,6 +243,7 @@ void main() {
         'abcdefghij0',
         'abcdefghij1',
         'abcdefghij2',
+        'abcdefghij1',
         'abcdefghij1',
       ]);
       expect(music.repository.library.playlists.single.trackIDs.length, 3);
@@ -321,6 +326,31 @@ void main() {
         },
       );
     }
+
+    test(
+      'После удаления плейлиста во время загрузки нет сообщения о повторе',
+      () async {
+        worker = PlaylistProcess(failedDownloads: {'abcdefghij1'});
+        await cubit.runQueue(links: parseBatch(playlist), follow: true);
+        final id = cubit.queue.subscriptions.single.target!;
+        final process = WaitingPlaylist(pauseAt: '--load-info-json');
+        worker = process;
+        final refresh = cubit.refreshSubscriptions(force: true);
+        await process.started.future;
+        try {
+          await music.deletePlaylist(id);
+        } finally {
+          process.resume.complete();
+          await refresh;
+        }
+        expect(process.downloadedIDs, ['abcdefghij1']);
+        expect(music.repository.library.playlist(id), isNull);
+        expect(cubit.queue.subscriptions, isEmpty);
+        expect((await store.read())!['subscriptions'], isEmpty);
+        expect(cubit.state.error, isNull);
+        expect(cubit.state.status, isNot(contains('Повторим позже')));
+      },
+    );
 
     test('Остановка при нарезке сохраняет задание', () async {
       worker.cancelAt = 1;
