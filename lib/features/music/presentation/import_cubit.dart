@@ -769,6 +769,22 @@ class ImportCubit extends Cubit<ImportState> {
         }
       }
       final link = MusicLink.parse(provider, text);
+      if (provider == ImportProvider.spotify &&
+          online &&
+          link.url.contains('/playlist/')) {
+        // Список без файлов читается сам: так импорт работает и на телефоне.
+        return _spotify(
+          link,
+          destination,
+          worker,
+          root,
+          '',
+          const [],
+          '',
+          limit,
+          true,
+        );
+      }
       final ffmpeg = await _findTool('ffmpeg');
       var tool = await _findTool('yt-dlp');
       if (toolFinder == null &&

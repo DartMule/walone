@@ -86,6 +86,9 @@ class VkRoute {
   static bool _configuringWindows = false;
   Future<void>? _windowClosed;
   static Future<void> _clearing = Future.value();
+
+  /// Прокси прежнего окна Android снят.
+  static Future<void> get cleared => _clearing;
   int? _androidOwner;
 
   VkRoute() : _lookup = null {

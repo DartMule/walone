@@ -72,6 +72,9 @@ abstract class WebLibrary {
   String get windowsData;
   bool get safariAgent => false;
 
+  /// Отдельные cookies на Android: выход не затрагивает другие сервисы.
+  String? get profile => null;
+
   /// Где на Android работает [script].
   List<String> get origins => const [];
 
@@ -93,6 +96,36 @@ abstract class WebLibrary {
   Future<void> start({bool login = false}) async {
     stop();
     final turn = _turn;
+    _open.add(this);
+    try {
+      await _start(login, turn);
+    } catch (_) {
+      // Вместо этого окна могли уже открыть новое.
+      if (turn == _turn) stop();
+      rethrow;
+    }
+  }
+
+  /// Прокси VK на Android действует на все страницы приложения, поэтому
+  /// VK и другой сервис не открываются одновременно.
+  Future<void> _separateVk() async {
+    if (!Platform.isAndroid) return;
+    if (this is VkLibrary) {
+      if (_open.any((library) => library is! VkLibrary)) {
+        throw ImportTemporaryFailure(
+          'Сейчас обновляется Spotify. Попробуйте ещё раз.',
+        );
+      }
+      return;
+    }
+    for (final library in _open.whereType<VkLibrary>().toList()) {
+      library.stop();
+    }
+    await VkRoute.cleared;
+  }
+
+  Future<void> _start(bool login, int turn) async {
+    await _separateVk();
     if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
@@ -104,7 +137,13 @@ abstract class WebLibrary {
     final tiny = Platform.isMacOS && !login;
     final view = await _openView(
       () async => Platform.isAndroid
-          ? await SiteWindow.open(source, origins: origins, visible: login)
+          ? await SiteWindow.open(
+              source,
+              origins: origins,
+              visible: login,
+              desktop: safariAgent,
+              profile: profile,
+            )
           : await WebviewWindow.create(
               configuration: CreateConfiguration(
                 title: title,
@@ -123,58 +162,49 @@ abstract class WebLibrary {
       throw StateError('Окно $service закрыто');
     }
     _view = view;
-    _open.add(this);
     unawaited(
       view.onClose.then((_) {
         if (identical(_view, view)) stop();
       }),
     );
-    try {
-      await _show(view, login);
-      if (safariAgent && Platform.isMacOS) {
-        // Без подписи Safari сайт отдаёт страницу без плеера.
-        await view.setApplicationNameForUserAgent(
-          ' Version/26.0 Safari/605.1.15',
-        );
-      }
-      if (!Platform.isAndroid) {
-        view.addScriptToExecuteOnDocumentCreated(source);
-      }
-      if (turn != _turn || !identical(_view, view)) throw VkRouteError();
-      view.launch(login ? loginURL : homeURL);
-      final deadline = DateTime.now().add(_loadTimeout);
-      var signedOut = 0;
-      while (login || DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        if (!identical(_view, view)) {
-          throw StateError('Окно $service закрыто до завершения входа');
-        }
-        Object? state;
-        try {
-          state = _decode(
-            await view.evaluateJavaScript(
-              'JSON.stringify(window.$api ? window.$api.state() : null)',
-            ),
-          );
-        } catch (_) {
-          // Перенаправление может заменить документ во время проверки.
-        }
-        if (state == 'ready') {
-          if (login) await _show(view, false);
-          return;
-        }
-        // Кнопка входа может мелькнуть, пока страница восстанавливает сессию.
-        signedOut = state == 'login' ? signedOut + 1 : 0;
-        if (!login && signedOut >= 6) throw LoginRequired(service);
-      }
-      throw ImportTemporaryFailure(
-        '$service не ответил. Проверьте соединение.',
+    await _show(view, login);
+    if (safariAgent && Platform.isMacOS) {
+      // Без подписи Safari сайт отдаёт страницу без плеера.
+      await view.setApplicationNameForUserAgent(
+        ' Version/26.0 Safari/605.1.15',
       );
-    } catch (_) {
-      // Вместо этого окна могли уже открыть новое.
-      if (turn == _turn) stop();
-      rethrow;
     }
+    if (!Platform.isAndroid) {
+      view.addScriptToExecuteOnDocumentCreated(source);
+    }
+    if (turn != _turn || !identical(_view, view)) throw VkRouteError();
+    view.launch(login ? loginURL : homeURL);
+    final deadline = DateTime.now().add(_loadTimeout);
+    var signedOut = 0;
+    while (login || DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!identical(_view, view)) {
+        throw StateError('Окно $service закрыто до завершения входа');
+      }
+      Object? state;
+      try {
+        state = _decode(
+          await view.evaluateJavaScript(
+            'JSON.stringify(window.$api ? window.$api.state() : null)',
+          ),
+        );
+      } catch (_) {
+        // Перенаправление может заменить документ во время проверки.
+      }
+      if (state == 'ready') {
+        if (login) await _show(view, false);
+        return;
+      }
+      // Кнопка входа может мелькнуть, пока страница восстанавливает сессию.
+      signedOut = state == 'login' ? signedOut + 1 : 0;
+      if (!login && signedOut >= 6) throw LoginRequired(service);
+    }
+    throw ImportTemporaryFailure('$service не ответил. Проверьте соединение.');
   }
 
   static Object? _decode(String? raw) {
@@ -248,11 +278,11 @@ abstract class WebLibrary {
       await _desktop.invokeMethod<void>('clearLogins', {
         'spotify': service == 'Spotify',
       });
+    } else if (Platform.isAndroid) {
+      await SiteWindow.clear(profile);
     } else {
       stopAll();
-      await (Platform.isAndroid
-          ? SiteWindow.clearAll()
-          : WebviewWindow.clearAll(userDataFolderWindows: _windowsData));
+      await WebviewWindow.clearAll(userDataFolderWindows: _windowsData);
     }
   }
 
@@ -295,6 +325,10 @@ class SpotifySession extends WebLibrary {
   String get windowsData => 'Spotify-WebView2';
   @override
   bool get safariAgent => true;
+  @override
+  String get profile => 'spotify';
+  @override
+  List<String> get origins => const ['https://open.spotify.com'];
   @override
   bool isPlaylist(String uri) => uri.startsWith('spotify:playlist:');
   @override

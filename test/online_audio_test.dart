@@ -1010,6 +1010,32 @@ void main() {
     await importer.close();
   });
 
+  test('Плейлист Spotify онлайн читается без программ компьютера', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+      toolFinder: (name) async => throw StateError('На телефоне нет $name'),
+      spotifyPlaylistLoader: (_, _, limit, _) async {
+        expect(limit, 0);
+        return [
+          {
+            'song_id': 'song',
+            'name': 'Песня',
+            'artist': 'Автор',
+            'duration': 200,
+            'list_name': 'Список',
+          },
+        ];
+      },
+    );
+    const url = 'https://open.spotify.com/playlist/1234567890123456789012';
+    await importer.remote(ImportProvider.spotify, url, limit: 0, online: true);
+    expect(importer.state.error, isNull);
+    expect(repository.library.tracks.single.online, isTrue);
+    await importer.close();
+  });
+
   test('CSV создаёт плейлисты, повторный импорт не дублирует', () async {
     final csv = File(p.join(root.path, 'Любимые.csv'));
     await csv.writeAsString(
@@ -1378,7 +1404,10 @@ void main() {
     await importer.loadOnline(track, target, worker);
     expect(worker.searches, isEmpty);
     expect(await target.readAsString(), '200.0');
-    expect(worker.render, containsAllInOrder(['-http_proxy', 'http://127.0.0.1:32124', '-i']));
+    expect(
+      worker.render,
+      containsAllInOrder(['-http_proxy', 'http://127.0.0.1:32124', '-i']),
+    );
 
     final reopened = OnlineAudio(repository.online.directory);
     await reopened.loadSettings();

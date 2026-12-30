@@ -24,7 +24,10 @@ import 'features/music/data/online_audio.dart' show OnlineUnavailable;
 import 'features/music/data/shared_audio.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
-import 'features/music/domain/import.dart' show searchTitle;
+import 'features/music/domain/import.dart'
+    show ImportProvider, MusicLink, searchTitle;
+import 'features/music/presentation/import_cubit.dart';
+import 'features/music/presentation/library_sync.dart';
 import 'features/music/presentation/offline_bar.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_dialogs.dart' show TrackEditDialog;
@@ -273,6 +276,14 @@ void _openMenu(BuildContext context) {
                   title: Text(
                     context.text('Источники музыки', 'Music sources'),
                   ),
+                  subtitle: context.read<SpotifySync?>() == null
+                      ? null
+                      : Text(
+                          context.text(
+                            'Вход в Spotify и порядок поиска',
+                            'Spotify sign-in and search order',
+                          ),
+                        ),
                   onTap: go(() => _openSources(context, sources)),
                 ),
               if (access != null) ...[
@@ -648,6 +659,41 @@ class _LibraryState extends State<_Library> {
     ],
   );
 
+  /// Плейлист Spotify по ссылке или CSV из Exportify: треки играют онлайн.
+  Future<void> _importSpotify({required bool csv}) async {
+    final importer = context.read<ImportCubit>();
+    final messenger = ScaffoldMessenger.of(context);
+    // Спрашивать о написании каждого исполнителя на телефоне незачем.
+    Future<String?> artist(String _, List<String> matches) async =>
+        matches.first;
+    if (csv) {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          // Android не всегда знает тип CSV, поэтому подходит любой файл.
+          XTypeGroup(label: 'CSV', mimeTypes: ['*/*']),
+        ],
+      );
+      if (file == null) return;
+      await importer.importTrackList(file.path, chooseArtist: artist);
+    } else {
+      final link = await _askSpotifyLink(context);
+      if (link == null) return;
+      await importer.remote(
+        ImportProvider.spotify,
+        link,
+        limit: 0,
+        online: true,
+        chooseArtist: artist,
+      );
+    }
+    final result = importer.state;
+    if (messenger.mounted) {
+      messenger.showSnackBar(
+        SnackBar(content: Text(result.error ?? result.status)),
+      );
+    }
+  }
+
   Future<void> _add(BuildContext context) async {
     final music = context.read<MusicCubit>();
     if (music.state.importing) return;
@@ -755,6 +801,33 @@ class _LibraryState extends State<_Library> {
                   value: 'files',
                   child: Text(context.text('Добавить файлы', 'Add files')),
                 ),
+                if (context.read<ImportCubit?>() != null) ...[
+                  PopupMenuItem(
+                    value: 'spotify',
+                    child: Text(
+                      context.text(
+                        'Плейлист Spotify по ссылке',
+                        'Spotify playlist by link',
+                      ),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'csv',
+                    child: Text(
+                      context.text(
+                        'Импорт CSV из Spotify',
+                        'Import Spotify CSV',
+                      ),
+                    ),
+                  ),
+                ],
+                if (context.read<SpotifySync?>() != null)
+                  PopupMenuItem(
+                    value: 'account',
+                    child: Text(
+                      context.text('Войти в Spotify', 'Spotify account'),
+                    ),
+                  ),
                 PopupMenuItem(
                   value: 'create',
                   child: Text(
@@ -783,6 +856,10 @@ class _LibraryState extends State<_Library> {
               onSelected: (action) async {
                 if (action == 'files') {
                   await _add(context);
+                } else if (action == 'spotify' || action == 'csv') {
+                  await _importSpotify(csv: action == 'csv');
+                } else if (action == 'account') {
+                  _openSources(context, context.read<MobileSources>());
                 } else if (action == 'exchange') {
                   await showPlaylistExchange(
                     context,
@@ -1265,25 +1342,94 @@ void _openAppearance(BuildContext context) => Navigator.push<void>(
   ),
 );
 
-void _openSources(
-  BuildContext context,
-  MobileSources sources,
-) => Navigator.push<void>(
-  context,
-  MaterialPageRoute(
-    builder: (context) => Scaffold(
-      appBar: AppBar(title: Text(context.text('Источники', 'Audio sources'))),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            OnlineSourcesSettings(mobile: sources, russian: context.russian),
-          ],
+void _openSources(BuildContext context, MobileSources sources) {
+  // Новый экран лежит выше провайдеров профиля.
+  final spotify = context.read<SpotifySync?>();
+  Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: Text(context.text('Источники', 'Audio sources'))),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              if (spotify != null) ...[
+                BlocProvider.value(
+                  value: spotify,
+                  child: LibrarySyncSettings<SpotifySync>(
+                    russian: context.russian,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              OnlineSourcesSettings(mobile: sources, russian: context.russian),
+            ],
+          ),
         ),
       ),
     ),
-  ),
-);
+  );
+}
+
+/// Ссылка на публичный плейлист Spotify; null, если передумали.
+Future<String?> _askSpotifyLink(BuildContext context) {
+  var text = '';
+  String? error;
+  return showDialog<String>(
+    context: context,
+    builder: (_) => StatefulBuilder(
+      builder: (context, update) {
+        void submit() {
+          try {
+            final link = MusicLink.parse(ImportProvider.spotify, text);
+            if (link.url.contains('/playlist/')) {
+              return Navigator.pop(context, link.url);
+            }
+          } on FormatException {
+            // Та же подсказка, что и для трека или альбома.
+          }
+          update(
+            () => error = context.text(
+              'Нужна ссылка на плейлист open.spotify.com',
+              'Paste an open.spotify.com playlist link',
+            ),
+          );
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(context.text('Плейлист Spotify', 'Spotify playlist')),
+          content: TextField(
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            onChanged: (value) => text = value,
+            onSubmitted: (_) => submit(),
+            decoration: InputDecoration(
+              labelText: context.text(
+                'Ссылка на публичный плейлист',
+                'Public playlist link',
+              ),
+              errorText: error,
+              errorMaxLines: 2,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.text('Отмена', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: submit,
+              child: Text(context.text('Импортировать', 'Import')),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
 
 class _Player extends StatelessWidget {
   const _Player({required this.onOpen, this.docked = false});

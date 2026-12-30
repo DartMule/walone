@@ -13,11 +13,14 @@ class SiteWindow implements Webview {
   static final _open = <int, SiteWindow>{};
   static const _channel = MethodChannel('dev.soyjanks.walone/site');
 
-  /// [script] запускается на [origins] раньше самой страницы.
+  /// [script] запускается на [origins] раньше самой страницы. [desktop] просит
+  /// у сайта версию для компьютера, [profile] даёт странице свои cookies.
   static Future<SiteWindow> open(
     String script, {
     required List<String> origins,
     required bool visible,
+    bool desktop = false,
+    String? profile,
   }) async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'closed') _open.remove(call.arguments)?._finish();
@@ -27,6 +30,8 @@ class SiteWindow implements Webview {
         'script': script,
         'origins': origins,
         'visible': visible,
+        'desktop': desktop,
+        'profile': profile,
       });
       return _open[id!] = SiteWindow._(id);
     } on PlatformException {
@@ -36,7 +41,9 @@ class SiteWindow implements Webview {
     }
   }
 
-  static Future<void> clearAll() => _channel.invokeMethod<void>('clear');
+  /// Закрывает страницы профиля и удаляет их вход.
+  static Future<void> clear(String? profile) =>
+      _channel.invokeMethod<void>('clear', {'profile': profile});
 
   void _finish() {
     if (!_closed.isCompleted) _closed.complete();

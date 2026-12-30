@@ -113,6 +113,8 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
       final session = _session = PlaybackSession(active, keyboard: keyboard);
       if (widget.mobile) {
         final repository = session.music.repository;
+        // Раньше источников: звук на телефоне загружают они, а не импорт.
+        _import = ImportCubit(session.music, VkSession(directory));
         final sources = _sources = MobileSources(
           repository.online,
           // Вход общий для всех профилей, как и cookies страницы.
@@ -131,6 +133,14 @@ class _WorkspaceHostState extends State<WorkspaceHost> {
         if (!mounted || _closing != null) return;
         controls.attach(session);
         _controls = controls;
+        if (Platform.isAndroid) {
+          final spotify = _spotify = SpotifySync(
+            _import!,
+            SpotifySession(directory),
+            JsonStore(File(p.join(active.path, 'spotify.json'))),
+          );
+          await spotify.initialize();
+        }
       } else {
         final importer = _import = ImportCubit(
           session.music,
