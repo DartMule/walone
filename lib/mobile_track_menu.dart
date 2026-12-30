@@ -105,6 +105,18 @@ class _TrackMenu extends StatelessWidget {
               ],
             ),
             const SizedBox(height: 16),
+            // Скачанный или заменённый трек получает другой ID: действия
+            // открытого листа уже ни к чему бы не относились.
+            BlocListener<MusicCubit, MusicState>(
+              bloc: music,
+              listenWhen: (before, now) =>
+                  before.library.track(track.id) != null &&
+                  now.library.track(track.id) == null,
+              listener: (context, _) {
+                if (ModalRoute.of(context)!.isCurrent) Navigator.pop(context);
+              },
+              child: const SizedBox.shrink(),
+            ),
             BlocSelector<MusicCubit, MusicState, MusicLibrary>(
               bloc: music,
               selector: (state) => state.library,

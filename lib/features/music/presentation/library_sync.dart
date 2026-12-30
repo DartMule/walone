@@ -9,6 +9,7 @@ import '../../../core/widgets.dart';
 import '../data/web_library.dart';
 import '../domain/music.dart';
 import 'import_cubit.dart';
+import 'import_messages.dart';
 import 'playlist_shelf.dart';
 
 /// Плейлист сервиса и то, что о нём уже известно Walone.
@@ -161,6 +162,7 @@ abstract class LibrarySync extends Cubit<LibrarySyncState> {
   void _syncIfDue() {
     final checked = state.checked;
     if (state.connected &&
+        !importer.music.repository.online.offline.value &&
         (checked == null || DateTime.now().difference(checked) >= interval)) {
       unawaited(sync());
     }
@@ -669,20 +671,29 @@ class VkSync extends LibrarySync {
 }
 
 class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
-  const LibrarySyncSettings({super.key});
+  const LibrarySyncSettings({super.key, this.russian = true});
+  final bool russian;
+
+  String _t(String ru, String en) => russian ? ru : en;
 
   Future<void> _removeAll(BuildContext context, T sync) async {
     final service = sync.session.service;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (_) => ConfirmDialog(
-        title: 'Удалить треки $service?',
-        message:
-            'Из медиатеки уйдёт ${trackCount(sync.tracks.length)}, '
-            'плейлистов: ${sync.playlists.length}. '
-            'Скачанные файлы и песни из других источников останутся. '
-            'Вход сохранится, галочки у плейлистов снимутся. В самом $service '
-            'ничего не изменится. Чтобы вернуть треки, отметьте плейлист снова.',
+        russian: russian,
+        title: _t('Удалить треки $service?', 'Delete $service tracks?'),
+        message: _t(
+          'Из медиатеки уйдёт ${trackCount(sync.tracks.length)}, '
+              'плейлистов: ${sync.playlists.length}. '
+              'Скачанные файлы и песни из других источников останутся. '
+              'Вход сохранится, галочки у плейлистов снимутся. В самом $service '
+              'ничего не изменится. Чтобы вернуть треки, отметьте плейлист снова.',
+          'Tracks to remove: ${sync.tracks.length}, playlists: ${sync.playlists.length}. '
+              'Downloaded files and songs from other sources stay. '
+              'You stay signed in and playlists are unchecked. Nothing changes '
+              'in $service. To bring tracks back, check the playlist again.',
+        ),
       ),
     );
     if (confirmed == true) await sync.removeAll();
@@ -706,8 +717,14 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
             const SizedBox(height: 8),
             Text(
               state.connected
-                  ? 'Новые треки из отмеченных плейлистов добавляются сами. Удалённое в $service остаётся в Walone.${time == null ? '' : ' Обновлено $time.'}'
-                  : 'Войдите, и «${sync.session.likedName}» и плейлисты будут появляться в Walone сами. В $service ничего не меняется. Это неофициальный способ: он может перестать работать, если $service изменит сайт.',
+                  ? _t(
+                      'Новые треки из отмеченных плейлистов добавляются сами. Удалённое в $service остаётся в Walone.${time == null ? '' : ' Обновлено $time.'}',
+                      'New tracks from selected playlists are added automatically. Tracks removed in $service stay in Walone.${time == null ? '' : ' Updated $time.'}',
+                    )
+                  : _t(
+                      'Войдите, и «${sync.session.likedName}» и плейлисты будут появляться в Walone сами. В $service ничего не меняется. Это неофициальный способ: он может перестать работать, если $service изменит сайт.',
+                      'Sign in, and your liked songs and playlists will appear in Walone. Nothing changes in $service. This is unofficial and may stop working if $service changes its site.',
+                    ),
             ),
             if (state.connected && state.lists.isNotEmpty) ...[
               const SizedBox(height: 8),
@@ -726,7 +743,9 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
                             contentPadding: EdgeInsets.zero,
                             controlAffinity: ListTileControlAffinity.leading,
                             title: Text(
-                              list.name,
+                              list.uri == sync.session.likedURI
+                                  ? _t(list.name, 'Liked songs')
+                                  : list.name,
                               maxLines: 1,
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -748,27 +767,31 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
                   if (!state.removing)
                     TextButton(
                       onPressed: sync.cancel,
-                      child: const Text('Отменить'),
+                      child: Text(_t('Отменить', 'Cancel')),
                     ),
                 ] else if (state.connected) ...[
                   TextButton(
                     onPressed: sync.sync,
-                    child: const Text('Обновить'),
+                    child: Text(_t('Обновить', 'Update')),
                   ),
                   TextButton(
                     onPressed: sync.disconnect,
-                    child: const Text('Выйти'),
+                    child: Text(_t('Выйти', 'Sign out')),
                   ),
                 ] else
                   TextButton(
                     onPressed: sync.connect,
-                    child: Text('Войти в $service…'),
+                    child: Text(
+                      _t('Войти в $service…', 'Sign in to $service…'),
+                    ),
                   ),
                 if (!state.busy &&
                     (sync.tracks.isNotEmpty || sync.playlists.isNotEmpty))
                   TextButton(
                     onPressed: () => _removeAll(context, sync),
-                    child: Text('Удалить треки $service…'),
+                    child: Text(
+                      _t('Удалить треки $service…', 'Delete $service tracks…'),
+                    ),
                   ),
               ],
             ),
@@ -776,13 +799,16 @@ class LibrarySyncSettings<T extends LibrarySync> extends StatelessWidget {
             if (state.status.isNotEmpty)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
-                child: Text(state.status, style: theme.textTheme.bodySmall),
+                child: Text(
+                  importMessage(state.status, russian: russian),
+                  style: theme.textTheme.bodySmall,
+                ),
               ),
             if (state.error != null)
               Padding(
                 padding: const EdgeInsets.only(top: 8),
                 child: SelectableText(
-                  state.error!,
+                  importMessage(state.error!, russian: russian),
                   style: TextStyle(color: theme.colorScheme.error),
                 ),
               ),

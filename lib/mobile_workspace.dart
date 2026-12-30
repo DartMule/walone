@@ -25,7 +25,11 @@ import 'features/music/data/shared_audio.dart';
 import 'features/music/data/public_media.dart';
 import 'features/music/domain/music.dart';
 import 'features/profile/presentation/profile_page.dart';
-import 'features/music/domain/import.dart' show searchTitle;
+import 'features/music/domain/import.dart'
+    show ImportProvider, MusicLink, searchTitle;
+import 'features/music/presentation/import_messages.dart';
+import 'features/music/presentation/import_cubit.dart';
+import 'features/music/presentation/library_sync.dart';
 import 'features/music/presentation/offline_bar.dart';
 import 'features/music/presentation/music_cubit.dart';
 import 'features/music/presentation/music_dialogs.dart' show TrackEditDialog;
@@ -131,7 +135,11 @@ class _MobileWorkspaceState extends State<MobileWorkspace> {
                         russian: context.russian,
                         header: _Header(title: tabs[0].$3),
                       ),
-                      1 => _Library(key: _library),
+                      1 => _Library(
+                        key: _library,
+                        // Внутри Scaffold клавиатуры уже не видно.
+                        typing: MediaQuery.viewInsetsOf(context).bottom > 0,
+                      ),
                       2 => const _Sounds(),
                       _ => const _Stats(),
                     },
@@ -454,7 +462,10 @@ Future<void> _chooseFavorites(BuildContext context) async {
 }
 
 class _Library extends StatefulWidget {
-  const _Library({super.key});
+  const _Library({super.key, this.typing = false});
+
+  /// Открыта клавиатура: места хватает только поиску и списку.
+  final bool typing;
   @override
   State<_Library> createState() => _LibraryState();
 }
@@ -735,6 +746,63 @@ class _LibraryState extends State<_Library> {
     }
   }
 
+  /// Плейлист Spotify по ссылке или CSV из Exportify: треки играют онлайн.
+  Future<void> _importSpotify({required bool csv}) async {
+    final importer = context.read<ImportCubit>();
+    final messenger = ScaffoldMessenger.of(context);
+    void say(String text) {
+      if (!messenger.mounted) return;
+      messenger
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text(text)));
+    }
+
+    // Пока выбирали файл или вводили ссылку, мог начаться другой импорт.
+    final wait = context.text(
+      'Дождитесь окончания импорта',
+      'Wait for the current import to finish',
+    );
+    final started = context.text(
+      'Импортируем… Звук трека ищется при запуске: название и исполнители уходят в SoundCloud, YouTube и VK, если вы вошли.',
+      'Importing… Audio is found on play: title and artists are sent to SoundCloud, YouTube, and VK if signed in.',
+    );
+    final russian = context.russian;
+    bool busy() => importer.state.busy || importer.music.state.importing;
+    // Спрашивать о написании каждого исполнителя на телефоне незачем.
+    Future<String?> artist(String _, List<String> matches) async =>
+        matches.first;
+    if (csv) {
+      final file = await openFile(
+        acceptedTypeGroups: const [
+          // Android не всегда знает тип CSV, поэтому подходит любой файл.
+          XTypeGroup(
+            label: 'CSV',
+            mimeTypes: ['*/*'],
+            uniformTypeIdentifiers: ['public.data'],
+          ),
+        ],
+      );
+      if (file == null) return;
+      if (busy()) return say(wait);
+      say(started);
+      await importer.importTrackList(file.path, chooseArtist: artist);
+    } else {
+      final link = await _askSpotifyLink(context);
+      if (link == null) return;
+      if (busy()) return say(wait);
+      say(started);
+      await importer.remote(
+        ImportProvider.spotify,
+        link,
+        limit: 0,
+        online: true,
+        chooseArtist: artist,
+      );
+    }
+    final result = importer.state;
+    say(importMessage(result.error ?? result.status, russian: russian));
+  }
+
   Future<void> _add(BuildContext context) async {
     final music = context.read<MusicCubit>();
     if (music.state.importing) return;
@@ -849,6 +917,33 @@ class _LibraryState extends State<_Library> {
                       context.text('Ссылка на аудиофайл', 'Audio file link'),
                     ),
                   ),
+                if (context.read<ImportCubit?>() != null) ...[
+                  PopupMenuItem(
+                    value: 'spotify',
+                    child: Text(
+                      context.text(
+                        'Плейлист Spotify по ссылке',
+                        'Spotify playlist by link',
+                      ),
+                    ),
+                  ),
+                  PopupMenuItem(
+                    value: 'csv',
+                    child: Text(
+                      context.text(
+                        'Импорт CSV из Spotify',
+                        'Import Spotify CSV',
+                      ),
+                    ),
+                  ),
+                ],
+                if (context.read<SpotifySync?>() != null)
+                  PopupMenuItem(
+                    value: 'account',
+                    child: Text(
+                      context.text('Войти в Spotify', 'Spotify account'),
+                    ),
+                  ),
                 PopupMenuItem(
                   value: 'create',
                   child: Text(
@@ -879,6 +974,10 @@ class _LibraryState extends State<_Library> {
                   await _add(context);
                 } else if (action == 'audioLink') {
                   await _addLink(context);
+                } else if (action == 'spotify' || action == 'csv') {
+                  await _importSpotify(csv: action == 'csv');
+                } else if (action == 'account') {
+                  _openSources(context, context.read<MobileSources>());
                 } else if (action == 'exchange') {
                   await showPlaylistExchange(
                     context,
@@ -1002,6 +1101,7 @@ class _LibraryState extends State<_Library> {
             _found == null &&
             kind == 0 &&
             query.isEmpty &&
+            !widget.typing &&
             !offline &&
             tracks.isNotEmpty)
           Padding(
@@ -1259,7 +1359,10 @@ class _LibraryState extends State<_Library> {
     );
     // Телефон боком: закреплённая шапка не оставила бы места списку. Смотрим
     // на экран, а не на остаток над клавиатурой: переезд поля сбил бы ввод.
-    final low = MediaQuery.sizeOf(context).height < 500;
+    // Крупный шрифт растягивает шапку так же.
+    final low =
+        MediaQuery.sizeOf(context).height <
+        MediaQuery.textScalerOf(context).scale(14) / 14 * 500;
     final head = low ? SliverToBoxAdapter(child: header) : null;
     final page = Column(
       children: [
@@ -1373,25 +1476,94 @@ void _openAppearance(BuildContext context) => Navigator.push<void>(
   ),
 );
 
-void _openSources(
-  BuildContext context,
-  MobileSources sources,
-) => Navigator.push<void>(
-  context,
-  MaterialPageRoute(
-    builder: (context) => Scaffold(
-      appBar: AppBar(title: Text(context.text('Источники', 'Audio sources'))),
-      body: SafeArea(
-        child: ListView(
-          padding: const EdgeInsets.all(12),
-          children: [
-            OnlineSourcesSettings(mobile: sources, russian: context.russian),
-          ],
+void _openSources(BuildContext context, MobileSources sources) {
+  // Новый экран лежит выше провайдеров профиля.
+  final spotify = context.read<SpotifySync?>();
+  Navigator.push<void>(
+    context,
+    MaterialPageRoute(
+      builder: (context) => Scaffold(
+        appBar: AppBar(title: Text(context.text('Источники', 'Audio sources'))),
+        body: SafeArea(
+          child: ListView(
+            padding: const EdgeInsets.all(12),
+            children: [
+              if (spotify != null) ...[
+                BlocProvider.value(
+                  value: spotify,
+                  child: LibrarySyncSettings<SpotifySync>(
+                    russian: context.russian,
+                  ),
+                ),
+                const SizedBox(height: 12),
+              ],
+              OnlineSourcesSettings(mobile: sources, russian: context.russian),
+            ],
+          ),
         ),
       ),
     ),
-  ),
-);
+  );
+}
+
+/// Ссылка на публичный плейлист Spotify; null, если передумали.
+Future<String?> _askSpotifyLink(BuildContext context) {
+  var text = '';
+  String? error;
+  return showDialog<String>(
+    context: context,
+    builder: (_) => StatefulBuilder(
+      builder: (context, update) {
+        void submit() {
+          try {
+            final link = MusicLink.parse(ImportProvider.spotify, text);
+            if (link.url.contains('/playlist/')) {
+              return Navigator.pop(context, link.url);
+            }
+          } on FormatException {
+            // Та же подсказка, что и для трека или альбома.
+          }
+          update(
+            () => error = context.text(
+              'Нужна ссылка на плейлист open.spotify.com',
+              'Paste an open.spotify.com playlist link',
+            ),
+          );
+        }
+
+        return AlertDialog(
+          scrollable: true,
+          title: Text(context.text('Плейлист Spotify', 'Spotify playlist')),
+          content: TextField(
+            autofocus: true,
+            keyboardType: TextInputType.url,
+            autocorrect: false,
+            onChanged: (value) => text = value,
+            onSubmitted: (_) => submit(),
+            decoration: InputDecoration(
+              labelText: context.text(
+                'Ссылка на публичный плейлист',
+                'Public playlist link',
+              ),
+              errorText: error,
+              errorMaxLines: 2,
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context),
+              child: Text(context.text('Отмена', 'Cancel')),
+            ),
+            FilledButton(
+              onPressed: submit,
+              child: Text(context.text('Импортировать', 'Import')),
+            ),
+          ],
+        );
+      },
+    ),
+  );
+}
 
 class _Player extends StatelessWidget {
   const _Player({required this.onOpen, this.docked = false});

@@ -1431,10 +1431,19 @@ class TrackMenuButton extends StatefulWidget {
         }
       case 'select':
         onSelect?.call(true);
-      case 'up':
-        await cubit.reorder(playlist.id, index, index - 1);
-      case 'down':
-        await cubit.reorder(playlist.id, index, index + 2);
+      case 'up' || 'down':
+        // Пока меню было открыто, порядок мог измениться.
+        final from =
+            cubit.repository.library
+                .playlist(playlist.id)
+                ?.trackIDs
+                .indexOf(track.id) ??
+            -1;
+        await cubit.reorder(
+          playlist.id,
+          from,
+          action == 'up' ? from - 1 : from + 2,
+        );
       case 'remove':
         final confirmed = await showDialog<bool>(
           context: context,
@@ -1682,10 +1691,9 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         );
       }
-      final scheme = Theme.of(context).colorScheme;
-      final name = Row(
+      Widget name(double size) => Row(
         children: [
-          _openCover(context, track, 52),
+          _openCover(context, track, size),
           const SizedBox(width: 12),
           Expanded(
             child: InkWell(
@@ -1700,17 +1708,16 @@ class MusicPlayerBar extends StatelessWidget {
       final like = track == null || MusicWave.playing(library)
           ? null
           : LikeButton(library: library, track: track);
-      Widget end({required bool volume, required bool queue}) => Row(
+      Widget end({required bool volume}) => Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (queue)
-            IconButton(
-              tooltip: 'Очередь',
-              onPressed: track == null
-                  ? null
-                  : () => _openPlayer(context, queue: true),
-              icon: const Icon(Icons.queue_music_rounded),
-            ),
+          IconButton(
+            tooltip: 'Очередь',
+            onPressed: track == null
+                ? null
+                : () => _openPlayer(context, queue: true),
+            icon: const Icon(Icons.queue_music_rounded),
+          ),
           ?trailing,
           const SleepTimerButton(russian: true),
           if (volume) ...[
@@ -1730,87 +1737,78 @@ class MusicPlayerBar extends StatelessWidget {
           ],
         ],
       );
-      return Material(
-        color: scheme.surface,
-        shape: Border(
-          top: BorderSide(color: scheme.outlineVariant, width: 0.5),
-        ),
-        child: LayoutBuilder(
-          builder: (context, box) {
-            if (box.maxWidth >= 960) {
-              return Padding(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 16,
-                  vertical: 12,
-                ),
-                child: Row(
-                  children: [
-                    SizedBox(
-                      width: box.maxWidth >= 1200 ? 250 : 200,
-                      child: name,
-                    ),
-                    ?like,
-                    const SizedBox(width: 16),
-                    controls,
-                    const SizedBox(width: 16),
-                    Expanded(child: _MusicSeek(track: track)),
-                    const SizedBox(width: 16),
-                    end(volume: box.maxWidth >= 1100, queue: true),
-                  ],
-                ),
-              );
-            }
-            // Узкое окно: перемотка тонкой линией над единственной строкой.
-            final roomy = box.maxWidth >= 640;
-            return Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.stretch,
-              children: [
-                SizedBox(
-                  height: 16,
-                  child: _MusicPosition(
-                    builder: (context, position) => GainSlider(
-                      value: track == null ? 0 : position,
-                      max: track?.duration ?? 1,
-                      label: 'Позиция',
-                      live: false,
-                      compact: true,
-                      showValue: false,
-                      onChanged: track == null || track.duration <= 0
-                          ? null
-                          : cubit.seek,
-                    ),
+      return LayoutBuilder(
+        builder: (context, box) {
+          // На узкой панели отдаём перемотке всю вторую строку.
+          if (box.maxWidth < 680) {
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Row(
+                    children: [
+                      Expanded(child: name(44)),
+                      if (box.maxWidth >= 640) ?like,
+                      const SizedBox(width: 8),
+                      _MusicControls(state: state, brief: box.maxWidth < 560),
+                      const SizedBox(width: 8),
+                      ConstrainedBox(
+                        constraints: BoxConstraints(
+                          maxWidth: box.maxWidth * 0.28,
+                        ),
+                        child: FittedBox(
+                          fit: BoxFit.scaleDown,
+                          child: end(volume: false),
+                        ),
+                      ),
+                    ],
                   ),
-                ),
-                Padding(
-                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  const SizedBox(height: 4),
+                  _MusicSeek(track: track),
+                ],
+              ),
+            );
+          }
+          final volume = box.maxWidth >= 1060;
+          return Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  flex: 34,
                   child: Row(
                     children: [
-                      Expanded(child: name),
-                      if (roomy) ...[
-                        _MusicPosition(
-                          builder: (context, position) =>
-                              TrackTime(track == null ? 0 : position),
-                        ),
-                        const Text(' / '),
-                        TrackTime(track?.duration ?? 0),
-                        const SizedBox(width: 8),
-                        ?like,
-                      ],
-                      const SizedBox(width: 8),
-                      if (roomy)
-                        controls
-                      else
-                        _MusicControls(state: state, brief: true),
-                      const SizedBox(width: 8),
-                      end(volume: false, queue: roomy),
+                      Expanded(child: name(64)),
+                      ?like,
                     ],
                   ),
                 ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 40,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      FittedBox(fit: BoxFit.scaleDown, child: controls),
+                      const SizedBox(height: 4),
+                      _MusicSeek(track: track),
+                    ],
+                  ),
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  flex: 26,
+                  child: FittedBox(
+                    alignment: Alignment.centerRight,
+                    fit: BoxFit.scaleDown,
+                    child: end(volume: volume),
+                  ),
+                ),
               ],
-            );
-          },
-        ),
+            ),
+          );
+        },
       );
     },
   );

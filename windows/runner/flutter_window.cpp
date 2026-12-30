@@ -11,6 +11,36 @@
 #pragma comment(lib, "wlanapi.lib")
 
 namespace {
+constexpr wchar_t kWindowKey[] = L"Software\\Soyjanks\\Walone";
+constexpr wchar_t kWindowValue[] = L"MainWindowRect";
+
+void SaveWindowFrame(HWND hwnd) {
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  if (!GetWindowPlacement(hwnd, &placement)) return;
+  const RECT& rect = placement.rcNormalPosition;
+  RegSetKeyValueW(HKEY_CURRENT_USER, kWindowKey, kWindowValue, REG_BINARY,
+                  &rect, sizeof(rect));
+}
+
+void RestoreWindowFrame(HWND hwnd) {
+  RECT rect{};
+  DWORD bytes = sizeof(rect);
+  if (RegGetValueW(HKEY_CURRENT_USER, kWindowKey, kWindowValue, RRF_RT_REG_BINARY,
+                   nullptr, &rect, &bytes) != ERROR_SUCCESS ||
+      bytes != sizeof(rect) || IsRectEmpty(&rect)) {
+    return;
+  }
+
+  // SetWindowPlacement учитывает рабочую область и отключённые мониторы.
+  // Окно показываем только после первого кадра, кроме автозапуска в трей.
+  WINDOWPLACEMENT placement{};
+  placement.length = sizeof(placement);
+  placement.showCmd = SW_HIDE;
+  placement.rcNormalPosition = rect;
+  SetWindowPlacement(hwnd, &placement);
+}
+
 std::optional<std::string> CurrentWifi() {
   HANDLE client = nullptr;
   DWORD version = 0;
@@ -57,6 +87,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
 
+  RestoreWindowFrame(GetHandle());
   RECT frame = GetClientArea();
 
   // The size here must match the window dimensions to avoid unnecessary surface
@@ -146,6 +177,10 @@ LRESULT
 FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
                               WPARAM const wparam,
                               LPARAM const lparam) noexcept {
+  if (message == WM_EXITSIZEMOVE || message == WM_QUERYENDSESSION ||
+      message == WM_DESTROY) {
+    SaveWindowFrame(hwnd);
+  }
   if (message == WM_CLOSE && desktop_bridge_) {
     if (!closing_) desktop_bridge_->Hide();
     return 0;

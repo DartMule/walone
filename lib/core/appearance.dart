@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -6,6 +7,8 @@ import 'package:g1455/g1455.dart';
 
 import 'storage.dart';
 import 'design_system.dart';
+
+enum TrayLayout { queue, mixer, compact }
 
 class WaloneGlassHost extends StatefulWidget {
   const WaloneGlassHost({
@@ -45,6 +48,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
   bool _liveBackdropNeeded = true;
   bool _capturePolicyScheduled = false;
   bool compactPlayer = true;
+  TrayLayout trayLayout = TrayLayout.queue;
   ThemeMode themeMode = ThemeMode.system;
   Color _manualAccentColor = WaloneDesign.defaultAccent;
   Color? _systemAccentColor;
@@ -114,6 +118,10 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
                     manual > 1))) {
           throw const FormatException('Некорректные настройки интерфейса');
         }
+        trayLayout = TrayLayout.values.firstWhere(
+          (layout) => layout.name == saved['trayLayout'],
+          orElse: () => TrayLayout.queue,
+        );
         compactPlayer = (compact as bool?) ?? true;
         useSystemAccentColor = (systemAccent as bool?) ?? false;
         _manualAccentColor = accent == null
@@ -136,6 +144,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
       setState(() => ready = true);
       widget.onThemeModeChanged?.call(themeMode);
       widget.onAccentColorChanged?.call(accentColor);
+      _syncTray();
     }
   }
 
@@ -185,6 +194,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
     });
     if (ready && accentColor != previousAccent) {
       widget.onAccentColorChanged?.call(accentColor);
+      _syncTray();
     }
   }
 
@@ -234,10 +244,31 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
     _scheduleSave();
   }
 
+  Future<void> _syncTray() async {
+    if (widget.flat || !Platform.isMacOS) return;
+    try {
+      await _channel.invokeMethod<void>('trayAppearance', {
+        'layout': trayLayout.name,
+        'theme': themeMode.name,
+        'accent': accentColor.toARGB32(),
+      });
+    } on MissingPluginException {
+      // Старый нативный клиент оставляет системное меню.
+    }
+  }
+
+  void setTrayLayout(TrayLayout value) {
+    if (!ready || trayLayout == value) return;
+    setState(() => trayLayout = value);
+    _syncTray();
+    _scheduleSave();
+  }
+
   void setThemeMode(ThemeMode value) {
     if (!ready || themeMode == value) return;
     setState(() => themeMode = value);
     widget.onThemeModeChanged?.call(value);
+    _syncTray();
     _scheduleSave();
   }
 
@@ -250,6 +281,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
     if (!ready || useSystemAccentColor == value) return;
     setState(() => useSystemAccentColor = value);
     widget.onAccentColorChanged?.call(accentColor);
+    _syncTray();
     _scheduleSave();
   }
 
@@ -258,6 +290,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
     if (!ready || useSystemAccentColor || _manualAccentColor == opaque) return;
     setState(() => _manualAccentColor = opaque);
     widget.onAccentColorChanged?.call(accentColor);
+    _syncTray();
     _scheduleSave();
   }
 
@@ -281,6 +314,7 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
     final saved = {
       'followSystem': _followSystem,
       'compactPlayer': compactPlayer,
+      if (Platform.isMacOS) 'trayLayout': trayLayout.name,
       'transparency': _manualTransparency,
       'themeMode': themeMode.name,
       'accentColor': _manualAccentColor.toARGB32(),

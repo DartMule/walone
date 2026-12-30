@@ -129,6 +129,19 @@ void main() {
     gate.complete();
   });
 
+  test('Смена трека в фоне не отдаёт сервис и аудиофокус', () async {
+    final music = session.music;
+    final first = music.state.library.trackID;
+    final seen = <bool>[];
+    final watch = controls.playbackState.listen((s) => seen.add(s.playing));
+    await music.next();
+    await pumpEventQueue();
+    expect(music.state.library.trackID, isNot(first));
+    expect(music.state.playing, isTrue);
+    expect(seen, everyElement(isTrue));
+    await watch.cancel();
+  });
+
   test('После прерывания клавиша возвращает музыку, но не фон', () async {
     final keys = MobileAudioHandler(enableWidgets: false, desktop: true)
       ..attach(session);

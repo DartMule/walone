@@ -1014,4 +1014,46 @@ setTimeout(() => {
     expect(sync.tracks, hasLength(2));
     expect(tester.takeException(), isNull);
   });
+
+  testWidgets('В английском интерфейсе сообщения не на русском', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: BlocProvider.value(
+            value: sync,
+            child: const SingleChildScrollView(
+              child: LibrarySyncSettings<SpotifySync>(russian: false),
+            ),
+          ),
+        ),
+      ),
+    );
+    void noRussian() => expect(
+      find.byWidgetPredicate(
+        (w) =>
+            w is Text && RegExp('[А-Яа-я]').hasMatch(w.data ?? '') ||
+            w is SelectableText && RegExp('[А-Яа-я]').hasMatch(w.data ?? ''),
+      ),
+      findsNothing,
+    );
+    await tester.runAsync(sync.connect);
+    await tester.pump();
+    expect(find.text('Tracks added: 2.'), findsOneWidget);
+    noRussian();
+    spotify.failure = StateError(
+      'Spotify решил, что телефон в стране, где он не работает. '
+      'Проверьте, что VPN пропускает через себя Walone, или смените сервер.',
+    );
+    await tester.runAsync(sync.sync);
+    await tester.pump();
+    expect(find.textContaining('VPN covers Walone'), findsOneWidget);
+    noRussian();
+    spotify.failure = StateError('Новая ошибка без перевода');
+    await tester.runAsync(sync.sync);
+    await tester.pump();
+    expect(find.textContaining('Something went wrong'), findsOneWidget);
+    noRussian();
+  });
 }

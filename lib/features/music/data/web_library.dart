@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:desktop_webview_window/desktop_webview_window.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:path/path.dart' as p;
 
@@ -40,6 +41,7 @@ abstract class WebLibrary {
     route.onFailure = () {
       if (turn == _turn) stop();
     };
+    route.waitWhile(() => turn == _turn && _loggingIn);
     try {
       await route.check();
       final window = await route.create(() async => VkWindow(await create()));
@@ -72,6 +74,9 @@ abstract class WebLibrary {
   String get windowsData;
   bool get safariAgent => false;
 
+  /// Отдельные cookies на Android: выход не затрагивает другие сервисы.
+  String? get profile => null;
+
   /// Где на Android работает [script].
   List<String> get origins => const [];
 
@@ -93,10 +98,63 @@ abstract class WebLibrary {
   Future<void> start({bool login = false}) async {
     stop();
     final turn = _turn;
+    _open.add(this);
+    _loggingIn = login;
+    try {
+      await _start(login, turn);
+    } catch (_) {
+      // Вместо этого окна могли уже открыть новое.
+      if (turn == _turn) stop();
+      rethrow;
+    } finally {
+      if (turn == _turn) _loggingIn = false;
+    }
+  }
+
+  bool _loggingIn = false;
+
+  /// Страница сейчас нужна: другой сервис подождёт.
+  bool get busy => _loggingIn;
+
+  /// Прокси VK на Android действует на все страницы приложения, поэтому
+  /// VK и другой сервис не открываются одновременно.
+  Future<void> _separateVk() async {
+    if (!Platform.isAndroid) return;
+    if (this is VkLibrary) {
+      if (_open.any((library) => library is! VkLibrary)) {
+        throw ImportTemporaryFailure(
+          'Сейчас обновляется Spotify. Попробуйте ещё раз.',
+        );
+      }
+      return;
+    }
+    releaseVk(_open.whereType<VkLibrary>().toList());
+    await VkRoute.cleared;
+  }
+
+  /// Занятая страница остаётся открытой и при ручном входе в другой сервис:
+  /// иначе прокси оборвёт загрузку трека.
+  @visibleForTesting
+  static void releaseVk(List<VkLibrary> pages) {
+    if (pages.any((vk) => vk.busy)) {
+      throw ImportTemporaryFailure('Сейчас открыт VK. Попробуйте позже.');
+    }
+    for (final vk in pages) {
+      vk.stop();
+    }
+  }
+
+  Future<void> _start(bool login, int turn) async {
+    await _separateVk();
     if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
       );
+    }
+    if (Platform.isAndroid && login && profile != null) {
+      // Сайт помнит страну и отказ прошлого входа даже после смены VPN.
+      await SiteWindow.clear(profile);
+      if (turn != _turn) throw StateError('Окно $service закрыто');
     }
     final source = await rootBundle.loadString('assets/import/$script');
     // На macOS плагин всегда показывает новое окно. Для фонового обновления
@@ -104,7 +162,13 @@ abstract class WebLibrary {
     final tiny = Platform.isMacOS && !login;
     final view = await _openView(
       () async => Platform.isAndroid
-          ? await SiteWindow.open(source, origins: origins, visible: login)
+          ? await SiteWindow.open(
+              source,
+              origins: origins,
+              visible: login,
+              desktop: safariAgent,
+              profile: profile,
+            )
           : await WebviewWindow.create(
               configuration: CreateConfiguration(
                 title: title,
@@ -123,58 +187,55 @@ abstract class WebLibrary {
       throw StateError('Окно $service закрыто');
     }
     _view = view;
-    _open.add(this);
     unawaited(
       view.onClose.then((_) {
         if (identical(_view, view)) stop();
       }),
     );
-    try {
-      await _show(view, login);
-      if (safariAgent && Platform.isMacOS) {
-        // Без подписи Safari сайт отдаёт страницу без плеера.
-        await view.setApplicationNameForUserAgent(
-          ' Version/26.0 Safari/605.1.15',
-        );
-      }
-      if (!Platform.isAndroid) {
-        view.addScriptToExecuteOnDocumentCreated(source);
-      }
-      if (turn != _turn || !identical(_view, view)) throw VkRouteError();
-      view.launch(login ? loginURL : homeURL);
-      final deadline = DateTime.now().add(_loadTimeout);
-      var signedOut = 0;
-      while (login || DateTime.now().isBefore(deadline)) {
-        await Future<void>.delayed(const Duration(milliseconds: 500));
-        if (!identical(_view, view)) {
-          throw StateError('Окно $service закрыто до завершения входа');
-        }
-        Object? state;
-        try {
-          state = _decode(
-            await view.evaluateJavaScript(
-              'JSON.stringify(window.$api ? window.$api.state() : null)',
-            ),
-          );
-        } catch (_) {
-          // Перенаправление может заменить документ во время проверки.
-        }
-        if (state == 'ready') {
-          if (login) await _show(view, false);
-          return;
-        }
-        // Кнопка входа может мелькнуть, пока страница восстанавливает сессию.
-        signedOut = state == 'login' ? signedOut + 1 : 0;
-        if (!login && signedOut >= 6) throw LoginRequired(service);
-      }
-      throw ImportTemporaryFailure(
-        '$service не ответил. Проверьте соединение.',
+    await _show(view, login);
+    if (safariAgent && Platform.isMacOS) {
+      // Без подписи Safari сайт отдаёт страницу без плеера.
+      await view.setApplicationNameForUserAgent(
+        ' Version/26.0 Safari/605.1.15',
       );
-    } catch (_) {
-      // Вместо этого окна могли уже открыть новое.
-      if (turn == _turn) stop();
-      rethrow;
     }
+    if (!Platform.isAndroid) {
+      view.addScriptToExecuteOnDocumentCreated(source);
+    }
+    if (turn != _turn || !identical(_view, view)) throw VkRouteError();
+    view.launch(login ? loginURL : homeURL);
+    final deadline = DateTime.now().add(_loadTimeout);
+    var signedOut = 0;
+    while (login || DateTime.now().isBefore(deadline)) {
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      if (!identical(_view, view)) {
+        if (view is SiteWindow && view.blocked) {
+          throw ImportTemporaryFailure(
+            '$service решил, что телефон в стране, где он не работает. '
+            'Проверьте, что VPN пропускает через себя Walone, или смените сервер.',
+          );
+        }
+        throw StateError('Окно $service закрыто до завершения входа');
+      }
+      Object? state;
+      try {
+        state = _decode(
+          await view.evaluateJavaScript(
+            'JSON.stringify(window.$api ? window.$api.state() : null)',
+          ),
+        );
+      } catch (_) {
+        // Перенаправление может заменить документ во время проверки.
+      }
+      if (state == 'ready') {
+        if (login) await _show(view, false);
+        return;
+      }
+      // Кнопка входа может мелькнуть, пока страница восстанавливает сессию.
+      signedOut = state == 'login' ? signedOut + 1 : 0;
+      if (!login && signedOut >= 6) throw LoginRequired(service);
+    }
+    throw ImportTemporaryFailure('$service не ответил. Проверьте соединение.');
   }
 
   static Object? _decode(String? raw) {
@@ -200,13 +261,16 @@ abstract class WebLibrary {
   /// [check] прерывает ожидание, если ответ уже не нужен.
   Future<Object?> read(String expression, {void Function()? check}) async {
     final view = _view;
-    if (view == null) throw StateError('Окно $service закрыто');
+    // Закрытое окно ничего не говорит о самой записи.
+    if (view == null) throw ImportTemporaryFailure('Окно $service закрыто');
     await view.evaluateJavaScript(request(expression));
     final deadline = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       check?.call();
-      if (!identical(_view, view)) throw StateError('Окно $service закрыто');
+      if (!identical(_view, view)) {
+        throw ImportTemporaryFailure('Окно $service закрыто');
+      }
       final result = _decode(await view.evaluateJavaScript(poll));
       if (result is! Map<String, dynamic>) continue;
       if (result['value'] case final value?) return value;
@@ -248,11 +312,11 @@ abstract class WebLibrary {
       await _desktop.invokeMethod<void>('clearLogins', {
         'spotify': service == 'Spotify',
       });
+    } else if (Platform.isAndroid) {
+      await SiteWindow.clear(profile);
     } else {
       stopAll();
-      await (Platform.isAndroid
-          ? SiteWindow.clearAll()
-          : WebviewWindow.clearAll(userDataFolderWindows: _windowsData));
+      await WebviewWindow.clearAll(userDataFolderWindows: _windowsData);
     }
   }
 
@@ -295,6 +359,10 @@ class SpotifySession extends WebLibrary {
   String get windowsData => 'Spotify-WebView2';
   @override
   bool get safariAgent => true;
+  @override
+  String get profile => 'spotify';
+  @override
+  List<String> get origins => const ['https://open.spotify.com'];
   @override
   bool isPlaylist(String uri) => uri.startsWith('spotify:playlist:');
   @override
@@ -439,6 +507,7 @@ class VkLibrary extends WebLibrary {
     final result = _last.then((_) async {
       check?.call();
       if (_shut != shut) return null;
+      _asking = true;
       // Данные записей на странице со временем устаревают.
       if (!isOpen ||
           DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
@@ -456,9 +525,28 @@ class VkLibrary extends WebLibrary {
         rethrow;
       }
     });
-    _last = result.then((_) {}, onError: (_) {});
+    _last = result.then((_) {}, onError: (_) {}).whenComplete(() {
+      _asking = false;
+    });
     return result;
   }
+
+  bool _asking = false;
+  int _loads = 0;
+
+  /// Аудио идёт через прокси этой страницы и после ответа с адресом:
+  /// до конца [action] другой сервис её не закроет.
+  Future<T> hold<T>(Future<T> Function() action) async {
+    _loads++;
+    try {
+      return await action();
+    } finally {
+      _loads--;
+    }
+  }
+
+  @override
+  bool get busy => super.busy || _asking || _loads > 0;
 
   static Uri? _address(Object? url) {
     final uri = url is String ? Uri.tryParse(url) : null;

@@ -11,6 +11,9 @@ import 'track_search.dart';
 
 typedef YoutubeStream = ({Uri url, double duration});
 
+/// Запись есть, но YouTube не принял метку или выдал нерабочий адрес.
+class YoutubeRefused implements Exception {}
+
 /// Адреса аудио YouTube без yt-dlp и входа: на телефоне yt-dlp нет.
 // ponytail: повторяет запрос yt-dlp от имени приложения для visionOS. Если
 // YouTube его закроет, новые значения есть в yt_dlp/extractor/youtube/_base.py.
@@ -18,7 +21,9 @@ class YoutubeAudio {
   YoutubeAudio({
     this._client = HttpClient.new,
     this._search = TrackSearch.find,
+    this.retryDelay = const Duration(milliseconds: 300),
   });
+  final Duration retryDelay;
   final HttpClient Function() _client;
   final Future<List<MusicTrack>> Function(String query) _search;
 
@@ -39,8 +44,21 @@ class YoutubeAudio {
     Object? failure;
     Future<bool> saved(String id) async {
       try {
-        await save(await _stream(id, worker));
-        return true;
+        // Часть адресов YouTube обрывает ответом 403 после первого мегабайта.
+        // С новой меткой он даёт другой адрес той же записи.
+        for (var attempt = 1; ; attempt++) {
+          try {
+            await save(await _stream(id, worker));
+            return true;
+          } on YoutubeRefused {
+            worker.check();
+            _visitor = null;
+            if (attempt == 6) {
+              throw ImportTemporaryFailure('YouTube временно отказывает');
+            }
+            await Future<void>.delayed(retryDelay * attempt);
+          }
+        }
       } on ImportCancelled {
         rethrow;
       } on OnlineUnavailable catch (error) {
@@ -95,8 +113,7 @@ class YoutubeAudio {
       }
     }
     if (status() == 'LOGIN_REQUIRED') {
-      _visitor = null;
-      throw ImportTemporaryFailure('YouTube временно отказывает');
+      throw YoutubeRefused();
     }
     final formats = <({Uri url, double duration, num bitrate})>[
       if (answer case {

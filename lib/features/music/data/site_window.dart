@@ -10,33 +10,51 @@ class SiteWindow implements Webview {
 
   final int _id;
   final _closed = Completer<void>();
+
+  /// Сайт не работает в стране, из которой его открыли.
+  bool blocked = false;
   static final _open = <int, SiteWindow>{};
   static const _channel = MethodChannel('dev.soyjanks.walone/site');
 
-  /// [script] запускается на [origins] раньше самой страницы.
+  /// [script] запускается на [origins] раньше самой страницы. [desktop] просит
+  /// у сайта версию для компьютера, [profile] даёт странице свои cookies.
   static Future<SiteWindow> open(
     String script, {
     required List<String> origins,
     required bool visible,
+    bool desktop = false,
+    String? profile,
   }) async {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'closed') _open.remove(call.arguments)?._finish();
+      if (call.method == 'blocked') _open[call.arguments]?.blocked = true;
     });
     try {
       final id = await _channel.invokeMethod<int>('open', {
         'script': script,
         'origins': origins,
         'visible': visible,
+        'desktop': desktop,
+        'profile': profile,
       });
       return _open[id!] = SiteWindow._(id);
     } on PlatformException {
-      throw StateError(
-        'Не удалось открыть страницу. Обновите «Android System WebView» в Google Play.',
-      );
+      throw _outdated();
     }
   }
 
-  static Future<void> clearAll() => _channel.invokeMethod<void>('clear');
+  static StateError _outdated() => StateError(
+    'Не удалось открыть страницу. Обновите «Android System WebView» в Google Play.',
+  );
+
+  /// Закрывает страницы профиля и удаляет их вход.
+  static Future<void> clear(String? profile) async {
+    try {
+      await _channel.invokeMethod<void>('clear', {'profile': profile});
+    } on PlatformException {
+      throw _outdated();
+    }
+  }
 
   void _finish() {
     if (!_closed.isCompleted) _closed.complete();

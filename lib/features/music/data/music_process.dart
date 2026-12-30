@@ -5,6 +5,7 @@ import 'dart:io';
 import 'package:path/path.dart' as p;
 
 import '../../../core/storage.dart';
+import 'online_audio.dart';
 
 class ImportCancelled implements Exception {
   @override
@@ -57,6 +58,9 @@ class MusicProcess {
   Process? _process;
   void Function()? _stop;
   bool cancelled = false;
+
+  /// Сервис, который отдал запись.
+  AudioSource? source;
   void check() {
     if (cancelled) throw ImportCancelled();
   }

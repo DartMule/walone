@@ -137,13 +137,15 @@ class MobileSources {
           ),
         ),
         if (vk != null)
-          AudioSource.vk: () => loadFromVk(
-            online,
-            track,
-            worker,
-            // Поиск отдаёт адрес сразу, вместе с самой записью трека.
-            search: (query) => _searchVk(query, worker.check),
-            save: (url, duration) => _save(url, duration, target, worker),
+          AudioSource.vk: () => vk!.hold(
+            () => loadFromVk(
+              online,
+              track,
+              worker,
+              // Поиск отдаёт адрес сразу, вместе с самой записью трека.
+              search: (query) => _searchVk(query, worker.check),
+              save: (url, duration) => _save(url, duration, target, worker),
+            ),
           ),
       }, advice: 'Скачайте трек на компьютере и синхронизируйте.');
 
@@ -183,6 +185,10 @@ class MobileSources {
       if (response.statusCode == HttpStatus.tooManyRequests ||
           response.statusCode >= 500) {
         throw ImportTemporaryFailure('${source.label} временно не отвечает');
+      }
+      if (source == AudioSource.youtube &&
+          response.statusCode == HttpStatus.forbidden) {
+        throw YoutubeRefused();
       }
       if (response.statusCode != HttpStatus.ok &&
           response.statusCode != HttpStatus.partialContent) {

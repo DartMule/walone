@@ -8,6 +8,7 @@ import 'package:uuid/uuid.dart';
 import '../../../core/storage.dart';
 import '../domain/import.dart';
 import '../domain/music.dart';
+import 'mp4_index.dart';
 import 'music_process.dart';
 
 /// Записывает аудио трека в указанный файл.
@@ -42,9 +43,7 @@ class OnlineAudio {
   final offline = ValueNotifier(false);
 
   Future<void> setOffline(bool value) async {
-    if (offline.value == value) return;
-    await _save(offline: value);
-    offline.value = value;
+    await _save(offline: value, saved: () => offline.value = value);
   }
 
   /// Браузер, из которого берётся вход в YouTube.
@@ -72,6 +71,11 @@ class OnlineAudio {
     await _save();
   }
 
+  /// Откуда взят звук, который лежит в кэше. Для загруженного прежними
+  /// версиями источник неизвестен.
+  Map<String, AudioSource> _from = const {};
+  AudioSource? sourceOf(MusicTrack track) => _from[track.id];
+
   /// ID записи сервиса, которую означает трек.
   String? ownID(MusicTrack track, AudioSource source) {
     final key = _chosen[track.id] ?? track.sourceID!;
@@ -81,8 +85,7 @@ class OnlineAudio {
 
   /// Размер кэша не больше [value] байт; лишнее удаляется сразу.
   Future<void> setLimit(int value) async {
-    await _save(limit: value);
-    limit = value;
+    await _save(limit: value, saved: () => limit = value);
     await prune();
   }
 
@@ -91,32 +94,47 @@ class OnlineAudio {
     Set<AudioSource>? off,
     String? Function()? browser,
   }) async {
-    order ??= this.order;
-    off ??= this.off;
-    final login = browser == null ? this.browser : browser();
-    await _save(order: order, off: off, browser: login);
-    this.order = order;
-    this.off = off;
-    this.browser = login;
+    await _save(
+      order: order,
+      off: off,
+      browser: browser,
+      saved: () {
+        this.order = order ?? this.order;
+        this.off = off ?? this.off;
+        if (browser != null) this.browser = browser();
+      },
+    );
     // Ненайденное раньше может найтись в другом источнике.
     missing.value = const {};
   }
 
+  Future<void> _saving = Future.value();
+
+  /// Файл один на все настройки, поэтому записи идут по очереди, и каждая
+  /// берёт состояние после предыдущей. [saved] применяет записанное.
   Future<void> _save({
     int? limit,
     List<AudioSource>? order,
     Set<AudioSource>? off,
-    String? browser,
+    String? Function()? browser,
     bool? offline,
-  }) => JsonStore(_settings).write({
-    'offline': offline ?? this.offline.value,
-    'limit': limit ?? this.limit,
-    'sources': [for (final source in order ?? this.order) source.name],
-    'off': [for (final source in off ?? this.off) source.name],
-    // Пустой [browser] вместе с [order] означает выход.
-    'browser': order == null ? this.browser : browser,
-    'chosen': _chosen,
-  });
+    void Function()? saved,
+  }) {
+    final result = _saving.then((_) async {
+      await JsonStore(_settings).write({
+        'offline': offline ?? this.offline.value,
+        'limit': limit ?? this.limit,
+        'sources': [for (final source in order ?? this.order) source.name],
+        'off': [for (final source in off ?? this.off) source.name],
+        'browser': browser == null ? this.browser : browser(),
+        'chosen': _chosen,
+        'from': {for (final e in _from.entries) e.key: e.value.name},
+      });
+      saved?.call();
+    });
+    _saving = result.then((_) {}, onError: (_) {});
+    return result;
+  }
 
   /// Лежит рядом с кэшем: внутри его удалила бы очистка.
   File get _settings => File('${directory.path}.json');
@@ -135,6 +153,11 @@ class OnlineAudio {
       if (saved?['chosen'] case final Map<dynamic, dynamic> rows)
         for (final MapEntry(:key, :value) in rows.entries)
           if (key is String && value is String) key: value,
+    };
+    _from = {
+      if (saved?['from'] case final Map<dynamic, dynamic> rows)
+        for (final MapEntry(:key, :value) in rows.entries)
+          if (key is String) key: ?AudioSource.values.asNameMap()[value],
     };
     final login = saved?['browser'];
     browser = youtubeBrowsers.containsKey(login) ? login as String : null;
@@ -155,6 +178,11 @@ class OnlineAudio {
   /// Обращение обновляет давность, чтобы любимые треки не вытеснялись первыми.
   Future<bool> ready(MusicTrack track) async {
     if (!await file(track).exists()) return false;
+    try {
+      await indexFragments(file(track));
+    } on FileSystemException {
+      // Нет места или файл занят: трек сыграет и со старым оглавлением.
+    }
     await file(track).setLastModified(DateTime.now());
     return true;
   }
@@ -201,6 +229,7 @@ class OnlineAudio {
       worker.check();
       // Синхронно, чтобы отмена не успела встать между проверкой и записью.
       draft.renameSync(target.path);
+      _setSource(track.id, worker.source);
     } finally {
       if (await draft.exists()) await draft.delete();
     }
@@ -208,6 +237,20 @@ class OnlineAudio {
       missing.value = {...missing.value}..remove(track.id);
     }
     await prune(keep: target.path);
+    await _saveSources();
+  }
+
+  void _setSource(String id, AudioSource? source) {
+    _from = {..._from, id: ?source};
+    if (source == null) _from.remove(id);
+  }
+
+  Future<void> _saveSources() async {
+    try {
+      await _save();
+    } catch (_) {
+      // Без отметки пропадёт только значок, звук уже на диске.
+    }
   }
 
   /// Скачанному треку временная копия больше не нужна.
@@ -240,6 +283,7 @@ class OnlineAudio {
         if (await file(track).exists()) await file(track).delete();
         if (await file(other).exists()) {
           await file(other).rename(file(track).path);
+          _setSource(track.id, _from[other.id]);
           break;
         }
       } on FileSystemException {
@@ -248,6 +292,7 @@ class OnlineAudio {
     }
     missing.value = {...missing.value}..remove(track.id);
     await prune();
+    await _saveSources();
   }
 
   /// Удаляет давние записи сверх лимита и обновляет [cached].
@@ -275,6 +320,13 @@ class OnlineAudio {
         // Windows не удаляет файл, который сейчас играет.
       }
     }
+    _from = {
+      for (final e in _from.entries)
+        // Трек мог загрузиться, пока шёл обход папки.
+        if (ids.contains(e.key) ||
+            File(p.join(directory.path, '${e.key}.m4a')).existsSync())
+          e.key: e.value,
+    };
     cached.value = ids;
   }
 

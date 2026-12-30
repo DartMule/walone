@@ -166,6 +166,13 @@ key solely from a typing recording.
 и CC0 находятся рядом с этим документом. Сгенерированные записи шумов
 переданы авторами Walone в общественное достояние по CC0 1.0.
 
+## Логотипы источников
+
+`assets/sources/*.png` — логотипы YouTube, SoundCloud и VK из
+[Simple Icons](https://github.com/simple-icons/simple-icons) 13, CC0 1.0,
+в фирменных цветах, 96×96. Товарные знаки принадлежат их владельцам
+и обозначают только сервис, из которого взят звук.
+
 ## Шрифт цифр таймера
 
 `assets/fonts/Unbounded-Digits.ttf` — цифры и двоеточие начертания Light из

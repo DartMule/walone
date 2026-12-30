@@ -30,6 +30,7 @@ Future<void> loadFromSources(
   ]) {
     try {
       await sources[source]!();
+      worker.source = source;
       return;
     } on ImportCancelled {
       rethrow;

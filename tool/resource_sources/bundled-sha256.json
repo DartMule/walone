@@ -198,10 +198,13 @@
   "licenses/CC0-1.0.txt": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499",
   "licenses/KeyboardSounds-LICENSE.txt": "3972dc9744f6499f0f9b2dbf76696f2ae7ad8af9b23dde66d6af86c9dfb36986",
   "licenses/Mechvibes-LICENSE.txt": "398acd97a6d32c449f5f1c6a7cb87a7907e6ae56ecfa4e433a00673a76449df5",
-  "licenses/SOURCES.md": "e90c19f91dde2b5285fbc593e52459b0cd3ddcd16fadeb9e3a42e7a54cd351ae",
+  "licenses/SOURCES.md": "1895f0f12ef2364b3a7b0db560f6b40c5974c7c8d298e1dfb70e630898de0759",
   "licenses/Unbounded-OFL.txt": "31e5d4e83955e7103c34570dd49b0570ef490800bd65b42923c0dd02445263b3",
   "licenses/atmosphere-sources.json": "7c17666aa975c7f142730ed0b36e6e470cb52712227ac978a259ae8c9b0bfb13",
   "licenses/extra-keyboards.json": "2e98008319822a1e2c4a0c934d41445462fc09996ad19675c2bac153dd818342",
+  "sources/soundcloud.png": "6fc3533445ad5d3dbc186c1c41b9be008e4882b59dd1e0236800cbebe0fb1998",
+  "sources/vk.png": "aaf615a7da472d0b405e7af52a88f6c225c172145afa950bc2e1223e6931aaf8",
+  "sources/youtube.png": "038ede63cb224fa34af6d7dff083ff914566fc1693bc24c1358cda4174ba2d8e",
   "timer/rest-complete.wav": "14c121189904e439f6e73b60ec9b57df4f3808d5a046439e70c8b3a3c71d7c61",
   "timer/work-complete.wav": "bef55046ad9fc6449fd5863b3d9db23f057ff4abc6bbdf4261e1ac672fe0af7c"
 }

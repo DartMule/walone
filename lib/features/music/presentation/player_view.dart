@@ -171,6 +171,8 @@ class _PlayerViewState extends State<PlayerView> {
         error: error,
         cover: small ? SizedBox.square(dimension: 52, child: cover) : null,
         panel: small ? panel : null,
+        // В половине узкого экрана пять кнопок иначе не помещаются.
+        playSize: low && box.maxWidth < 608 ? 48 : 68,
       );
       if (low) {
         return Padding(
@@ -227,6 +229,7 @@ class _PlayerViewState extends State<PlayerView> {
     required bool active,
     required bool loading,
     required String? error,
+    required double playSize,
     Widget? cover,
     Widget? panel,
   }) {
@@ -310,7 +313,7 @@ class _PlayerViewState extends State<PlayerView> {
               icon: const Icon(Icons.fast_rewind_rounded),
             ),
             PlayKey(
-              size: 68,
+              size: playSize,
               playing: active,
               loading: loading,
               tooltip: active

@@ -244,11 +244,8 @@ class MusicCubit extends Cubit<MusicState> {
               : repository.library.copyWith(volume: _pendingVolume),
           playing: _playing,
           position: _position,
-          loading:
-              loading ||
-              _intent &&
-                  _fetching != null &&
-                  _fetching == repository.library.trackID,
+          // И между треками: приняв паузу, Android не вернёт звук из фона.
+          loading: loading || _intent && _allowed && !_playing,
           importing: _importing,
           error: _error ?? _storageError,
         ),
@@ -986,6 +983,7 @@ class MusicCubit extends Cubit<MusicState> {
   final _saves = <String, Future<void>>{};
 
   Future<void> _download(MusicTrack track, MusicProcess worker) async {
+    final versions = repository.versions;
     final folder = await Directory.systemTemp.createTemp('walone-download-');
     try {
       final file = File(p.join(folder.path, track.filename));
@@ -999,7 +997,18 @@ class MusicCubit extends Cubit<MusicState> {
         }
         await load(track, file, worker);
       }
-      await saveOnline(track, file, check: worker.check);
+      await saveOnline(
+        track,
+        file,
+        check: () {
+          worker.check();
+          // Синхронизация могла выбрать иную запись: загружен звук прежней.
+          if (repository.library.track(track.id) != null &&
+              repository.versions.replacedSince(versions, track.id)) {
+            throw StateError('Запись заменили. Скачайте трек ещё раз');
+          }
+        },
+      );
     } finally {
       await folder.delete(recursive: true);
     }
@@ -1101,17 +1110,23 @@ class MusicCubit extends Cubit<MusicState> {
       sourceID: track.sourceID!.substring('online:'.length),
       artists: track.artists,
     );
-    try {
+    void verify() {
       check?.call();
       // Пока файл грузился, трек могли удалить: возвращать его нельзя.
       if (repository.library.track(track.id) == null) {
         throw StateError('Этого онлайн-трека больше нет в медиатеке');
       }
+    }
+
+    try {
+      verify();
       await repository.carryExtras(track, prepared);
       await accept(
         [prepared],
         playlistID: allMusicID,
         replacingOnline: track.id,
+        // Удаление или замена могли уже стоять в очереди.
+        check: verify,
       );
       // Без сети обложку уже не взять, поэтому недостающая загружается сразу.
       if (repository.library.track(prepared.id) case final saved?) {
@@ -1186,6 +1201,9 @@ class MusicCubit extends Cubit<MusicState> {
     );
   }
 
+  /// Последняя смена ID у текущего трека: песня та же, другой только файл.
+  ({String from, String to})? renamed;
+
   Future<void> _commitAccepted(
     MusicLibrary next, {
     Set<String> replaced = const {},
@@ -1205,6 +1223,10 @@ class MusicCubit extends Cubit<MusicState> {
         next.trackID != null &&
             !(playing?.trackIDs.contains(next.trackID) ?? false)) {
       next = next.copyWith(playingID: allMusicID);
+    }
+    if ((previous, next.trackID) case (final from?, final to?)
+        when from != to) {
+      renamed = (from: from, to: to);
     }
     await repository.commit(next, replaced: replaced, moved: moved);
     if (_fetching == null ||
@@ -1236,7 +1258,9 @@ class MusicCubit extends Cubit<MusicState> {
     bool onTop = false,
     // Фоновое обновление не меняет открытый список и очередь.
     bool background = false,
+    void Function()? check,
   }) => _transaction(() async {
+    check?.call();
     final (library, moved) = await _replaceOnline(tracks, replacingOnline);
     final replaced = {
       if (replacingOnline != null && library.track(replacingOnline) == null)
@@ -1399,6 +1423,7 @@ class MusicCubit extends Cubit<MusicState> {
         ? playlist.id
         : allMusicID;
     _error = null;
+    _gestures++;
     onUserPlay?.call();
     await _reset();
     await repository.commit(
@@ -1843,22 +1868,20 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   Future<void> _switch(String id) async {
-    final intent = _intent;
-    await _reset();
+    await _reset(keepIntent: true);
     await repository.commit(
       repository.library.copyWith(trackID: id, position: 0),
     );
-    _intent = intent;
     await _start();
   }
 
-  Future<void> _reset() async {
+  Future<void> _reset({bool keepIntent = false}) async {
     await _output?.stop();
     _fetching = null;
     _fetchRevision++;
     _loaded = null;
     _playing = false;
-    _intent = false;
+    if (!keepIntent) _intent = false;
     _position = 0;
   }
 

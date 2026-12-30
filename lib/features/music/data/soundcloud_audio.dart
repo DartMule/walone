@@ -5,6 +5,7 @@ import 'dart:typed_data';
 
 import '../domain/import.dart';
 import '../domain/music.dart';
+import 'mp4_index.dart';
 import 'music_process.dart';
 import 'online_audio.dart';
 
@@ -161,6 +162,7 @@ class SoundcloudAudio {
       await output.close();
     }
     if (size == 0) throw const _Rejected();
+    if (format.hls) await indexFragments(target);
   }
 
   /// Ключ сайта меняется: при отказе он читается заново один раз.

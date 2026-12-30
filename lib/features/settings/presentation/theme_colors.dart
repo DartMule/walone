@@ -6,6 +6,18 @@ class ThemeColors extends StatelessWidget {
   const ThemeColors({super.key, this.russian = true, this.system = true});
   final bool russian;
 
+  static const _english = {
+    'Как иконка': 'Like the icon',
+    'Синий': 'Blue',
+    'Бирюзовый': 'Teal',
+    'Зелёный': 'Green',
+    'Жёлтый': 'Yellow',
+    'Оранжевый': 'Orange',
+    'Красный': 'Red',
+    'Розовый': 'Pink',
+    'Фиолетовый': 'Purple',
+  };
+
   /// Можно ли взять цвет у системы.
   final bool system;
 
@@ -43,7 +55,9 @@ class ThemeColors extends StatelessWidget {
                 Semantics(
                   selected: appearance.accentColor == entry.value,
                   child: Tooltip(
-                    message: entry.key,
+                    message: russian
+                        ? entry.key
+                        : _english[entry.key] ?? entry.key,
                     child: IconButton(
                       onPressed: appearance.ready
                           ? () => appearance.setAccentColor(entry.value)
