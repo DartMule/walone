@@ -727,8 +727,8 @@ class _LibraryState extends State<_Library> {
         : _found != null && !_allMatches
         ? matches.take(5).toList()
         : matches;
-    // Скрытое не остаётся отмеченным: иначе попало бы под удаление.
-    _picked.retainAll(music.visible(library.tracks).map((t) => t.id));
+    // Убранное из открытого списка не остаётся отмеченным.
+    _picked.retainAll(all.map((t) => t.id));
     final sources = context.read<MobileSources?>();
     final colors = Theme.of(context).colorScheme;
     final text = Theme.of(context).textTheme;
@@ -1241,7 +1241,11 @@ class _LibraryState extends State<_Library> {
       },
       child: BlocListener<MusicCubit, MusicState>(
         listenWhen: (a, b) => a.library.selectedID != b.library.selectedID,
-        listener: (_, _) => _closeHidden(),
+        listener: (_, _) {
+          _closeHidden();
+          // Отмеченное относилось к прежнему списку: в новом его не видно.
+          if (_picked.isNotEmpty) setState(_picked.clear);
+        },
         child: page,
       ),
     );

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -10,13 +11,15 @@ void main() {
   late HttpServer server;
   late List<Uri> asked;
   late void Function(HttpRequest request) answer;
+  late Future<void> Function(HttpRequest request) delay;
 
-  MusicTrack song({String title = 'Song'}) => MusicTrack.online(
-    key: 'itunes:1',
-    title: title,
-    artists: ['Author'],
-    duration: 100,
-  );
+  MusicTrack song({String title = 'Song', double duration = 100}) =>
+      MusicTrack.online(
+        key: 'itunes:1',
+        title: title,
+        artists: ['Author'],
+        duration: duration,
+      );
   void json(HttpRequest request, Object? body, [int status = 200]) =>
       request.response
         ..statusCode = status
@@ -31,8 +34,10 @@ void main() {
     root = await Directory.systemTemp.createTemp('walone-lyrics-');
     server = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     asked = [];
+    delay = (_) async {};
     server.listen((request) async {
       asked.add(request.uri);
+      await delay(request);
       answer(request);
       await request.response.close();
     });
@@ -79,6 +84,66 @@ void main() {
     final fixed = track.copyWith(title: 'Right');
     expect(fixed.id, track.id);
     expect((await lyrics.request(fixed)).single.text, 'right');
+  });
+
+  test('У версии другой длины свой текст', () async {
+    answer = (r) => r.uri.queryParameters['duration'] == '100'
+        ? json(r, {'syncedLyrics': '[00:01.00] Short'})
+        : json(r, {'syncedLyrics': '[00:09.00] Long'});
+    final lyrics = source();
+    final short = song();
+    expect((await lyrics.request(short)).single.text, 'Short');
+    final long = song(duration: 230);
+    expect(long.id, short.id);
+    expect((await lyrics.request(long)).single.at, 9);
+  });
+
+  test('Повтор ждёт столько, сколько просит сервис', () async {
+    final date = DateTime.now().toUtc().add(const Duration(hours: 3));
+    for (final (header, wait) in [
+      ('7200', const Duration(hours: 2)),
+      (HttpDate.format(date), const Duration(hours: 3)),
+      ('soon', const Duration(seconds: 30)),
+      ('-5', Duration.zero),
+    ]) {
+      answer = (r) {
+        r.response.headers.set(HttpHeaders.retryAfterHeader, header);
+        json(r, {}, 429);
+      };
+      final lyrics = source();
+      final before = DateTime.now();
+      await expectLater(lyrics.request(song()), throwsA(isA<LyricsBusy>()));
+      final waited = lyrics.busyUntil!.difference(before);
+      expect(waited, greaterThanOrEqualTo(wait - const Duration(seconds: 1)));
+      expect(waited, lessThan(wait + const Duration(seconds: 10)));
+    }
+  });
+
+  test('Из параллельных отказов действует самый долгий', () async {
+    final first = Completer<void>();
+    answer = (r) {
+      final slow = r.uri.queryParameters['track_name'] == 'slow';
+      r.response.headers.set(HttpHeaders.retryAfterHeader, slow ? '10' : '600');
+      json(r, {}, 429);
+    };
+    delay = (r) async {
+      if (r.uri.queryParameters['track_name'] == 'slow') await first.future;
+    };
+    final lyrics = source();
+    final slow = expectLater(
+      lyrics.request(song(title: 'Slow')),
+      throwsA(isA<LyricsBusy>()),
+    );
+    while (asked.isEmpty) {
+      await Future<void>.delayed(const Duration(milliseconds: 5));
+    }
+    await expectLater(lyrics.request(song()), throwsA(isA<LyricsBusy>()));
+    first.complete();
+    await slow;
+    expect(
+      lyrics.busyUntil!.difference(DateTime.now()),
+      greaterThan(const Duration(seconds: 500)),
+    );
   });
 
   test('У другой версии песни берутся слова без разметки', () async {
