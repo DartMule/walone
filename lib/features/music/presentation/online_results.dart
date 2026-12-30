@@ -1,10 +1,12 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 
 import '../../../core/audio.dart';
 import '../../../core/widgets.dart';
+import '../data/music_repository.dart';
 import '../data/online_audio.dart';
 import '../data/track_search.dart';
 import '../data/web_library.dart' show LoginRequired;
@@ -365,5 +367,87 @@ class TrackTime extends StatelessWidget {
     timeLabel(seconds),
     style: Theme.of(context).textTheme.bodySmall
         ?.copyWith(fontFeatures: const [FontFeature.tabularFigures()]),
+  );
+}
+
+/// Где звук трека: скачан, временно на диске, в сети или не нашёлся.
+class TrackBadge extends StatelessWidget {
+  const TrackBadge({
+    super.key,
+    required this.track,
+    required this.repository,
+    required this.loading,
+    this.russian = true,
+  });
+  final MusicTrack track;
+  final MusicRepository repository;
+  final bool loading;
+  final bool russian;
+
+  String t(String ru, String en) => russian ? ru : en;
+
+  @override
+  Widget build(BuildContext context) {
+    if (track.online) return _online(context);
+    // После обмена устройств файл может ещё не дойти.
+    if (!File(repository.pathFor(track)).existsSync()) {
+      return const SizedBox.shrink();
+    }
+    return Tooltip(
+      message: t('Скачан: играет без интернета', 'Downloaded: plays offline'),
+      child: Icon(
+        Icons.download_done,
+        size: 16,
+        color: Theme.of(context).colorScheme.primary,
+      ),
+    );
+  }
+
+  Widget _online(BuildContext context) => ListenableBuilder(
+    listenable: Listenable.merge([
+      repository.online.cached,
+      repository.online.missing,
+    ]),
+    builder: (context, _) {
+      final online = repository.online;
+      final saved = online.cached.value.contains(track.id);
+      final error = online.missing.value[track.id];
+      final (icon, message) = saved
+          ? (
+              Icons.cloud_done_outlined,
+              t(
+                'Уже на диске: играет сразу, пока его не вытеснят другие',
+                'On this device: plays at once until newer tracks replace it',
+              ),
+            )
+          : error != null
+          ? (
+              Icons.cloud_off_outlined,
+              t(
+                '${error.message}\nОчередь его пропускает. Нажмите на трек, чтобы поискать ещё раз, или выберите в меню «Найти другую запись…».',
+                '${error.message}\nThe queue skips it. Tap the track to retry or choose “Find another version…” in its menu.',
+              ),
+            )
+          : (
+              Icons.cloud_queue,
+              t(
+                'Онлайн-трек: загрузится при запуске',
+                'Online track: loads when played',
+              ),
+            );
+      return Tooltip(
+        message: message,
+        child: loading
+            ? const SizedBox.square(
+                dimension: 16,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(
+                icon,
+                size: 16,
+                color: saved ? Theme.of(context).colorScheme.primary : null,
+              ),
+      );
+    },
   );
 }

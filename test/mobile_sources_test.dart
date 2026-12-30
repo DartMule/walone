@@ -370,6 +370,17 @@ void main() {
         ),
       ),
     );
+    Future<void> until(bool Function() done) async {
+      for (var i = 0; i < 200 && !done(); i++) {
+        await tester.runAsync(
+          () => Future<void>.delayed(const Duration(milliseconds: 10)),
+        );
+        await tester.pump(const Duration(milliseconds: 20));
+      }
+      expect(done(), isTrue);
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
     await tester.tap(find.text('Music'));
     await tester.pumpAndSettle();
 
@@ -378,10 +389,8 @@ void main() {
     expect(find.byType(OnlineSourcesSettings), findsOneWidget);
     expect(find.text('YouTube'), findsOneWidget);
     expect(find.text('Вход в YouTube'), findsNothing);
-    await tester.runAsync(() async {
-      await tester.tap(find.text('Sign in to VK'));
-      await Future<void>.delayed(const Duration(milliseconds: 200));
-    });
+    await tester.runAsync(() => tester.tap(find.text('Sign in to VK')));
+    await until(() => find.text('Sign out of VK').evaluate().isNotEmpty);
     await tester.pumpAndSettle();
     expect(find.text('Sign out of VK'), findsOneWidget);
     await tester.pageBack();
@@ -403,10 +412,10 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 100));
     expect(find.text('Другое'), findsOneWidget);
-    await tester.runAsync(() async {
-      await tester.tap(find.byTooltip(RegExp('Add “Другое”')));
-      await Future<void>.delayed(const Duration(milliseconds: 300));
-    });
+    await tester.runAsync(
+      () => tester.tap(find.byTooltip(RegExp('Add “Другое”'))),
+    );
+    await until(() => session.music.state.library.tracks.length == 2);
     expect(
       session.music.state.library.tracks.map((t) => t.sourceID),
       contains('online:vk:5_5'),
@@ -415,6 +424,69 @@ void main() {
     await tester.pump();
     expect(find.text('Search online'), findsNothing);
     expect(find.byType(MobileWorkspace), findsOneWidget);
+
+    // Меню трека умеет то же, что на компьютере.
+    List<MusicTrack> all() => session.music.state.library.tracks;
+    Future<void> menu(String title, String action) async {
+      await tester.tap(
+        find.descendant(
+          of: find.widgetWithText(ListTile, title),
+          matching: find.byTooltip('Track actions'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.tap(find.text(action));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+    }
+
+    await tester.pumpAndSettle();
+    expect(find.byIcon(Icons.cloud_queue), findsNWidgets(2));
+    await menu('Песня', 'Edit track…');
+    await tester.enterText(
+      find.widgetWithText(TextField, 'Track title'),
+      'Моя песня',
+    );
+    await tester.tap(find.text('Save'));
+    await until(() => all().any((t) => t.title == 'Моя песня'));
+
+    vk.rows = [
+      {...row('7_7'), 'title': 'Замена'},
+    ];
+    await menu('Моя песня', 'Find another version…');
+    expect(vk.asked.last, 'Автор Моя песня');
+    expect(find.textContaining('to replace “Моя песня”'), findsOneWidget);
+    await until(() => find.text('Замена').evaluate().isNotEmpty);
+    await tester.tap(find.byTooltip('Replace with “Замена”'));
+    await until(() => all().any((t) => t.title == 'Замена'));
+    expect(all().map((t) => t.title), isNot(contains('Моя песня')));
+    expect(all(), hasLength(2));
+    await until(() => find.textContaining('to replace').evaluate().isEmpty);
+
+    // Значок сменяется, когда звук на диске; «Скачать» делает трек файлом.
+    online.loader = (_, target, _) => target.writeAsString('200');
+    final other = all().singleWhere((t) => t.title == 'Другое');
+    await tester.runAsync(() => online.fetch(other));
+    await tester.pump();
+    expect(find.byIcon(Icons.cloud_done_outlined), findsOneWidget);
+    await menu('Другое', 'Download');
+    await until(() => all().any((t) => t.title == 'Другое' && !t.online));
+    await until(() => find.text('Downloaded: Другое').evaluate().isNotEmpty);
+    expect(find.byIcon(Icons.download_done), findsOneWidget);
+    expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
+    expect(all(), hasLength(2));
+
+    // Без заготовки в кэше звук загружается сразу в файл, сбой виден.
+    online.loader = (_, _, _) => throw OnlineUnavailable('записи нет');
+    await menu('Замена', 'Download');
+    await until(() => find.textContaining('записи нет').evaluate().isNotEmpty);
+    expect(all().singleWhere((t) => t.title == 'Замена').online, isTrue);
+    // Очередь начата в тестовом времени: до закрытия её надо дождаться.
+    var idle = false;
+    await tester.runAsync(() async {
+      unawaited(session.music.pause().then((_) => idle = true));
+    });
+    await until(() => idle);
     await tester.runAsync(session.close);
     expect(tester.takeException(), isNull);
   });

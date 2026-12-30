@@ -1,7 +1,7 @@
 part of 'mobile_workspace.dart';
 
 /// Что сделать с треком после закрытия листа. Плейлисты отмечаются прямо в нём.
-enum _TrackAction { create, up, down, remove, delete }
+enum _TrackAction { create, up, down, download, other, edit, remove, delete }
 
 /// Лист трека: короткие действия и все плейлисты сеткой обложек.
 Future<_TrackAction?> _showTrackMenu(
@@ -9,6 +9,7 @@ Future<_TrackAction?> _showTrackMenu(
   MusicTrack track,
   String playlist, {
   required bool sortable,
+  required bool searchable,
 }) {
   final music = context.read<MusicCubit>();
   return showModalBottomSheet<_TrackAction>(
@@ -21,6 +22,7 @@ Future<_TrackAction?> _showTrackMenu(
       track: track,
       playlist: playlist,
       sortable: sortable,
+      searchable: searchable,
     ),
   );
 }
@@ -31,6 +33,7 @@ class _TrackMenu extends StatelessWidget {
     required this.track,
     required this.playlist,
     required this.sortable,
+    required this.searchable,
   });
   final MusicCubit music;
   final MusicTrack track;
@@ -38,6 +41,9 @@ class _TrackMenu extends StatelessWidget {
   /// Открытый список: отметка в сетке меняет в нём и место трека, и действия.
   final String playlist;
   final bool sortable;
+
+  /// Есть ли где искать другую запись.
+  final bool searchable;
 
   List<_TrackAction> _actions(MusicLibrary library) {
     final ids = library.isSavedPlaylist(playlist)
@@ -47,6 +53,11 @@ class _TrackMenu extends StatelessWidget {
     return [
       if (sortable && index > 0) _TrackAction.up,
       if (sortable && index >= 0 && index < ids.length - 1) _TrackAction.down,
+      if (track.online && searchable) ...[
+        _TrackAction.download,
+        _TrackAction.other,
+      ],
+      _TrackAction.edit,
       if (index >= 0) _TrackAction.remove,
       _TrackAction.delete,
     ];
@@ -107,6 +118,9 @@ class _TrackMenu extends StatelessWidget {
                       icon: Icon(switch (action) {
                         _TrackAction.up => Icons.arrow_upward,
                         _TrackAction.down => Icons.arrow_downward,
+                        _TrackAction.download => Icons.download_outlined,
+                        _TrackAction.other => Icons.swap_horiz,
+                        _TrackAction.edit => Icons.edit_outlined,
                         _TrackAction.remove => Icons.playlist_remove,
                         _TrackAction.delete => Icons.delete_outline,
                         _TrackAction.create => Icons.add,
@@ -114,6 +128,18 @@ class _TrackMenu extends StatelessWidget {
                       label: Text(switch (action) {
                         _TrackAction.up => context.text('Выше', 'Move up'),
                         _TrackAction.down => context.text('Ниже', 'Move down'),
+                        _TrackAction.download => context.text(
+                          'Скачать',
+                          'Download',
+                        ),
+                        _TrackAction.other => context.text(
+                          'Найти другую запись…',
+                          'Find another version…',
+                        ),
+                        _TrackAction.edit => context.text(
+                          'Изменить трек…',
+                          'Edit track…',
+                        ),
                         _TrackAction.remove => context.text(
                           'Убрать из плейлиста',
                           'Remove from playlist',
@@ -137,156 +163,13 @@ class _TrackMenu extends StatelessWidget {
               style: theme.textTheme.titleMedium,
             ),
             const SizedBox(height: 12),
-            BlocSelector<MusicCubit, MusicState, MusicLibrary>(
-              bloc: music,
-              selector: (state) => state.library,
-              builder: (context, library) {
-                final byID = {for (final t in library.tracks) t.id: t};
-                return LayoutBuilder(
-                  builder: (context, box) {
-                    const gap = 12.0;
-                    final columns = (box.maxWidth / 88).floor().clamp(2, 6);
-                    final size = (box.maxWidth - gap * (columns - 1)) / columns;
-                    return Wrap(
-                      spacing: gap,
-                      runSpacing: gap,
-                      children: [
-                        _PlaylistKey(
-                          size: size,
-                          name: context.text('Новый', 'New'),
-                          onTap: () =>
-                              Navigator.pop(context, _TrackAction.create),
-                          child: ColoredBox(
-                            color: colors.surfaceContainerHigh,
-                            child: Icon(
-                              Icons.add,
-                              size: 28,
-                              color: colors.onSurface,
-                            ),
-                          ),
-                        ),
-                        for (final p in library.playlists)
-                          _PlaylistKey(
-                            key: ValueKey(p.id),
-                            size: size,
-                            name: p.name,
-                            added: p.trackIDs.contains(track.id),
-                            onTap: () => p.trackIDs.contains(track.id)
-                                ? music.removeTrack(track.id, p.id)
-                                : music.addToPlaylist({track.id}, p.id),
-                            child: PlaylistCover(
-                              covers: covers,
-                              tracks: p.trackIDs.map((id) => byID[id]).nonNulls,
-                              size: size,
-                            ),
-                          ),
-                      ],
-                    );
-                  },
-                );
-              },
+            PlaylistPicker(
+              music: music,
+              track: track,
+              russian: context.russian,
+              onCreate: () => Navigator.pop(context, _TrackAction.create),
             ),
           ],
-        ),
-      ),
-    );
-  }
-}
-
-/// Плейлист как клавиша с иконки: нажата, когда трек уже в нём.
-class _PlaylistKey extends StatelessWidget {
-  const _PlaylistKey({
-    super.key,
-    required this.size,
-    required this.name,
-    required this.onTap,
-    required this.child,
-    this.added,
-  });
-  final double size;
-  final String name;
-
-  /// null — это не плейлист, а кнопка «Новый».
-  final bool? added;
-  final VoidCallback onTap;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    const depth = 4.0;
-    final theme = Theme.of(context);
-    final pressed = added ?? false;
-    final radius = BorderRadius.circular(10);
-    return Semantics(
-      button: true,
-      checked: added,
-      child: InkWell(
-        onTap: onTap,
-        borderRadius: radius,
-        child: SizedBox(
-          width: size,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              SizedBox(
-                height: size + depth,
-                child: Stack(
-                  children: [
-                    // Боковая грань видна, пока клавиша не нажата.
-                    Positioned(
-                      left: 0,
-                      right: 0,
-                      top: depth,
-                      height: size,
-                      child: DecoratedBox(
-                        decoration: BoxDecoration(
-                          color: theme.colorScheme.outlineVariant,
-                          borderRadius: radius,
-                        ),
-                      ),
-                    ),
-                    AnimatedPositioned(
-                      duration: MediaQuery.disableAnimationsOf(context)
-                          ? Duration.zero
-                          : const Duration(milliseconds: 120),
-                      left: 0,
-                      right: 0,
-                      top: pressed ? depth : 0,
-                      height: size,
-                      child: ClipRRect(
-                        borderRadius: radius,
-                        child: Stack(
-                          fit: StackFit.expand,
-                          children: [
-                            child,
-                            if (pressed)
-                              const ColoredBox(
-                                color: Colors.black54,
-                                child: Icon(
-                                  Icons.check_rounded,
-                                  size: 32,
-                                  color: WaloneDesign.keyFace,
-                                ),
-                              ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 6),
-              Text(
-                name,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: theme.textTheme.bodySmall?.copyWith(
-                  height: 1.25,
-                  color: pressed ? theme.colorScheme.onSurface : null,
-                ),
-              ),
-            ],
-          ),
         ),
       ),
     );
