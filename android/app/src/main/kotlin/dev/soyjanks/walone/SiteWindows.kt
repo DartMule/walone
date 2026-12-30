@@ -3,6 +3,8 @@ package dev.soyjanks.walone
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.view.View
@@ -25,6 +27,7 @@ import io.flutter.plugin.common.MethodChannel
 internal object SiteWindows {
     private class Page(val view: WebView, val profile: Profile?, var dialog: Dialog? = null)
 
+    private const val VK_APP = "com.vkontakte.android"
     private val pages = HashMap<Int, Page>()
     private var last = 0
     private var channel: MethodChannel? = null
@@ -100,9 +103,13 @@ internal object SiteWindows {
         }
         cookies(profile).setAcceptThirdPartyCookies(view, true)
         view.webViewClient = object : WebViewClient() {
-            // Ссылки в другие приложения не открываем.
-            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest) =
-                request.url.scheme != "https"
+            // Из других приложений открываем только VK и только по нажатию:
+            // вход подтверждают там, а эта страница ждёт ответа.
+            override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
+                if (request.url.scheme == "https") return false
+                if (visible && request.hasGesture()) openVk(activity, request.url.toString())
+                return true
+            }
 
             override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
                 if (!url.contains("spotify.com/") || !url.contains("/why-not-available")) return
@@ -144,6 +151,18 @@ internal object SiteWindows {
             view.layout(0, 0, 1080, 2400)
         }
         return id
+    }
+
+    private fun openVk(activity: Activity, url: String) {
+        val link = runCatching { Intent.parseUri(url, Intent.URI_INTENT_SCHEME) }.getOrNull() ?: return
+        val data = link.data ?: return
+        if (link.`package` != VK_APP || data.scheme != "https" || data.host != "qr.vk.ru") return
+        // Из ссылки берём только адрес: остальное в ней задаёт сайт.
+        try {
+            activity.startActivity(Intent(Intent.ACTION_VIEW, data).setPackage(VK_APP))
+        } catch (_: ActivityNotFoundException) {
+            // Приложения нет: на странице остаётся вход по телефону.
+        }
     }
 
     private fun hide(page: Page) {
