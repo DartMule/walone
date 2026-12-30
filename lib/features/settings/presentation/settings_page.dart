@@ -45,16 +45,23 @@ class _SettingsPageState extends State<SettingsPage> {
     backgroundColor: Colors.transparent,
     appBar: AppBar(
       title: const Text('Настройки'),
+      shape: Border(
+        bottom: BorderSide(
+          color: Theme.of(context).colorScheme.outlineVariant,
+          width: 0.5,
+        ),
+      ),
       actions: const [ProfileButton(russian: true)],
     ),
     body: BlocBuilder<SettingsCubit, SettingsState>(
       builder: (context, state) {
         final settings = context.read<SettingsCubit>();
         final access = context.read<ProfileAccess?>();
-        final sections = <(String, List<Widget>)>[
-          ('Вид', const [AppearanceSettings()]),
+        final sections = <(String, IconData, List<Widget>)>[
+          ('Вид', Icons.contrast_rounded, const [AppearanceSettings()]),
           (
             'Источники музыки',
+            Icons.library_music_outlined,
             [
               if (context.read<SpotifySync?>() != null) ...const [
                 LibrarySyncSettings<SpotifySync>(),
@@ -67,6 +74,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (access != null)
             (
               'Мои устройства',
+              Icons.devices_rounded,
               [
                 SectionCard(
                   child: ListTile(
@@ -89,6 +97,7 @@ class _SettingsPageState extends State<SettingsPage> {
             ),
           (
             'Запуск и фон',
+            Icons.launch_rounded,
             [
               SectionCard(
                 child: Column(
@@ -186,6 +195,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (Platform.isMacOS)
             (
               'Обновления',
+              Icons.update_rounded,
               [
                 SectionCard(
                   child: Column(
@@ -215,8 +225,12 @@ class _SettingsPageState extends State<SettingsPage> {
               ],
             )
           else if (Platform.isWindows)
-            ('Обновления', const [WindowsUpdatePanel()]),
-          ('Диагностика', const [KeyboardDiagnostics(), SensorPanel()]),
+            ('Обновления', Icons.update_rounded, const [WindowsUpdatePanel()]),
+          (
+            'Диагностика',
+            Icons.monitor_heart_outlined,
+            const [KeyboardDiagnostics(), SensorPanel()],
+          ),
         ];
         final theme = Theme.of(context);
         final padding = EdgeInsets.fromLTRB(
@@ -268,16 +282,18 @@ class _SettingsPageState extends State<SettingsPage> {
                         ),
                         const SizedBox(height: 12),
                         ?error,
-                        ...cards(sections[current].$2),
+                        ...cards(sections[current].$3),
                       ]
                     : [
                         ?error,
                         SectionCard(
                           child: Column(
                             children: [
-                              for (final (i, (title, _)) in sections.indexed)
+                              for (final (i, (title, icon, _))
+                                  in sections.indexed)
                                 ListTile(
                                   contentPadding: EdgeInsets.zero,
+                                  leading: Icon(icon, size: 19),
                                   title: Text(title),
                                   trailing: const Icon(
                                     Icons.chevron_right_rounded,
@@ -299,13 +315,19 @@ class _SettingsPageState extends State<SettingsPage> {
                     key: const PageStorageKey('settings-sections'),
                     padding: const EdgeInsets.fromLTRB(12, 16, 0, 16),
                     children: [
-                      for (final (i, (title, _)) in sections.indexed)
+                      for (final (i, (title, icon, _)) in sections.indexed)
                         Padding(
                           padding: const EdgeInsets.only(bottom: 2),
                           child: Material(
                             type: MaterialType.transparency,
                             child: ListTile(
                               dense: true,
+                              contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                              ),
+                              minLeadingWidth: 20,
+                              horizontalTitleGap: 10,
+                              leading: Icon(icon, size: 19),
                               title: Text(title),
                               selected: i == current,
                               selectedColor: theme.colorScheme.onSurface,
@@ -323,6 +345,12 @@ class _SettingsPageState extends State<SettingsPage> {
                     ],
                   ),
                 ),
+                const VerticalDivider(
+                  width: 24,
+                  thickness: 0.5,
+                  indent: 16,
+                  endIndent: 16,
+                ),
                 Expanded(
                   child: ListView(
                     key: PageStorageKey(sections[current].$1),
@@ -330,7 +358,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       for (final child in [
                         ?error,
-                        ...cards(sections[current].$2),
+                        ...cards(sections[current].$3),
                       ])
                         Align(
                           alignment: Alignment.topLeft,
@@ -370,7 +398,9 @@ class AppearanceSettings extends StatelessWidget {
         !appearance.followsSystem &&
         !appearance.reduceTransparency;
     final value = highContrast ? 0.0 : appearance.transparency(context);
-    return SectionCard(
+    Widget group({required Widget child}) =>
+        depth ? child : SectionCard(child: child);
+    return group(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -480,10 +510,10 @@ class AppearanceSettings extends StatelessWidget {
               ),
             ),
           ),
-          const SizedBox(height: 20),
+          if (depth) const Divider(height: 32) else const SizedBox(height: 20),
           ThemeColors(russian: russian, system: depth),
           if (depth) ...[
-            const SizedBox(height: 20),
+            const Divider(height: 32),
             Text(
               'Материал интерфейса',
               style: Theme.of(context).textTheme.titleMedium,
@@ -526,7 +556,7 @@ class AppearanceSettings extends StatelessWidget {
             ),
           ],
           if (depth && Platform.isMacOS) ...[
-            const SizedBox(height: 20),
+            const Divider(height: 32),
             Text(
               'Плеер в строке меню',
               style: Theme.of(context).textTheme.titleMedium,
@@ -583,15 +613,20 @@ class _ThemePreview extends StatelessWidget {
       );
       return Expanded(
         child: ColoredBox(
-          color: theme.scaffoldBackgroundColor,
+          color: WaloneDesign.workspaceBackground(brightness),
           child: Row(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Expanded(child: ColoredBox(color: colors.surfaceContainerHigh)),
+              const Spacer(),
               Expanded(
                 flex: 3,
-                child: Padding(
-                  padding: const EdgeInsets.all(8),
+                child: Container(
+                  margin: const EdgeInsets.fromLTRB(0, 5, 5, 5),
+                  decoration: BoxDecoration(
+                    color: colors.surface,
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  padding: const EdgeInsets.all(6),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [

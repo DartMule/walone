@@ -382,19 +382,16 @@ class _WorkspacePageState extends State<WorkspacePage>
               )
             : null,
       );
+      final theme = Theme.of(context);
+      final background = WaloneDesign.workspaceBackground(theme.brightness);
       return Scaffold(
-        body: DecoratedBox(
-          decoration: BoxDecoration(
-            color: Theme.of(context).scaffoldBackgroundColor,
-          ),
-          child: Row(
-            children: [
-              if (wide)
-                GlassBackdrop.color(
-                  Theme.of(context).scaffoldBackgroundColor,
-                  child: sidebar,
-                ),
-              Expanded(
+        backgroundColor: background,
+        body: Row(
+          children: [
+            if (wide) GlassBackdrop.color(background, child: sidebar),
+            Expanded(
+              child: _WorkspaceSheet(
+                wide: wide,
                 child: Stack(
                   key: const ValueKey('workspace-content'),
                   children: [
@@ -402,12 +399,12 @@ class _WorkspacePageState extends State<WorkspacePage>
                       child: RepaintBoundary(
                         child: Center(
                           child: ConstrainedBox(
-                            // Сцена «Фокуса» идёт до краёв окна.
+                            // Сцена «Фокуса» идёт до краёв карточки.
                             constraints: BoxConstraints(
                               maxWidth: _section == 4 ? double.infinity : 1320,
                             ),
                             child: GlassBackdrop.color(
-                              Theme.of(context).scaffoldBackgroundColor,
+                              theme.colorScheme.surface,
                               child: page,
                             ),
                           ),
@@ -431,8 +428,8 @@ class _WorkspacePageState extends State<WorkspacePage>
                   ],
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
         bottomNavigationBar: Column(
           mainAxisSize: MainAxisSize.min,
@@ -488,6 +485,94 @@ class _WorkspacePageState extends State<WorkspacePage>
         ),
       );
     },
+  );
+}
+
+/// Одна поверхность для всех разделов, включая панораму «Фокуса».
+class _WorkspaceSheet extends StatelessWidget {
+  const _WorkspaceSheet({required this.wide, required this.child});
+
+  final bool wide;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final colors = theme.colorScheme;
+    final glass = GlassTheme.of(context);
+    final contrast = glass.highContrast || MediaQuery.highContrastOf(context);
+    final depth = contrast || glass.tier.tier == GlassTier.opaque
+        ? 0.0
+        : 1 - glass.finish.tint.a;
+    final inset = wide ? 12.0 : 8.0;
+    final radius = BorderRadius.circular(WaloneDesign.workspaceRadius);
+    return Padding(
+      padding: EdgeInsets.fromLTRB(wide ? 0 : inset, inset, inset, inset),
+      child: DecoratedBox(
+        key: const ValueKey('workspace-sheet'),
+        decoration: BoxDecoration(
+          color: colors.surface,
+          borderRadius: radius,
+          boxShadow: [
+            if (depth > 0) ...[
+              BoxShadow(
+                color: colors.shadow.withValues(alpha: 0.22 * depth),
+                blurRadius: 18,
+                offset: const Offset(0, 5),
+              ),
+              BoxShadow(
+                color: colors.shadow.withValues(alpha: 0.12 * depth),
+                blurRadius: 3,
+                offset: const Offset(0, 1),
+              ),
+            ],
+          ],
+        ),
+        child: DecoratedBox(
+          position: DecorationPosition.foreground,
+          decoration: BoxDecoration(
+            borderRadius: radius,
+            border: Border.all(
+              color: contrast
+                  ? colors.outline
+                  : colors.onSurface.withValues(alpha: 0.09),
+              width: contrast ? 1 : 0.5,
+            ),
+          ),
+          child: ClipRRect(
+            borderRadius: radius,
+            // В широком окне системные кнопки целиком над боковым меню.
+            child: MediaQuery.removePadding(
+              context: context,
+              removeTop: wide,
+              child: child,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+BoxDecoration _sidebarSelection(BuildContext context) {
+  final colors = Theme.of(context).colorScheme;
+  final appearance = WaloneGlassHost.maybeOf(context);
+  final contrast =
+      MediaQuery.highContrastOf(context) ||
+      (appearance?.increaseContrast ?? false);
+  final depth = contrast ? 0.0 : appearance?.transparency(context) ?? 1.0;
+  return BoxDecoration(
+    color: colors.surface,
+    borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
+    border: contrast ? Border.all(color: colors.outline) : null,
+    boxShadow: [
+      if (depth > 0)
+        BoxShadow(
+          color: colors.shadow.withValues(alpha: 0.16 * depth),
+          blurRadius: 6,
+          offset: const Offset(0, 2),
+        ),
+    ],
   );
 }
 
@@ -559,17 +644,9 @@ class WorkspaceSidebar extends StatelessWidget {
         rail: true,
       ),
     );
-    return Container(
+    return SizedBox(
       // Центр значков совпадает с серединой группы кнопок окна macOS.
       width: theme.platform == TargetPlatform.macOS ? 78 : 64,
-      decoration: BoxDecoration(
-        border: Border(
-          right: BorderSide(
-            color: theme.colorScheme.outlineVariant,
-            width: 0.5,
-          ),
-        ),
-      ),
       child: Column(
         children: [
           Padding(
@@ -645,166 +722,145 @@ class WorkspaceSidebar extends StatelessWidget {
 
     return SizedBox(
       width: 224,
-      child: DecoratedBox(
-        decoration: BoxDecoration(
-          border: Border(
-            right: BorderSide(
-              color: theme.colorScheme.outlineVariant,
-              width: 0.5,
-            ),
-          ),
-        ),
-        child: FrostedPanel(
-          radius: 0,
-          sidebar: true,
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: EdgeInsets.fromLTRB(
-                  22,
-                  12 + MediaQuery.paddingOf(context).top,
-                  16,
-                  16,
-                ),
-                child: Row(
-                  children: [
-                    if (music != null)
-                      MusicLogo(music: music!)
-                    else
-                      Icon(
-                        Icons.graphic_eq_rounded,
-                        color: theme.colorScheme.primary,
-                        size: 27,
-                      ),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: timer == null
-                          ? const _SidebarBrand()
-                          : _SidebarTimerTitle(
-                              timer: timer!,
-                              showTimers: selected != 4,
-                              onOpen: () => onSelected(4),
-                            ),
-                    ),
-                  ],
-                ),
+      child: Material(
+        type: MaterialType.transparency,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: EdgeInsets.fromLTRB(
+                22,
+                12 + MediaQuery.paddingOf(context).top,
+                16,
+                16,
               ),
-              Expanded(
-                child: LayoutBuilder(
-                  builder: (context, constraints) {
-                    final row = tileHeight + 4;
-                    const headingHeight = 28.0;
-                    final minimumHeight = row * 6 + headingHeight * 2 + 16;
-                    final height = constraints.maxHeight.clamp(
-                      minimumHeight,
-                      double.infinity,
-                    );
-                    final index = _destinations.indexWhere(
-                      (item) => item.id == selected,
-                    );
-                    final top = index == 5
-                        ? height - row - 8
-                        : headingHeight +
-                              index * row +
-                              (index >= 2 ? headingHeight : 0);
-                    Widget heading(String label) => SizedBox(
-                      height: headingHeight,
-                      child: Padding(
-                        padding: const EdgeInsets.only(left: 22, top: 6),
-                        child: Text(label, style: theme.textTheme.labelMedium),
-                      ),
-                    );
-                    return SingleChildScrollView(
-                      child: SizedBox(
-                        height: height,
-                        child: Stack(
-                          children: [
-                            AnimatedPositioned(
-                              duration: MediaQuery.disableAnimationsOf(context)
-                                  ? Duration.zero
-                                  : WaloneDesign.motion,
-                              curve: Curves.easeOutCubic,
-                              left: 10,
-                              right: 10,
-                              top: top + 2,
-                              height: tileHeight,
-                              child: IgnorePointer(
-                                child: DecoratedBox(
-                                  key: const ValueKey(
-                                    'sidebar-selection-bubble',
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: theme.colorScheme.primaryContainer,
-                                    borderRadius: BorderRadius.circular(
-                                      WaloneDesign.controlRadius,
-                                    ),
-                                  ),
-                                ),
+              child: Row(
+                children: [
+                  if (music != null)
+                    MusicLogo(music: music!)
+                  else
+                    Icon(
+                      Icons.graphic_eq_rounded,
+                      color: theme.colorScheme.primary,
+                      size: 27,
+                    ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: timer == null
+                        ? const _SidebarBrand()
+                        : _SidebarTimerTitle(
+                            timer: timer!,
+                            showTimers: selected != 4,
+                            onOpen: () => onSelected(4),
+                          ),
+                  ),
+                ],
+              ),
+            ),
+            Expanded(
+              child: LayoutBuilder(
+                builder: (context, constraints) {
+                  final row = tileHeight + 4;
+                  const headingHeight = 28.0;
+                  final minimumHeight = row * 6 + headingHeight * 2 + 16;
+                  final height = constraints.maxHeight.clamp(
+                    minimumHeight,
+                    double.infinity,
+                  );
+                  final index = _destinations.indexWhere(
+                    (item) => item.id == selected,
+                  );
+                  final top = index == 5
+                      ? height - row - 8
+                      : headingHeight +
+                            index * row +
+                            (index >= 2 ? headingHeight : 0);
+                  Widget heading(String label) => SizedBox(
+                    height: headingHeight,
+                    child: Padding(
+                      padding: const EdgeInsets.only(left: 22, top: 6),
+                      child: Text(label, style: theme.textTheme.labelMedium),
+                    ),
+                  );
+                  return SingleChildScrollView(
+                    child: SizedBox(
+                      height: height,
+                      child: Stack(
+                        children: [
+                          AnimatedPositioned(
+                            duration: MediaQuery.disableAnimationsOf(context)
+                                ? Duration.zero
+                                : WaloneDesign.motion,
+                            curve: Curves.easeOutCubic,
+                            left: 10,
+                            right: 10,
+                            top: top + 2,
+                            height: tileHeight,
+                            child: IgnorePointer(
+                              child: DecoratedBox(
+                                key: const ValueKey('sidebar-selection-bubble'),
+                                decoration: _sidebarSelection(context),
                               ),
                             ),
-                            Column(
-                              crossAxisAlignment: CrossAxisAlignment.stretch,
-                              children: [
-                                heading('Работа'),
-                                destination(0),
-                                destination(1),
-                                heading('Звук'),
-                                for (var index = 2; index < 5; index++)
-                                  destination(index),
-                                Expanded(
-                                  child: Align(
-                                    alignment: Alignment.bottomCenter,
-                                    child: player == null
-                                        ? music == null
-                                              ? const SizedBox.shrink()
-                                              : _SidebarPlaylists(
-                                                  music: music!,
-                                                  active: selected == 1,
-                                                  onOpen: () => onSelected(1),
-                                                )
-                                        : Padding(
-                                            padding: const EdgeInsets.all(10),
-                                            child: FrostedPanel(
-                                              key: const ValueKey(
-                                                'sidebar-player-card',
-                                              ),
-                                              // Прокрутка внутри: края карточки
-                                              // целы и в низком окне.
-                                              child: ScrollConfiguration(
-                                                behavior:
-                                                    ScrollConfiguration.of(
-                                                      context,
-                                                    ).copyWith(
-                                                      scrollbars: false,
-                                                    ),
-                                                child: SingleChildScrollView(
-                                                  child: RepaintBoundary(
-                                                    child: player!,
-                                                  ),
+                          ),
+                          Column(
+                            crossAxisAlignment: CrossAxisAlignment.stretch,
+                            children: [
+                              heading('Работа'),
+                              destination(0),
+                              destination(1),
+                              heading('Звук'),
+                              for (var index = 2; index < 5; index++)
+                                destination(index),
+                              Expanded(
+                                child: Align(
+                                  alignment: Alignment.bottomCenter,
+                                  child: player == null
+                                      ? music == null
+                                            ? const SizedBox.shrink()
+                                            : _SidebarPlaylists(
+                                                music: music!,
+                                                active: selected == 1,
+                                                onOpen: () => onSelected(1),
+                                              )
+                                      : Padding(
+                                          padding: const EdgeInsets.all(10),
+                                          child: FrostedPanel(
+                                            key: const ValueKey(
+                                              'sidebar-player-card',
+                                            ),
+                                            // Прокрутка внутри: края карточки
+                                            // целы и в низком окне.
+                                            child: ScrollConfiguration(
+                                              behavior: ScrollConfiguration.of(
+                                                context,
+                                              ).copyWith(scrollbars: false),
+                                              child: SingleChildScrollView(
+                                                child: RepaintBoundary(
+                                                  child: player!,
                                                 ),
                                               ),
                                             ),
                                           ),
-                                  ),
+                                        ),
                                 ),
-                                const Padding(
-                                  padding: EdgeInsets.symmetric(horizontal: 16),
-                                  child: Divider(height: 8),
-                                ),
-                                destination(5),
-                                const SizedBox(height: 8),
-                              ],
-                            ),
-                          ],
-                        ),
+                              ),
+                              const Padding(
+                                padding: EdgeInsets.symmetric(horizontal: 16),
+                                child: Divider(height: 8),
+                              ),
+                              destination(5),
+                              const SizedBox(height: 8),
+                            ],
+                          ),
+                        ],
                       ),
-                    );
-                  },
-                ),
+                    ),
+                  );
+                },
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -879,15 +935,26 @@ class _SidebarDestinationState extends State<_SidebarDestination>
       ),
     );
     if (widget.rail) {
-      return IconButton(
-        tooltip: widget.title,
-        isSelected: widget.active,
-        style: IconButton.styleFrom(
-          fixedSize: const Size.square(48),
-          backgroundColor: widget.active ? colors.primaryContainer : null,
+      return DecoratedBox(
+        decoration: widget.active
+            ? _sidebarSelection(context)
+            : const BoxDecoration(),
+        child: Material(
+          type: MaterialType.transparency,
+          child: IconButton(
+            tooltip: widget.title,
+            isSelected: widget.active,
+            style: IconButton.styleFrom(
+              fixedSize: const Size.square(44),
+              backgroundColor: Colors.transparent,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(WaloneDesign.cardRadius),
+              ),
+            ),
+            onPressed: open,
+            icon: icon,
+          ),
         ),
-        onPressed: open,
-        icon: icon,
       );
     }
     return ListTile(

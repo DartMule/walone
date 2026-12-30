@@ -1450,6 +1450,18 @@ void main() {
         isNotNull,
       );
       void expectSharedGlass(double opacity, GlassTier tier) {
+        final sheet = find.byKey(const ValueKey('workspace-sheet'));
+        final decoration =
+            tester.widget<DecoratedBox>(sheet).decoration as BoxDecoration;
+        expect(
+          decoration.color,
+          Theme.of(tester.element(sheet)).colorScheme.surface,
+        );
+        expect(decoration.borderRadius, BorderRadius.circular(20));
+        expect(
+          decoration.boxShadow!.isEmpty,
+          tier == GlassTier.opaque || increaseContrast,
+        );
         final surfaces = find.byType(FrostedPanel, skipOffstage: false);
         expect(surfaces.evaluate(), isNotEmpty);
         for (final element in surfaces.evaluate()) {
@@ -1720,6 +1732,12 @@ void main() {
       tester.view.physicalSize = const Size(920, 820);
       await settle();
       final sidebar = find.byType(WorkspaceSidebar);
+      final sheet = find.byKey(const ValueKey('workspace-sheet'));
+      final sheetRect = tester.getRect(sheet);
+      expect(sheetRect.left, tester.getRect(sidebar).right);
+      expect(sheetRect.top, 12);
+      expect(sheetRect.right, 920 - 12);
+      expect(tester.getRect(find.byType(KeyboardPage)), sheetRect);
       final platform = Theme.of(tester.element(sidebar)).platform;
       expect(
         tester.getSize(sidebar).width,
@@ -1752,7 +1770,7 @@ void main() {
         // Выделение меню — стабильная заливка, независимо от прозрачности панелей.
         final selectedFill = Theme.of(tester.element(bubble))
             .colorScheme
-            .primaryContainer;
+            .surface;
         for (final transparency in [0.0, 0.5, 1.0]) {
           appearance.setTransparency(transparency);
           await settle();

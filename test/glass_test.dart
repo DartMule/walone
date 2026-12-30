@@ -318,9 +318,8 @@ void main() {
       );
       expect(
         surfaces,
-        findsNWidgets(3),
-        reason:
-            'Карточка, вкладки и пузырёк используют общий стеклянный материал',
+        findsNWidgets(2),
+        reason: 'Вкладки и пузырёк используют общий стеклянный материал',
       );
       for (final value in [0.0, 0.5, 1.0]) {
         appearance.setTransparency(value);

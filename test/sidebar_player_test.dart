@@ -18,7 +18,7 @@ import 'package:walone/workspace.dart';
 import 'media_fakes.dart';
 
 void main() {
-  testWidgets('Разделитель узкого меню идёт от верхнего края окна macOS', (
+  testWidgets('Значки узкого меню выровнены по центру кнопок окна macOS', (
     tester,
   ) async {
     await tester.pumpWidget(
@@ -35,21 +35,10 @@ void main() {
         ),
       ),
     );
-    final border = find.descendant(
-      of: find.byType(WorkspaceSidebar),
-      matching: find.byWidgetPredicate(
-        (widget) => switch (widget) {
-          DecoratedBox(
-            decoration: BoxDecoration(
-              border: Border(right: BorderSide(width: 0.5)),
-            ),
-          ) =>
-            true,
-          _ => false,
-        },
-      ),
+    expect(
+      tester.getTopRight(find.byType(WorkspaceSidebar)),
+      const Offset(78, 0),
     );
-    expect(tester.getTopRight(border), const Offset(78, 0));
     final logo = find.byIcon(Icons.graphic_eq_rounded);
     expect(tester.getTopLeft(logo).dy, 40);
     expect(tester.getCenter(logo).dx, closeTo(39, 0.5));
