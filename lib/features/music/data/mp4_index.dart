@@ -10,6 +10,7 @@ typedef _Box = ({String type, int start, int size});
 Future<void> indexFragments(File file) async {
   final draft = File('${file.path}.index');
   final input = await file.open();
+  var ready = false;
   try {
     final length = await input.length();
     Future<_Box?> box(int start) async {
@@ -88,11 +89,16 @@ Future<void> indexFragments(File file) async {
     } finally {
       await output.close();
     }
-    await draft.rename(file.path);
+    ready = true;
   } on RangeError {
     // Незнакомое оглавление: файл остаётся как был.
   } finally {
     await input.close();
-    if (await draft.exists()) await draft.delete();
+    try {
+      // Windows не заменяет файл, пока он открыт.
+      if (ready) await draft.rename(file.path);
+    } finally {
+      if (await draft.exists()) await draft.delete();
+    }
   }
 }
