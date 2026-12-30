@@ -979,6 +979,7 @@ class MusicCubit extends Cubit<MusicState> {
   final _saves = <String, Future<void>>{};
 
   Future<void> _download(MusicTrack track, MusicProcess worker) async {
+    final versions = repository.versions;
     final folder = await Directory.systemTemp.createTemp('walone-download-');
     try {
       final file = File(p.join(folder.path, track.filename));
@@ -992,7 +993,18 @@ class MusicCubit extends Cubit<MusicState> {
         }
         await load(track, file, worker);
       }
-      await saveOnline(track, file, check: worker.check);
+      await saveOnline(
+        track,
+        file,
+        check: () {
+          worker.check();
+          // Синхронизация могла выбрать иную запись: загружен звук прежней.
+          if (repository.library.track(track.id) != null &&
+              repository.versions.replacedSince(versions, track.id)) {
+            throw StateError('Запись заменили. Скачайте трек ещё раз');
+          }
+        },
+      );
     } finally {
       await folder.delete(recursive: true);
     }
@@ -1068,17 +1080,23 @@ class MusicCubit extends Cubit<MusicState> {
       sourceID: track.sourceID!.substring('online:'.length),
       artists: track.artists,
     );
-    try {
+    void verify() {
       check?.call();
       // Пока файл грузился, трек могли удалить: возвращать его нельзя.
       if (repository.library.track(track.id) == null) {
         throw StateError('Этого онлайн-трека больше нет в медиатеке');
       }
+    }
+
+    try {
+      verify();
       await repository.carryExtras(track, prepared);
       await accept(
         [prepared],
         playlistID: allMusicID,
         replacingOnline: track.id,
+        // Удаление или замена могли уже стоять в очереди.
+        check: verify,
       );
       // Без сети обложку уже не взять, поэтому недостающая загружается сразу.
       if (repository.library.track(prepared.id) case final saved?) {
@@ -1203,7 +1221,9 @@ class MusicCubit extends Cubit<MusicState> {
     bool onTop = false,
     // Фоновое обновление не меняет открытый список и очередь.
     bool background = false,
+    void Function()? check,
   }) => _transaction(() async {
+    check?.call();
     final (library, moved) = await _replaceOnline(tracks, replacingOnline);
     final replaced = {
       if (replacingOnline != null && library.track(replacingOnline) == null)
@@ -1366,6 +1386,7 @@ class MusicCubit extends Cubit<MusicState> {
         ? playlist.id
         : allMusicID;
     _error = null;
+    _gestures++;
     onUserPlay?.call();
     await _reset();
     await repository.commit(
@@ -1476,6 +1497,15 @@ class MusicCubit extends Cubit<MusicState> {
     _skipped = 0;
     _intent = true;
     await _start();
+  });
+
+  /// Переход к продолжению волны: ненайденное пропускается, как и в очереди.
+  Future<void> resumeWave(String id) => _run(() async {
+    if (repository.library.playingID != waveMusicID) return;
+    _advanced = true;
+    _skipped = 0;
+    _intent = true;
+    await _switch(id);
   });
 
   /// Продолжает волну. Далёкое прошлое уходит, чтобы очередь не росла.

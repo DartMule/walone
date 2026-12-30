@@ -43,6 +43,9 @@ class MusicWave {
   int? _waiting;
   bool _closed = false;
 
+  /// Подбирается продолжение. Кнопку волны это не занимает.
+  bool extending = false;
+
   static const _seeds = 5;
   static const _batch = 25;
 
@@ -52,10 +55,14 @@ class MusicWave {
     if (_closed || _subscription != null) return;
     try {
       if (await _store.read() case final saved?) {
-        _played = (saved['played'] as List).cast<String>();
-        _heard = (saved['heard'] as List).cast<String>().toSet();
-        _hidden = (saved['hidden'] as List).cast<String>().toSet();
-        _skips = (saved['skips'] as Map).cast<String, int>();
+        // Копии сразу проверяют типы: иначе ошибка всплыла бы при подборе.
+        final played = List<String>.from(saved['played'] as List);
+        final heard = Set<String>.from(saved['heard'] as List);
+        final hidden = Set<String>.from(saved['hidden'] as List);
+        _skips = Map<String, int>.from(saved['skips'] as Map);
+        _played = played;
+        _heard = heard;
+        _hidden = hidden;
       }
     } catch (_) {
       // Без памяти волна только хуже подбирает.
@@ -169,7 +176,9 @@ class MusicWave {
         _save();
       }
     }
-    if (!playing(library) || loading.value || _extended == id) return;
+    if (!playing(library) || loading.value || extending || _extended == id) {
+      return;
+    }
     final index = library.wave.indexWhere((t) => t.id == id);
     if (library.wave.length - 1 - index > 5) return;
     // Неудачу повторит следующий трек, а не каждое обновление плеера.
@@ -181,12 +190,12 @@ class MusicWave {
   /// дальше. Без сети новую попытку даёт следующее нажатие «Дальше» или Play.
   void ended() {
     _waiting = music.gestures;
-    if (!loading.value) unawaited(_extend());
+    if (!loading.value && !extending) unawaited(_extend());
   }
 
   Future<void> _extend() async {
     if (music.offline.value) return;
-    loading.value = true;
+    extending = true;
     try {
       final tracks = await _pick();
       if (_closed) return;
@@ -196,15 +205,12 @@ class MusicWave {
       final library = music.repository.library;
       final index = library.wave.indexWhere((t) => t.id == library.trackID);
       if (playing(library) && index >= 0 && index + 1 < library.wave.length) {
-        await music.play(
-          trackID: library.wave[index + 1].id,
-          playlistID: waveMusicID,
-        );
+        await music.resumeWave(library.wave[index + 1].id);
       }
     } catch (_) {
       // Попробует следующий трек или конец очереди.
     } finally {
-      if (!_closed) loading.value = false;
+      extending = false;
     }
   }
 

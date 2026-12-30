@@ -8,6 +8,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
 import 'package:walone/core/design_system.dart';
 import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/data/online_audio.dart';
 import 'package:walone/features/music/data/track_search.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
@@ -319,6 +320,49 @@ void main() {
       expect(library().wave.map((t) => t.title), ['новая']);
     });
 
+    test('Дождавшись продолжения, волна пропускает ненайденное', () async {
+      music.wave.radio = (_) async => [song('1')];
+      final more = Completer<List<MusicTrack>>();
+      await music.wave.start();
+      await until(() => music.state.playing);
+      music.wave.radio = (_) => more.future;
+      final load = repository.online.loader!;
+      repository.online.loader = (track, target, worker) => track.title == 'нет'
+          ? throw OnlineUnavailable('записи нет')
+          : load(track, target, worker);
+      await until(() => !music.wave.extending);
+      await music.next();
+      more.complete([song('нет'), song('есть')]);
+      await until(() => current().title == 'есть' && music.state.playing);
+    });
+
+    test('Испорченная память волны не мешает её включить', () async {
+      await music.close();
+      for (final broken in <Map<String, Object>>[
+        {
+          'played': [null],
+          'heard': <String>[],
+          'hidden': <String>[],
+          'skips': <String, int>{},
+        },
+        {
+          'played': <String>[],
+          'heard': <String>[],
+          'hidden': <String>[],
+          'skips': {'x': 'y'},
+        },
+      ]) {
+        await File(p.join(root.path, 'Wave.json'))
+            .writeAsString(jsonEncode(broken));
+        await open();
+        await music.wave.start();
+        expect(music.wave.error.value, isNull);
+        expect(library().wave, isNotEmpty);
+        await music.close();
+      }
+      await open();
+    });
+
     test('Без сети видна причина, играющее не обрывается', () async {
       await music.play(trackID: own.id, playlistID: allMusicID);
       await until(() => music.state.playing);
@@ -356,7 +400,7 @@ void main() {
       music.wave.radio = (_) async => throw const SocketException('нет сети');
       await music.next();
       await music.next();
-      await until(() => !music.wave.loading.value);
+      await until(() => !music.wave.loading.value && !music.wave.extending);
       expect(current().title, '2');
       music.wave.radio = (_) async => [song('3')];
       await music.next();
@@ -371,7 +415,7 @@ void main() {
         return [song('$asked')];
       };
       await music.wave.start();
-      await until(() => !music.wave.loading.value);
+      await until(() => !music.wave.loading.value && !music.wave.extending);
       await music.setOffline(true);
       final before = asked;
       await music.next();
