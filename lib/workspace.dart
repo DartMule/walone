@@ -570,7 +570,8 @@ class WorkspaceSidebar extends StatelessWidget {
       ),
     );
     return Container(
-      width: 64,
+      // Уже кнопок окна macOS меню быть не должно: линия шла бы по ним.
+      width: Platform.isMacOS ? 80 : 64,
       decoration: BoxDecoration(
         border: Border(
           right: BorderSide(
