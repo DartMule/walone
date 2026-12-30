@@ -7,6 +7,7 @@ import 'package:walone/core/widgets.dart';
 import 'package:walone/features/music/data/music_repository.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
+import 'package:walone/features/music/presentation/music_page.dart';
 import 'package:walone/features/music/presentation/now_playing.dart';
 
 import 'media_fakes.dart';
@@ -141,6 +142,51 @@ void main() {
     await until(tester, () => music.state.library.liked!.trackIDs.isEmpty);
     expect(music.state.library.liked?.trackIDs, isEmpty);
     expect(music.state.library.tracks, hasLength(1));
+  });
+
+  testWidgets('«•••» в плеере открывает меню трека', (tester) async {
+    await start(tester);
+    final online = MusicTrack.online(
+      key: 'itunes:1',
+      title: 'Онлайн',
+      artists: ['Автор'],
+      duration: 200,
+    );
+    await tester.runAsync(() async {
+      music.repository.online.loader = (_, file, _) =>
+          file.writeAsString('200');
+      await music.accept([online], playlistID: allMusicID);
+      await music.play(trackID: online.id, playlistID: allMusicID);
+    });
+    final wanted = <String>[];
+    await tester.pumpWidget(
+      BlocProvider.value(
+        value: music,
+        child: MaterialApp(
+          theme: WaloneDesign.theme(Brightness.light),
+          home: Scaffold(
+            body: MusicPlayerBar(onFindOther: (t) => wanted.add(t.title)),
+          ),
+        ),
+      ),
+    );
+    await settle(tester);
+    await tap(tester, find.byTooltip('Открыть плеер на всё окно'));
+    await tap(tester, find.byTooltip('Действия с треком'));
+    // Места в списке у плеера нет, переставлять и выделять нечего.
+    expect(find.text('Выбрать несколько'), findsNothing);
+    expect(find.text('Переместить выше'), findsNothing);
+    await tap(tester, find.text('Добавить в плейлист…'));
+    await tap(tester, find.text('Готово'));
+    await tap(tester, find.byTooltip('Действия с треком'));
+    // Песня сменилась при открытом меню: действие относится к прежней.
+    await tester.runAsync(
+      () => music.play(trackID: track.id, playlistID: allMusicID),
+    );
+    await settle(tester);
+    await tap(tester, find.text('Найти другую запись…'));
+    expect(wanted, ['Онлайн']);
+    expect(find.byType(NowPlaying), findsNothing);
   });
 
   testWidgets('Текст и очередь берут системный размер шрифта', (tester) async {

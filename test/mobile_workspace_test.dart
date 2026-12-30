@@ -185,6 +185,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byTooltip('Свернуть'), findsOneWidget);
     expect(find.text('2:00'), findsOneWidget);
+    // После поворота мини-плеер под большим уже другой, меню работает.
+    tester.view.physicalSize = const Size(1024, 768);
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Действия с треком'));
+    await tester.pumpAndSettle();
+    expect(find.text('Изменить трек…'), findsOneWidget);
+    await tester.tapAt(const Offset(10, 10));
+    tester.view.physicalSize = const Size(360, 720);
+    await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Таймер сна'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('Своё время'));

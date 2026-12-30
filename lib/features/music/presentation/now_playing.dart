@@ -12,6 +12,7 @@ import '../../timer/presentation/sleep_timer_cubit.dart';
 import '../../timer/presentation/timer_cubit.dart';
 import '../domain/music.dart';
 import 'cover_color.dart';
+import 'import_cubit.dart';
 import 'music_cubit.dart';
 import 'player_view.dart';
 
@@ -22,6 +23,7 @@ class NowPlaying extends StatelessWidget {
     this.russian = true,
     this.output,
     this.queue = false,
+    this.menu,
   });
   final bool russian;
   final Widget? output;
@@ -29,16 +31,21 @@ class NowPlaying extends StatelessWidget {
   /// Открыть сразу с очередью.
   final bool queue;
 
+  /// Кнопка «•••» для трека из медиатеки.
+  final Widget Function(MusicTrack track)? menu;
+
   static Future<void> open(
     BuildContext context, {
     bool russian = true,
     Widget? output,
     bool queue = false,
+    Widget Function(MusicTrack track)? menu,
   }) {
     final music = context.read<MusicCubit>();
     final atmosphere = context.read<AtmosphereCubit?>();
     final timer = context.read<TimerCubit?>();
     final sleep = context.read<SleepTimerCubit?>();
+    final importer = context.read<ImportCubit?>();
     final motion = MediaQuery.disableAnimationsOf(context)
         ? Duration.zero
         : const Duration(milliseconds: 300);
@@ -52,8 +59,14 @@ class NowPlaying extends StatelessWidget {
             if (atmosphere != null) BlocProvider.value(value: atmosphere),
             if (timer != null) BlocProvider.value(value: timer),
             if (sleep != null) BlocProvider.value(value: sleep),
+            if (importer != null) BlocProvider.value(value: importer),
           ],
-          child: NowPlaying(russian: russian, output: output, queue: queue),
+          child: NowPlaying(
+            russian: russian,
+            output: output,
+            queue: queue,
+            menu: menu,
+          ),
         ),
         transitionsBuilder: (_, animation, _, child) => SlideTransition(
           position: animation.drive(
@@ -120,7 +133,12 @@ class NowPlaying extends StatelessWidget {
             autofocus: true,
             child: Scaffold(
               backgroundColor: Colors.black,
-              body: PlayerView(russian: russian, output: output, queue: queue),
+              body: PlayerView(
+                russian: russian,
+                output: output,
+                queue: queue,
+                menu: menu,
+              ),
             ),
           ),
         ),
