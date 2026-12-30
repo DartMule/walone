@@ -1,4 +1,5 @@
 #include "music_waveform.h"
+#include "music_bands.h"
 
 #include <windows.h>
 #include <mfapi.h>
@@ -35,6 +36,7 @@ MusicWaveformReader::Batch MusicWaveformReader::Read() {
   std::lock_guard<std::mutex> lock(state_->mutex);
   Batch result;
   result.levels.swap(state_->batch.levels);
+  result.bands.swap(state_->batch.bands);
   result.done = state_->batch.done;
   result.failed = state_->batch.failed;
   return result;
@@ -61,6 +63,7 @@ void MusicWaveformReader::Decode(const std::shared_ptr<State>& state,
     const UINT32 channels = MFGetAttributeUINT32(type.Get(), MF_MT_AUDIO_NUM_CHANNELS, 0);
     if (rate < 50 || rate > 384000 || channels == 0 || channels > 32)
       throw std::runtime_error("Некорректный формат звука");
+    MusicBands filters(channels, rate);
     size_t block = static_cast<size_t>(rate / 50) * channels;
     size_t count = 0;
     size_t total = 0;
@@ -80,14 +83,16 @@ void MusicWaveformReader::Decode(const std::shared_ptr<State>& state,
         Check(sample->ConvertToContiguousBuffer(&buffer));
         BYTE* bytes = nullptr;
         DWORD length = 0;
-        std::vector<double> levels;
+        std::vector<double> levels, bands;
         Check(buffer->Lock(&bytes, nullptr, &length));
         const auto* pcm = reinterpret_cast<const float*>(bytes);
         for (size_t i = 0; i < length / sizeof(float) && total < 21600 * 50; ++i) {
           const double value = std::isfinite(pcm[i]) ? pcm[i] : 0;
           energy += value * value;
+          filters.Add(count % channels, value);
           if (++count == block) {
             levels.push_back(std::clamp(std::sqrt(energy / static_cast<double>(count)), 0.0, 1.0));
+            filters.Flush(bands, count);
             ++total;
             // Границы целых кадров без накопления ошибки для частот вроде 11025 Гц.
             block = ((total + 1) * rate / 50 - total * rate / 50) * channels;
@@ -97,6 +102,7 @@ void MusicWaveformReader::Decode(const std::shared_ptr<State>& state,
         }
         buffer->Unlock();
         std::lock_guard<std::mutex> lock(state->mutex);
+        state->batch.bands.insert(state->batch.bands.end(), bands.begin(), bands.end());
         state->batch.levels.insert(state->batch.levels.end(), levels.begin(), levels.end());
       }
       if (flags & MF_SOURCE_READERF_ENDOFSTREAM) {
@@ -106,6 +112,7 @@ void MusicWaveformReader::Decode(const std::shared_ptr<State>& state,
     }
     if (end && count > 0 && !state->cancelled) {
       std::lock_guard<std::mutex> lock(state->mutex);
+      filters.Flush(state->batch.bands, count);
       state->batch.levels.push_back(std::clamp(std::sqrt(energy / static_cast<double>(count)), 0.0, 1.0));
     }
   } catch (...) {
@@ -116,5 +123,8 @@ void MusicWaveformReader::Decode(const std::shared_ptr<State>& state,
   std::lock_guard<std::mutex> lock(state->mutex);
   state->batch.failed = failed;
   state->batch.done = true;
-  if (failed || state->cancelled) state->batch.levels.clear();
+  if (failed || state->cancelled) {
+    state->batch.levels.clear();
+    state->batch.bands.clear();
+  }
 }

@@ -49,6 +49,8 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
   bool _capturePolicyScheduled = false;
   bool compactPlayer = true;
   TrayLayout trayLayout = TrayLayout.queue;
+  double backgroundPulse = 1;
+  bool pulseArtwork = false;
   ThemeMode themeMode = ThemeMode.system;
   Color _manualAccentColor = WaloneDesign.defaultAccent;
   Color? _systemAccentColor;
@@ -99,6 +101,8 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
         final manual = saved['transparency'];
         final follow = saved['followSystem'];
         final compact = saved['compactPlayer'];
+        final pulse = saved['backgroundPulse'];
+        final artwork = saved['pulseArtwork'];
         final mode = saved['themeMode'];
         final accent = saved['accentColor'];
         final systemAccent = saved['useSystemAccentColor'];
@@ -123,6 +127,10 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
           orElse: () => TrayLayout.queue,
         );
         compactPlayer = (compact as bool?) ?? true;
+        if (pulse is num && pulse.isFinite) {
+          backgroundPulse = pulse.toDouble().clamp(0, 1);
+        }
+        if (artwork is bool) pulseArtwork = artwork;
         useSystemAccentColor = (systemAccent as bool?) ?? false;
         _manualAccentColor = accent == null
             ? WaloneDesign.defaultAccent
@@ -264,6 +272,13 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
     _scheduleSave();
   }
 
+  void setPlayerEffects({required double background, required bool artwork}) {
+    if (!ready) return;
+    backgroundPulse = background;
+    pulseArtwork = artwork;
+    _scheduleSave();
+  }
+
   void setThemeMode(ThemeMode value) {
     if (!ready || themeMode == value) return;
     setState(() => themeMode = value);
@@ -315,6 +330,8 @@ class WaloneGlassHostState extends State<WaloneGlassHost>
       'followSystem': _followSystem,
       'compactPlayer': compactPlayer,
       if (Platform.isMacOS) 'trayLayout': trayLayout.name,
+      'backgroundPulse': backgroundPulse,
+      'pulseArtwork': pulseArtwork,
       'transparency': _manualTransparency,
       'themeMode': themeMode.name,
       'accentColor': _manualAccentColor.toARGB32(),

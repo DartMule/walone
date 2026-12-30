@@ -1,16 +1,26 @@
 import 'dart:io';
+import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_bloc/flutter_bloc.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:walone/core/widgets.dart';
 import 'package:walone/features/music/data/music_repository.dart';
+import 'package:walone/features/music/data/music_bands.dart';
+import 'package:walone/features/music/presentation/liquid_background.dart';
 import 'package:walone/features/music/domain/music.dart';
 import 'package:walone/features/music/presentation/music_cubit.dart';
 import 'package:walone/features/music/presentation/music_page.dart';
 import 'package:walone/features/music/presentation/now_playing.dart';
 
 import 'media_fakes.dart';
+
+class _Beat extends FakeWaveform {
+  @override
+  double pulse(double seconds) => 1;
+  @override
+  MusicBands bandsAt(double seconds) => (bass: 1, mid: .7, high: .5);
+}
 
 void main() {
   late Directory root;
@@ -44,7 +54,7 @@ void main() {
     await settle(tester);
   }
 
-  Future<void> start(WidgetTester tester) async {
+  Future<void> start(WidgetTester tester, {bool desktop = false}) async {
     players.clear();
     await tester.runAsync(() async {
       root = await Directory.systemTemp.createTemp('walone-player-');
@@ -57,7 +67,7 @@ void main() {
             return audio;
           },
         ),
-        waveformFactory: FakeWaveform.new,
+        waveformFactory: desktop ? _Beat.new : FakeWaveform.new,
       );
       await music.initialize();
       final file = await File('${root.path}/Sunrise.wav').writeAsString('120');
@@ -88,12 +98,153 @@ void main() {
         value: music,
         child: MaterialApp(
           theme: WaloneDesign.theme(Brightness.dark),
-          home: const NowPlaying(),
+          home: NowPlaying(desktop: desktop),
         ),
       ),
     );
     await settle(tester);
   }
+
+  testWidgets('Плеер на компьютере разделяет эффекты и скрывает кнопки', (
+    tester,
+  ) async {
+    await start(tester, desktop: true);
+    final mouse = await tester.createGesture(kind: PointerDeviceKind.mouse);
+    await mouse.addPointer(location: const Offset(10, 10));
+    addTearDown(mouse.removePointer);
+    final slider = find.byWidgetPredicate(
+      (w) => w is GainSlider && w.label == 'Сила реакции фона на ритм',
+    );
+    LiquidPainter gradient() =>
+        tester
+                .widget<CustomPaint>(
+                  find
+                      .byWidgetPredicate(
+                        (w) => w is CustomPaint && w.painter is LiquidPainter,
+                      )
+                      .last,
+                )
+                .painter!
+            as LiquidPainter;
+    double scale() => tester
+        .widget<Transform>(find.byKey(const ValueKey('cover-pulse')))
+        .transform
+        .getMaxScaleOnAxis();
+    expect(gradient().bass, 1);
+    expect(gradient().mid, .7);
+    expect(gradient().high, .5);
+    expect(scale(), 1);
+    await tester.tapAt(tester.getTopLeft(slider) + const Offset(4, 16));
+    await tester.pump();
+    expect(gradient().bass, lessThan(.1));
+    await tester.tap(find.byType(Switch));
+    await tester.pump();
+    expect(scale(), greaterThan(1));
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(slider, findsNothing);
+    expect(scale(), greaterThan(1));
+    await mouse.moveBy(const Offset(20, 10));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(slider.hitTestable(), findsOneWidget);
+    await tap(tester, find.text('Очередь'));
+    await tester.pump(const Duration(seconds: 4));
+    expect(slider.hitTestable(), findsOneWidget);
+  }, semanticsEnabled: false);
+
+  testWidgets('Включение диктора возвращает управление и отменяет таймер', (
+    tester,
+  ) async {
+    await start(tester, desktop: true);
+    final controls = find.text('Ритм фона');
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controls, findsNothing);
+    final handle = tester.ensureSemantics();
+    try {
+      await tester.pump();
+      await tester.pump(const Duration(seconds: 4));
+      await tester.pump(const Duration(milliseconds: 500));
+      expect(controls.hitTestable(), findsOneWidget);
+    } finally {
+      handle.dispose();
+    }
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(controls, findsNothing);
+  }, semanticsEnabled: false);
+
+  testWidgets('При доступной навигации кнопки остаются на экране', (
+    tester,
+  ) async {
+    tester.platformDispatcher.accessibilityFeaturesTestValue =
+        const FakeAccessibilityFeatures(accessibleNavigation: true);
+    addTearDown(tester.platformDispatcher.clearAccessibilityFeaturesTestValue);
+    await start(tester, desktop: true);
+    await tester.pump(const Duration(seconds: 4));
+    await tester.pump(const Duration(milliseconds: 500));
+    expect(find.text('Ритм фона').hitTestable(), findsOneWidget);
+  }, semanticsEnabled: false);
+
+  testWidgets('Прежняя палитра сохраняется до конца перехода', (tester) async {
+    await start(tester, desktop: true);
+    final backdrop = tester.widget<CoverBackdrop>(find.byType(CoverBackdrop));
+    Future<void> show(Color color) => tester.pumpWidget(
+      BlocProvider.value(
+        value: music,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (context) => backdrop.builder(
+                context,
+                const SizedBox(),
+                List.filled(3, color),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    List<Color> layers() => [
+      for (final paint in tester.widgetList<CustomPaint>(
+        find.byType(CustomPaint),
+      ))
+        if (paint.painter case LiquidPainter painter) painter.colors.first,
+    ];
+    await show(Colors.red);
+    await show(Colors.blue);
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(layers(), [Colors.red, Colors.blue]);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(layers(), [Colors.blue]);
+  });
+
+  testWidgets('Даже на белом фоне контраст вторичного текста не ниже 4,5', (
+    tester,
+  ) async {
+    await start(tester, desktop: true);
+    final overlay = tester
+        .widgetList<DecoratedBox>(find.byType(DecoratedBox))
+        .map((box) => box.decoration)
+        .whereType<BoxDecoration>()
+        .map((box) => box.gradient)
+        .whereType<LinearGradient>()
+        .singleWhere(
+          (gradient) =>
+              gradient.begin == Alignment.topCenter &&
+              gradient.end == Alignment.bottomCenter &&
+              gradient.colors.length == 3,
+        );
+    for (final shade in overlay.colors) {
+      final back = Color.alphaBlend(shade, Colors.white);
+      final text = Color.alphaBlend(Colors.white70, back);
+      expect(
+        (text.computeLuminance() + .05) / (back.computeLuminance() + .05),
+        greaterThanOrEqualTo(4.5),
+      );
+    }
+  });
 
   testWidgets('Текст следует за песней, нажатие на строку перематывает', (
     tester,

@@ -1,5 +1,4 @@
 import 'dart:async';
-import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +9,7 @@ import '../../atmosphere/presentation/atmosphere_cubit.dart';
 import '../../atmosphere/presentation/sound_scene.dart';
 import '../../timer/presentation/sleep_timer_cubit.dart';
 import '../../timer/presentation/timer_cubit.dart';
+import '../data/music_cover.dart';
 import '../domain/music.dart';
 import 'cover_color.dart';
 import 'import_cubit.dart';
@@ -20,11 +20,13 @@ import 'player_view.dart';
 class NowPlaying extends StatelessWidget {
   const NowPlaying({
     super.key,
+    this.desktop = false,
     this.russian = true,
     this.output,
     this.queue = false,
     this.menu,
   });
+  final bool desktop;
   final bool russian;
   final Widget? output;
 
@@ -36,6 +38,7 @@ class NowPlaying extends StatelessWidget {
 
   static Future<void> open(
     BuildContext context, {
+    bool desktop = false,
     bool russian = true,
     Widget? output,
     bool queue = false,
@@ -62,6 +65,7 @@ class NowPlaying extends StatelessWidget {
             if (importer != null) BlocProvider.value(value: importer),
           ],
           child: NowPlaying(
+            desktop: desktop,
             russian: russian,
             output: output,
             queue: queue,
@@ -134,6 +138,7 @@ class NowPlaying extends StatelessWidget {
             child: Scaffold(
               backgroundColor: Colors.black,
               body: PlayerView(
+                desktop: desktop,
                 russian: russian,
                 output: output,
                 queue: queue,
@@ -150,7 +155,13 @@ class NowPlaying extends StatelessWidget {
 /// Обложка трека и фон в её цвете. Пока обложки нет, [cover] пуст, а цвет
 /// берётся у сцены звучащего фона.
 class CoverBackdrop extends StatefulWidget {
-  const CoverBackdrop({super.key, required this.track, required this.builder});
+  const CoverBackdrop({
+    super.key,
+    required this.track,
+    required this.builder,
+    this.desktop = false,
+  });
+  final bool desktop;
   final MusicTrack? track;
 
   /// [art] заполняет отведённое место: обложка или сцена.
@@ -162,7 +173,7 @@ class CoverBackdrop extends StatefulWidget {
 }
 
 class _CoverBackdropState extends State<CoverBackdrop> {
-  File? _cover;
+  ImageProvider? _cover;
   List<Color>? _colors;
 
   @override
@@ -180,7 +191,8 @@ class _CoverBackdropState extends State<CoverBackdrop> {
   /// Картинка и цвет меняются вместе, прежние остаются до готовности новых.
   Future<void> _load() async {
     final track = widget.track;
-    final covers = context.read<MusicCubit>().repository.covers;
+    final repository = context.read<MusicCubit>().repository;
+    final covers = repository.covers;
     bool current() => mounted && widget.track?.id == track?.id;
     var shown = false;
     if (track != null) {
@@ -191,11 +203,14 @@ class _CoverBackdropState extends State<CoverBackdrop> {
         if (!current()) return;
         if (file == null) continue;
         try {
-          final colors = await coverColorsOf(file);
+          final colors = await coverColorsOf(
+            await file.readAsBytes(),
+            liquid: widget.desktop,
+          );
           if (!current()) return;
           shown = true;
           setState(() {
-            _cover = file;
+            _cover = FileImage(file);
             _colors = colors;
           });
         } on Exception {
@@ -204,7 +219,24 @@ class _CoverBackdropState extends State<CoverBackdrop> {
       }
     }
     if (shown || !current()) return;
-    setState(() => _cover = null);
+    if (widget.desktop && track != null && !track.online) {
+      final bytes = await readMusicCover(repository.audioPath(track));
+      if (!current()) return;
+      if (bytes != null) {
+        try {
+          final colors = await coverColorsOf(bytes, liquid: true);
+          if (!current()) return;
+          setState(() {
+            _cover = MemoryImage(bytes);
+            _colors = colors;
+          });
+          return;
+        } on Exception {
+          // Если декодирование не удалось, показываем сцену атмосферы.
+        }
+      }
+    }
+    if (current()) setState(() => _cover = null);
   }
 
   @override
@@ -234,14 +266,14 @@ class _CoverBackdropState extends State<CoverBackdrop> {
       child: _cover == null
           ? ScenePanorama(key: ValueKey(scene), id: scene)
           : ExcludeSemantics(
-              key: ValueKey(_cover!.path),
+              key: ValueKey(_cover),
               // У картинок с YouTube бывает светлая кромка в пару точек:
               // увеличение уводит её за край.
               child: ClipRect(
                 child: Transform.scale(
                   scale: 1.03,
-                  child: Image.file(
-                    _cover!,
+                  child: Image(
+                    image: _cover!,
                     fit: BoxFit.cover,
                     filterQuality: FilterQuality.medium,
                   ),
@@ -256,7 +288,11 @@ class _CoverBackdropState extends State<CoverBackdrop> {
         context,
         art,
         _cover == null
-            ? [back, Color.lerp(back, Colors.white, 0.1)!, back]
+            ? [
+                back,
+                Color.lerp(back, Colors.white, widget.desktop ? .28 : .1)!,
+                widget.desktop ? ScenePanorama.sky(scene) : back,
+              ]
             : _colors!,
       ),
     );

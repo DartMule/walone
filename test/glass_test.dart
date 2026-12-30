@@ -448,7 +448,8 @@ void main() {
     await tester.pump(const Duration(milliseconds: 250));
     expect(store.saved!['transparency'], manual);
     WaloneGlassHost.maybeOf(tester.element(find.byType(AppearanceSettings)))!
-        .setCompactPlayer(true);
+      ..setCompactPlayer(true)
+      ..setPlayerEffects(background: .35, artwork: true);
     await tester.pumpAndSettle();
     await tester.pump(const Duration(milliseconds: 250));
     expect(store.saved!['compactPlayer'], true);
@@ -489,11 +490,12 @@ void main() {
     await tester.pumpAndSettle();
     expect(slider().value, manual);
     expect(slider().onChanged, isNotNull);
-    expect(
-      WaloneGlassHost.maybeOf(tester.element(find.byType(AppearanceSettings)))!
-          .compactPlayer,
-      true,
-    );
+    final restored = WaloneGlassHost.maybeOf(
+      tester.element(find.byType(AppearanceSettings)),
+    )!;
+    expect(restored.compactPlayer, true);
+    expect(restored.backgroundPulse, .35);
+    expect(restored.pulseArtwork, isTrue);
     await tester.tap(
       find.widgetWithText(CheckboxListTile, 'Автоматически по материалу macOS'),
     );
