@@ -258,6 +258,9 @@ void main() {
     // Позиция трека не перестраивает вкладку целиком.
     await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
+    // Прежние сохранения закончены: дальше медиатеку никто не меняет.
+    await tester.runAsync(() => session.music.select(allMusicID));
+    await tester.pumpAndSettle();
     final rebuilt = <String>[];
     debugOnRebuildDirtyWidget = (element, _) =>
         rebuilt.add('${element.widget.runtimeType}');
@@ -500,6 +503,44 @@ void main() {
     await tester.enterText(find.byType(TextField), 'Sunrise');
     await tester.pumpAndSettle();
     expect(find.widgetWithText(ListTile, 'Sunrise'), findsOneWidget);
+    // При поиске видны только результаты.
+    expect(find.text('Плейлисты'), findsNothing);
+    await tester.tap(find.byTooltip('Очистить поиск'));
+    await tester.pumpAndSettle();
+    // Новый плейлист сразу открывается: отмеченное в прежнем списке не
+    // должно попасть под удаление.
+    await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Создать плейлист'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextFormField), 'Пока пусто');
+    await tester.tap(find.text('Сохранить'));
+    await saved(() => session.music.state.library.selectedID != allMusicID);
+    expect(find.text('Выбрано: 1'), findsNothing);
+    expect(find.text('Пока пусто'), findsWidgets);
+    expect(find.widgetWithIcon(IconButton, Icons.delete_outline), findsNothing);
+    final empty = session.music.state.library.selectedID!;
+    await tester.runAsync(() => session.music.deletePlaylist(empty));
+    await saved(() => session.music.state.library.selectedID == allMusicID);
+    // Долгое нажатие отмечает трек, «Назад» снимает отметку.
+    await tester.longPress(find.widgetWithText(ListTile, 'Sunrise'));
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 1'), findsOneWidget);
+    // Во время импорта медиатека не меняется, и кнопки об этом говорят.
+    final delete = find.widgetWithIcon(IconButton, Icons.delete_outline);
+    expect(tester.widget<IconButton>(delete).onPressed, isNotNull);
+    session.music.setImporting(true);
+    await tester.pump();
+    await tester.pump();
+    expect(tester.widget<IconButton>(delete).onPressed, isNull);
+    session.music.setImporting(false);
+    await tester.pumpAndSettle();
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+    expect(find.text('Выбрано: 1'), findsNothing);
     await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
     // Телефон боком: поле сохраняет фокус, полка сбрасывает запрос.
@@ -513,6 +554,8 @@ void main() {
       tester.widget<EditableText>(find.byType(EditableText)).focusNode.hasFocus,
       isTrue,
     );
+    await tester.tap(find.byTooltip('Очистить поиск'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Плейлисты'));
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsOneWidget);
@@ -540,7 +583,9 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.byType(PlaylistShelf), findsNothing);
     expect(find.text('Sunrise'), findsWidgets);
-    await tester.tap(find.byTooltip('Обмен плейлистами'));
+    await tester.tap(find.byTooltip('Плейлисты и файлы'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Обмен плейлистами'));
     await tester.pumpAndSettle();
     expect(find.text('Получить плейлист'), findsOneWidget);
     expect(

@@ -412,6 +412,8 @@ class TrackBadge extends StatelessWidget {
       final online = repository.online;
       final saved = online.cached.value.contains(track.id);
       final error = online.missing.value[track.id];
+      // Обычный онлайн-трек без значка: иначе облачко стоит почти у каждого.
+      if (!saved && error == null && !loading) return const SizedBox.shrink();
       final (icon, message) = saved
           ? (
               Icons.cloud_done_outlined,

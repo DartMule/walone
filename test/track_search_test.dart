@@ -188,7 +188,7 @@ void main() {
     await tester.pumpAndSettle();
     // Набор текста ищет только в медиатеке.
     expect(queries, isEmpty);
-    await tester.tap(find.text('В интернете'));
+    await tester.tap(find.text('Искать «запрос» в интернете'));
     await tester.pumpAndSettle();
     expect(queries, ['запрос']);
     for (var i = 0; i < 2; i++) {
@@ -219,6 +219,81 @@ void main() {
     await tester.tap(find.byTooltip('Очистить поиск'));
     await tester.pumpAndSettle();
     expect(find.byType(MusicTrackTile), findsNWidgets(2));
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.runAsync(() async {
+      await importer.close();
+      await music.close();
+      await root.delete(recursive: true);
+    });
+  });
+
+  testWidgets('После поиска видны все свои песни, а выделение не переживает '
+      'смену плейлиста', (tester) async {
+    late Directory root;
+    late MusicCubit music;
+    await tester.runAsync(() async {
+      root = await Directory.systemTemp.createTemp('walone-search-test-');
+      music = MusicCubit(MusicRepository(root, audioFactory: FakeAudio.new));
+      await music.initialize();
+      await music.accept([
+        for (final name in ['А', 'Б', 'В', 'Г', 'Д', 'Е', 'Ж'])
+          MusicTrack.online(
+            key: 'spotify:$name',
+            title: 'Песня $name',
+            artists: ['Автор'],
+            duration: 200,
+          ),
+      ], playlistID: allMusicID);
+      await music.createPlaylistWith(
+        music.repository.library.tracks.first.id,
+        'Список',
+      );
+      await music.select(allMusicID);
+    });
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+      const MethodChannel('desktop_drop'),
+      (_) async => null,
+    );
+    tester.view
+      ..devicePixelRatio = 1
+      ..physicalSize = const Size(1000, 1200);
+    addTearDown(tester.view.reset);
+    final importer = ImportCubit(music, FakeVkSession(root));
+    await tester.pumpWidget(
+      MultiBlocProvider(
+        providers: [
+          BlocProvider.value(value: music),
+          BlocProvider.value(value: importer),
+        ],
+        child: MaterialApp(
+          home: MusicPage(
+            search: (_) => {'Каталог': Future.value(<MusicTrack>[])},
+          ),
+        ),
+      ),
+    );
+    await tester.enterText(find.byType(TextField), 'песня');
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Искать «песня» в интернете'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicTrackTile), findsNWidgets(5));
+    await tester.tap(find.text('Показать все: 7'));
+    await tester.pumpAndSettle();
+    expect(find.byType(MusicTrackTile), findsNWidgets(7));
+    await tester.tap(find.byTooltip('Очистить поиск'));
+    await tester.pumpAndSettle();
+
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+    await tester.tap(find.text('Песня А'));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+    await tester.pumpAndSettle();
+    expect(find.text('Закончить выделение'), findsOneWidget);
+    // Плейлист открыт из бокового меню.
+    await tester.runAsync(
+      () => music.select(music.repository.library.playlists.single.id),
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Закончить выделение'), findsNothing);
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.runAsync(() async {
       await importer.close();

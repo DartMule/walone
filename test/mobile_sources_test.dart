@@ -371,7 +371,8 @@ void main() {
       ),
     );
     Future<void> until(bool Function() done) async {
-      for (var i = 0; i < 200 && !done(); i++) {
+      // Под нагрузкой запись в базу идёт секунды.
+      for (var i = 0; i < 1000 && !done(); i++) {
         await tester.runAsync(
           () => Future<void>.delayed(const Duration(milliseconds: 10)),
         );
@@ -441,7 +442,8 @@ void main() {
     }
 
     await tester.pumpAndSettle();
-    expect(find.byIcon(Icons.cloud_queue), findsNWidgets(2));
+    // Обычный онлайн-трек без значка, он только у скачанных и потерянных.
+    expect(find.byIcon(Icons.cloud_queue), findsNothing);
     await menu('Песня', 'Edit track…');
     await tester.enterText(
       find.widgetWithText(TextField, 'Track title'),

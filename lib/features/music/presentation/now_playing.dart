@@ -17,14 +17,23 @@ import 'player_view.dart';
 
 /// Плеер на весь экран. Без обложки её место занимает сцена из «Атмосферы».
 class NowPlaying extends StatelessWidget {
-  const NowPlaying({super.key, this.russian = true, this.output});
+  const NowPlaying({
+    super.key,
+    this.russian = true,
+    this.output,
+    this.queue = false,
+  });
   final bool russian;
   final Widget? output;
+
+  /// Открыть сразу с очередью.
+  final bool queue;
 
   static Future<void> open(
     BuildContext context, {
     bool russian = true,
     Widget? output,
+    bool queue = false,
   }) {
     final music = context.read<MusicCubit>();
     final atmosphere = context.read<AtmosphereCubit?>();
@@ -44,7 +53,7 @@ class NowPlaying extends StatelessWidget {
             if (timer != null) BlocProvider.value(value: timer),
             if (sleep != null) BlocProvider.value(value: sleep),
           ],
-          child: NowPlaying(russian: russian, output: output),
+          child: NowPlaying(russian: russian, output: output, queue: queue),
         ),
         transitionsBuilder: (_, animation, _, child) => SlideTransition(
           position: animation.drive(
@@ -111,7 +120,7 @@ class NowPlaying extends StatelessWidget {
             autofocus: true,
             child: Scaffold(
               backgroundColor: Colors.black,
-              body: PlayerView(russian: russian, output: output),
+              body: PlayerView(russian: russian, output: output, queue: queue),
             ),
           ),
         ),

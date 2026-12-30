@@ -1658,7 +1658,12 @@ void main() {
       await tester.enterText(find.byType(TextField), '');
 
       await tester.pumpAndSettle();
-      await tester.tap(find.text('Выделить треки'));
+      // Нажатие с Cmd начинает выделение, а не воспроизведение.
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.metaLeft);
+      await tester.tap(find.text('Первая песня'));
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.metaLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('Выбрано: 1'), findsOneWidget);
 
       await tester.pumpAndSettle();
       await tester.tap(find.text('Выделить все'));

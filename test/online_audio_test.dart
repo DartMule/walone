@@ -1557,7 +1557,9 @@ void main() {
         ),
       ),
     );
-    expect(find.byIcon(Icons.cloud_queue), findsOneWidget);
+    // У обычного онлайн-трека значка нет.
+    expect(find.byIcon(Icons.cloud_queue), findsNothing);
+    expect(find.byIcon(Icons.cloud_done_outlined), findsNothing);
     repository.online.loader = (_, target, _) => target.writeAsString('10');
     await tester.runAsync(() => repository.online.fetch(track));
     await tester.pump();

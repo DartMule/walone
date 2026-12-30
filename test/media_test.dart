@@ -1534,7 +1534,7 @@ void main() {
         tester.element(
           find.descendant(
             of: find.byTooltip('Громкость звуков'),
-            matching: find.text('Звук'),
+            matching: find.byType(Icon),
           ),
         ),
       ).requestFocus();
@@ -1713,7 +1713,20 @@ void main() {
       );
       expect(music.state.playing, isTrue);
       expect(tester.takeException(), isNull);
-      for (final width in [760.0, 920.0, 1280.0]) {
+      // В среднем окне меню сжато до значков с подсказками.
+      tester.view.physicalSize = const Size(920, 820);
+      await settle();
+      expect(tester.getSize(find.byType(WorkspaceSidebar)).width, 64);
+      await tester.tap(
+        find.descendant(
+          of: find.byType(WorkspaceSidebar),
+          matching: find.byTooltip('Атмосфера'),
+        ),
+      );
+      await settle();
+      expect(find.byType(AmbientLayerCard), findsWidgets);
+      expect(tester.takeException(), isNull);
+      for (final width in [1100.0, 1280.0]) {
         tester.view.physicalSize = Size(width, 820);
         await settle();
         expect(find.byType(WorkspaceSidebar), findsOneWidget);
@@ -2033,8 +2046,9 @@ void main() {
       );
       expect(music.state.playing, isTrue);
       final master = atmosphere.state.master;
-      expect(find.byTooltip('Случайный порядок'), findsOneWidget);
-      expect(find.byTooltip('Повтор выключен'), findsOneWidget);
+      // В узком окне они только в большом плеере.
+      expect(find.byTooltip('Случайный порядок'), findsNothing);
+      expect(find.byTooltip('Повтор выключен'), findsNothing);
       await openSound();
       expect(
         find.byWidgetPredicate(

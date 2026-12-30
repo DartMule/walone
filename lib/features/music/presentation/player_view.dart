@@ -24,18 +24,24 @@ enum _Panel { lyrics, atmosphere, queue }
 /// Большой плеер, один для компьютера и телефона: движущийся фон в цветах
 /// обложки, обложка, управление и панель с текстом, звуками или очередью.
 class PlayerView extends StatefulWidget {
-  const PlayerView({super.key, this.russian = true, this.output});
+  const PlayerView({
+    super.key,
+    this.russian = true,
+    this.output,
+    this.queue = false,
+  });
   final bool russian;
 
   /// Выбор вывода звука; есть только на iPhone.
   final Widget? output;
+  final bool queue;
 
   @override
   State<PlayerView> createState() => _PlayerViewState();
 }
 
 class _PlayerViewState extends State<PlayerView> {
-  _Panel? _panel;
+  late _Panel? _panel = widget.queue ? _Panel.queue : null;
 
   String _t(String ru, String en) => widget.russian ? ru : en;
 
@@ -258,7 +264,7 @@ class _PlayerViewState extends State<PlayerView> {
                       library: library,
                       russian: widget.russian,
                     )
-                  : _Like(
+                  : LikeButton(
                       library: library,
                       track: track,
                       russian: widget.russian,
@@ -539,11 +545,12 @@ class _Seek extends StatelessWidget {
 }
 
 /// Сердечко складывает песню в плейлист «Любимые треки».
-class _Like extends StatelessWidget {
-  const _Like({
+class LikeButton extends StatelessWidget {
+  const LikeButton({
+    super.key,
     required this.library,
     required this.track,
-    required this.russian,
+    this.russian = true,
   });
   final MusicLibrary library;
   final MusicTrack track;

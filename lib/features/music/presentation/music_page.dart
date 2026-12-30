@@ -17,6 +17,7 @@ import 'music_cubit.dart';
 import 'music_dialogs.dart';
 import 'now_playing.dart';
 import 'online_results.dart';
+import 'player_view.dart' show LikeButton;
 import 'track_cover.dart';
 import 'wave.dart';
 import 'wave_controls.dart';
@@ -61,6 +62,7 @@ class MusicPageState extends State<MusicPage> {
   final _search = TextEditingController();
   final _searchFocus = FocusNode();
   Map<String, Future<List<MusicTrack>>>? _found;
+  bool _allMatches = false;
   final _selected = <String>{};
   String _query = '';
   MusicTrack? _replacing;
@@ -73,6 +75,7 @@ class MusicPageState extends State<MusicPage> {
   int? _anchor;
 
   void _toggle(List<MusicTrack> tracks, int index, bool value) => setState(() {
+    _selecting = true;
     if (HardwareKeyboard.instance.isShiftPressed &&
         _anchor != null &&
         _anchor! < tracks.length) {
@@ -182,6 +185,7 @@ class MusicPageState extends State<MusicPage> {
     }
     setState(() {
       _found = found;
+      _allMatches = false;
       _selecting = false;
       _selected.clear();
     });
@@ -471,15 +475,8 @@ class MusicPageState extends State<MusicPage> {
       _syncSelection(state.library);
       return Scaffold(
         backgroundColor: Colors.transparent,
-        appBar: AppBar(
-          title: const Text('Моя музыка'),
-          actions: storageError == null ? _actions(state) : null,
-          actionsPadding: const EdgeInsets.only(
-            right: WaloneDesign.pagePadding,
-          ),
-        ),
         body: storageError == null
-            ? _body(context, state)
+            ? SafeArea(bottom: false, child: _body(context, state))
             : SingleChildScrollView(
                 padding: const EdgeInsets.all(24),
                 child: SelectableText(storageError),
@@ -503,6 +500,7 @@ class MusicPageState extends State<MusicPage> {
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted && _query.isEmpty) _search.clear();
     });
+    _selecting = false;
     _selected.clear();
     _anchor = null;
   }
@@ -572,6 +570,116 @@ class MusicPageState extends State<MusicPage> {
     ];
   }
 
+  Widget _section(String text) => SliverPadding(
+    padding: const EdgeInsets.fromLTRB(WaloneDesign.pagePadding, 8, 16, 4),
+    sliver: SliverToBoxAdapter(
+      child: Text(text, style: Theme.of(context).textTheme.titleSmall),
+    ),
+  );
+
+  Widget _empty(MusicState state, _Tab opened) => Padding(
+    padding: const EdgeInsets.all(24),
+    child: Column(
+      children: [
+        Text(
+          opened == _Tab.tracks
+              ? 'Здесь появится ваша музыка. Найдите песню, перенесите плейлист по ссылке или перетащите файлы в окно.'
+              : 'Здесь пока нет треков.',
+          textAlign: TextAlign.center,
+        ),
+        const SizedBox(height: 16),
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          children: [
+            FilledButton.icon(
+              onPressed: _searchFocus.requestFocus,
+              icon: const Icon(Icons.search),
+              label: const Text('Найти песню'),
+            ),
+            Builder(
+              builder: (context) => OutlinedButton.icon(
+                onPressed: () => _addMenu(context, state.importing),
+                icon: const Icon(Icons.add),
+                label: const Text('Плейлист или файлы'),
+              ),
+            ),
+          ],
+        ),
+      ],
+    ),
+  );
+
+  Widget _selectionBar(
+    MusicState state,
+    List<MusicTrack> tracks, {
+    required bool savedPlaylist,
+  }) {
+    final library = state.library;
+    return Wrap(
+      spacing: 8,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        Text('Выбрано: ${_selected.length}'),
+        TextButton(
+          onPressed: () =>
+              setState(() => _selected.addAll(tracks.map((t) => t.id))),
+          child: const Text('Выделить все'),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'Действия с выбранными',
+          enabled: _selected.isNotEmpty && !state.importing,
+          onSelected: (action) => _batch(action, library),
+          itemBuilder: (_) => [
+            if (library.tracks.any((t) => t.online && _selected.contains(t.id)))
+              DesktopMenuItem(
+                value: 'download',
+                label: 'Скачать онлайн-треки',
+                icon: Icons.download_outlined,
+              ),
+            if (library.playlists.isNotEmpty)
+              DesktopMenuItem(
+                value: 'add',
+                label: 'Добавить в плейлист',
+                icon: Icons.playlist_add,
+              ),
+            DesktopMenuItem(
+              value: 'artist',
+              label: 'Назначить исполнителей',
+              icon: Icons.person_outline,
+            ),
+            if (savedPlaylist)
+              DesktopMenuItem(
+                value: 'remove',
+                label: 'Убрать из плейлиста',
+                icon: Icons.playlist_remove,
+              ),
+            DesktopMenuItem(
+              value: 'delete',
+              label: 'Удалить из медиатеки',
+              icon: Icons.delete_outline_rounded,
+              destructive: true,
+            ),
+          ],
+          child: const Padding(
+            padding: EdgeInsets.all(8),
+            child: Text('Действия с выбранными'),
+          ),
+        ),
+        TextButton.icon(
+          onPressed: () => setState(() {
+            _selecting = false;
+            _selected.clear();
+            _anchor = null;
+          }),
+          icon: const Icon(Icons.close),
+          label: const Text('Закончить выделение'),
+        ),
+      ],
+    );
+  }
+
   Widget _body(BuildContext context, MusicState state) {
     final cubit = context.read<MusicCubit>();
     final importer = context.read<ImportCubit>();
@@ -590,17 +698,33 @@ class MusicPageState extends State<MusicPage> {
     _selected.retainAll(library.tracks.map((t) => t.id));
     final query = _query.trim().toLowerCase();
     final all = library.tracksIn(playlist.id);
-    final tracks = query.isEmpty
+    // При вводе видны только результаты: своё, ниже интернет.
+    final searching = _shelf == null && query.isNotEmpty;
+    final matches = query.isEmpty
         ? all
         : all
               .where(
                 (t) => '${t.title} ${t.artist}'.toLowerCase().contains(query),
               )
               .toList();
-    _shown = tracks;
     final online = _found != null;
+    // Длинный список своих треков увёл бы выдачу из интернета за экран.
+    final tracks = _replacing != null
+        ? const <MusicTrack>[]
+        : online && !_allMatches
+        ? matches.take(5).toList()
+        : matches;
+    _shown = tracks;
     final reorderable = savedPlaylist && query.isEmpty && !_selecting;
     final here = library.playingID == playlist.id && state.active;
+    final listen = OutlinedButton.icon(
+      onPressed: all.isEmpty ? null : () => _listen(state, playlist),
+      icon: Icon(
+        here ? Icons.pause_rounded : Icons.play_arrow_rounded,
+        size: 18,
+      ),
+      label: Text(here ? 'Пауза' : 'Слушать'),
+    );
     final title = Row(
       children: [
         IconButton(
@@ -637,14 +761,7 @@ class MusicPageState extends State<MusicPage> {
           ),
         ),
         const SizedBox(width: 8),
-        OutlinedButton.icon(
-          onPressed: all.isEmpty ? null : () => _listen(state, playlist),
-          icon: Icon(
-            here ? Icons.pause_rounded : Icons.play_arrow_rounded,
-            size: 18,
-          ),
-          label: Text(here ? 'Пауза' : 'Слушать'),
-        ),
+        listen,
       ],
     );
     final tabs = SegmentedButton<_Tab>(
@@ -676,7 +793,10 @@ class MusicPageState extends State<MusicPage> {
         hintText: switch (_shelf) {
           _Tab.playlists => 'Найти плейлист',
           _Tab.artists => 'Найти исполнителя',
-          _ => 'Поиск в плейлисте и в интернете',
+          _Tab.tracks || null =>
+            opened == _Tab.tracks
+                ? 'Найти в медиатеке и в интернете'
+                : 'Найти здесь и в интернете',
         },
         prefixIcon: const Icon(Icons.search),
         // Кнопка очистки не должна менять высоту поля.
@@ -708,138 +828,48 @@ class MusicPageState extends State<MusicPage> {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(
           WaloneDesign.pagePadding,
-          0,
+          16,
           WaloneDesign.pagePadding,
           8,
         ),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            LayoutBuilder(
-              builder: (context, box) => box.maxWidth < 600
-                  ? Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [tabs, const SizedBox(height: 8), search],
-                    )
-                  : Row(
-                      children: [
-                        tabs,
-                        const SizedBox(width: 16),
-                        Expanded(child: search),
-                      ],
-                    ),
+            Row(
+              children: [
+                Expanded(child: search),
+                const SizedBox(width: 12),
+                ..._actions(state),
+              ],
             ),
-            const SizedBox(height: 8),
-            if (_shelf == null && opened != _Tab.tracks) ...[
-              title,
-              const SizedBox(height: 8),
-            ],
-            if (_shelf == null)
+            const SizedBox(height: 12),
+            if (_replacing case final old?)
+              Text(
+                'Выберите запись вместо «${old.title}». Она займёт его место во всех плейлистах.',
+                style: muted,
+              )
+            else if (_selecting)
+              _selectionBar(state, tracks, savedPlaylist: savedPlaylist)
+            else if (!searching) ...[
               Wrap(
-                spacing: 8,
-                runSpacing: 4,
+                spacing: 12,
+                runSpacing: 8,
                 crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  if (query.isEmpty && opened == _Tab.tracks)
-                    Text(_summary(all), style: muted)
-                  else if (query.isNotEmpty)
-                    SegmentedButton<bool>(
-                      showSelectedIcon: false,
-                      segments: [
-                        ButtonSegment(
-                          value: false,
-                          label: Text(
-                            '${playlist.id == allMusicID ? 'В медиатеке' : 'В плейлисте'}: ${tracks.length}',
-                          ),
-                        ),
-                        const ButtonSegment(
-                          value: true,
-                          icon: Icon(Icons.travel_explore, size: 16),
-                          label: Text('В интернете'),
-                        ),
-                      ],
-                      selected: {online},
-                      onSelectionChanged: (value) => value.single
-                          ? _searchOnline()
-                          : setState(() {
-                              _found = null;
-                              _replacing = null;
-                            }),
-                    ),
-                  if (online || _replacing != null)
-                    Text(
-                      _replacing == null
-                          ? 'Треки из SoundCloud и VK играют выбранной записью, для YouTube Music звук ищется по порядку из настроек.'
-                          : 'Выберите запись вместо «${_replacing!.title}». Она займёт его место во всех плейлистах.',
-                      style: muted,
-                    )
-                  else if (all.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: state.importing
-                          ? null
-                          : () => setState(() {
-                              _selecting = !_selecting;
-                              _selected.clear();
-                              _anchor = null;
-                            }),
-                      icon: Icon(_selecting ? Icons.close : Icons.checklist),
-                      label: Text(
-                        _selecting ? 'Закончить выделение' : 'Выделить треки',
-                      ),
-                    ),
-                  if (_selecting) ...[
-                    TextButton(
-                      onPressed: () => setState(() {
-                        _selected.addAll(tracks.map((t) => t.id));
-                      }),
-                      child: const Text('Выделить все'),
-                    ),
-                    Text('Выбрано: ${_selected.length}'),
-                    PopupMenuButton<String>(
-                      tooltip: 'Действия с выбранными',
-                      enabled: _selected.isNotEmpty && !state.importing,
-                      onSelected: (action) => _batch(action, library),
-                      itemBuilder: (_) => [
-                        if (library.tracks.any(
-                          (t) => t.online && _selected.contains(t.id),
-                        ))
-                          DesktopMenuItem(
-                            value: 'download',
-                            label: 'Скачать онлайн-треки',
-                            icon: Icons.download_outlined,
-                          ),
-                        if (library.playlists.isNotEmpty)
-                          DesktopMenuItem(
-                            value: 'add',
-                            label: 'Добавить в плейлист',
-                            icon: Icons.playlist_add,
-                          ),
-                        DesktopMenuItem(
-                          value: 'artist',
-                          label: 'Назначить исполнителей',
-                          icon: Icons.person_outline,
-                        ),
-                        if (savedPlaylist)
-                          DesktopMenuItem(
-                            value: 'remove',
-                            label: 'Убрать из плейлиста',
-                            icon: Icons.playlist_remove,
-                          ),
-                        DesktopMenuItem(
-                          value: 'delete',
-                          label: 'Удалить из медиатеки',
-                          icon: Icons.delete_outline_rounded,
-                          destructive: true,
-                        ),
-                      ],
-                      child: const Padding(
-                        padding: EdgeInsets.all(8),
-                        child: Text('Действия с выбранными'),
-                      ),
-                    ),
+                  tabs,
+                  if (_shelf == null && opened == _Tab.tracks) ...[
+                    if (all.isNotEmpty) listen,
+                    // В узком окне подпись заняла бы отдельную строку.
+                    if (MediaQuery.sizeOf(context).width >= 640)
+                      Text(_summary(all), style: muted),
                   ],
                 ],
               ),
+              if (_shelf == null && opened != _Tab.tracks) ...[
+                const SizedBox(height: 12),
+                title,
+              ],
+            ],
             if (state.error != null)
               SelectableText(
                 state.error!,
@@ -884,6 +914,10 @@ class MusicPageState extends State<MusicPage> {
                     ),
                     sliver: SliverToBoxAdapter(child: WaveCard(music: cubit)),
                   ),
+                if (searching && _replacing == null)
+                  _section(
+                    '${opened == _Tab.tracks ? 'В медиатеке' : 'Здесь'}: ${matches.length}',
+                  ),
                 if (_shelf case final shelf?)
                   PlaylistShelf(
                     music: cubit,
@@ -892,26 +926,8 @@ class MusicPageState extends State<MusicPage> {
                     query: query,
                     onOpen: _open,
                   )
-                else if (online)
-                  OnlineResults(
-                    results: _found!,
-                    music: cubit,
-                    library: library,
-                    playlist: playlist,
-                    replacing: _replacing,
-                    onReplaced: () => setState(_clearSearch),
-                  )
-                else if (tracks.isEmpty)
-                  SliverToBoxAdapter(
-                    child: Padding(
-                      padding: const EdgeInsets.all(24),
-                      child: Text(
-                        query.isEmpty
-                            ? 'Здесь пока нет треков. Найдите их через поиск, нажмите «Добавить» или перетащите файлы в окно.'
-                            : 'Здесь такого трека нет. Нажмите Enter, чтобы поискать в интернете.',
-                      ),
-                    ),
-                  )
+                else if (all.isEmpty && !searching)
+                  SliverToBoxAdapter(child: _empty(state, opened))
                 else
                   SliverPadding(
                     padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -955,6 +971,39 @@ class MusicPageState extends State<MusicPage> {
                       ),
                     ),
                   ),
+                if (_replacing == null && tracks.length < matches.length)
+                  SliverToBoxAdapter(
+                    child: Center(
+                      child: TextButton(
+                        onPressed: () => setState(() => _allMatches = true),
+                        child: Text('Показать все: ${matches.length}'),
+                      ),
+                    ),
+                  ),
+                if (searching) ...[
+                  _section('В интернете'),
+                  if (_found case final found?) ...[
+                    OnlineResults(
+                      results: found,
+                      music: cubit,
+                      library: library,
+                      playlist: playlist,
+                      replacing: _replacing,
+                      onReplaced: () => setState(_clearSearch),
+                    ),
+                  ] else
+                    SliverPadding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      sliver: SliverToBoxAdapter(
+                        child: ListTile(
+                          leading: const Icon(Icons.travel_explore),
+                          title: Text('Искать «${_query.trim()}» в интернете'),
+                          trailing: const Text('Enter'),
+                          onTap: _searchOnline,
+                        ),
+                      ),
+                    ),
+                ],
                 SliverToBoxAdapter(
                   child: SizedBox(
                     height: 24 + MediaQuery.paddingOf(context).bottom,
@@ -1010,7 +1059,20 @@ class MusicTrackTile extends StatelessWidget {
         horizontalTitleGap: 12,
         textColor: highlighted ? scheme.onPrimaryContainer : null,
         iconColor: highlighted ? scheme.onPrimaryContainer : null,
-        onTap: selecting ? () => onSelect?.call(!selected) : toggle,
+        // Cmd, Ctrl и Shift начинают выделение, как в Finder и Проводнике.
+        onTap: () {
+          final keys = HardwareKeyboard.instance;
+          if (onSelect case final select?
+              when selecting ||
+                  !state.importing &&
+                      (keys.isMetaPressed ||
+                          keys.isControlPressed ||
+                          keys.isShiftPressed)) {
+            select(!selected);
+          } else {
+            toggle();
+          }
+        },
         leading: selecting
             ? Checkbox(
                 value: selected,
@@ -1100,6 +1162,12 @@ class MusicTrackTile extends StatelessWidget {
               icon: const Icon(Icons.more_horiz_rounded, size: 20),
               enabled: !state.importing,
               itemBuilder: (_) => [
+                if (onSelect != null && !selecting)
+                  DesktopMenuItem(
+                    value: 'select',
+                    label: 'Выбрать несколько',
+                    icon: Icons.checklist,
+                  ),
                 if (reorderable && index > 0)
                   DesktopMenuItem(
                     value: 'up',
@@ -1213,6 +1281,8 @@ class MusicTrackTile extends StatelessWidget {
                         artists: result.artists,
                       );
                     }
+                  case 'select':
+                    onSelect?.call(true);
                   case 'up':
                     await cubit.reorder(playlist.id, index, index - 1);
                   case 'down':
@@ -1272,8 +1342,15 @@ class MusicTrackTile extends StatelessWidget {
 
 /// Кнопки управления, общие для панели и плеера на всё окно.
 class _MusicControls extends StatelessWidget {
-  const _MusicControls({required this.state, this.compact = false});
+  const _MusicControls({
+    required this.state,
+    this.compact = false,
+    this.brief = false,
+  });
   final MusicState state;
+
+  /// Без порядка и повтора: в узком окне они есть в большом плеере.
+  final bool brief;
   final bool compact;
 
   @override
@@ -1326,7 +1403,7 @@ class _MusicControls extends StatelessWidget {
     );
     return Row(
       mainAxisSize: MainAxisSize.min,
-      children: [shuffle, previous, play, next, repeat],
+      children: [if (!brief) shuffle, previous, play, next, if (!brief) repeat],
     );
   }
 }
@@ -1501,9 +1578,39 @@ class MusicPlayerBar extends StatelessWidget {
           ),
         ],
       );
-      final end = Row(
+      // У песни волны своё сердечко стоит на месте «Перемешать».
+      final like = track == null || MusicWave.playing(library)
+          ? null
+          : LikeButton(library: library, track: track);
+      Widget end({required bool volume, required bool queue}) => Row(
         mainAxisSize: MainAxisSize.min,
-        children: [?trailing, const SleepTimerButton(russian: true)],
+        children: [
+          if (queue)
+            IconButton(
+              tooltip: 'Очередь',
+              onPressed: track == null
+                  ? null
+                  : () => NowPlaying.open(context, queue: true),
+              icon: const Icon(Icons.queue_music_rounded),
+            ),
+          ?trailing,
+          const SleepTimerButton(russian: true),
+          if (volume) ...[
+            const SizedBox(width: 8),
+            const Icon(Icons.volume_up_rounded, size: 18),
+            const SizedBox(width: 4),
+            SizedBox(
+              width: 104,
+              child: GainSlider(
+                value: library.volume,
+                label: 'Громкость музыки',
+                compact: true,
+                showValue: false,
+                onChanged: (value) => cubit.configure(volume: value),
+              ),
+            ),
+          ],
+        ],
       );
       return Material(
         color: scheme.surface,
@@ -1520,39 +1627,69 @@ class MusicPlayerBar extends StatelessWidget {
                 ),
                 child: Row(
                   children: [
-                    SizedBox(width: 250, child: name),
-                    const SizedBox(width: 24),
+                    SizedBox(
+                      width: box.maxWidth >= 1200 ? 250 : 200,
+                      child: name,
+                    ),
+                    ?like,
+                    const SizedBox(width: 16),
                     controls,
                     const SizedBox(width: 16),
                     Expanded(child: _MusicSeek(track: track)),
-                    const SizedBox(width: 24),
-                    end,
+                    const SizedBox(width: 16),
+                    end(volume: box.maxWidth >= 1100, queue: true),
                   ],
                 ),
               );
             }
-            // Узкое окно: перемотка уходит во вторую строку.
-            return Padding(
-              padding: const EdgeInsets.fromLTRB(12, 10, 12, 4),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Row(
+            // Узкое окно: перемотка тонкой линией над единственной строкой.
+            final roomy = box.maxWidth >= 640;
+            return Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                SizedBox(
+                  height: 16,
+                  child: _MusicPosition(
+                    builder: (context, position) => GainSlider(
+                      value: track == null ? 0 : position,
+                      max: track?.duration ?? 1,
+                      label: 'Позиция',
+                      live: false,
+                      compact: true,
+                      showValue: false,
+                      onChanged: track == null || track.duration <= 0
+                          ? null
+                          : cubit.seek,
+                    ),
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 4, 12, 8),
+                  child: Row(
                     children: [
                       Expanded(child: name),
+                      if (roomy) ...[
+                        _MusicPosition(
+                          builder: (context, position) =>
+                              TrackTime(track == null ? 0 : position),
+                        ),
+                        const Text(' / '),
+                        TrackTime(track?.duration ?? 0),
+                        const SizedBox(width: 8),
+                        ?like,
+                      ],
                       const SizedBox(width: 8),
-                      controls,
+                      if (roomy)
+                        controls
+                      else
+                        _MusicControls(state: state, brief: true),
+                      const SizedBox(width: 8),
+                      end(volume: false, queue: roomy),
                     ],
                   ),
-                  Row(
-                    children: [
-                      Expanded(child: _MusicSeek(track: track)),
-                      const SizedBox(width: 8),
-                      end,
-                    ],
-                  ),
-                ],
-              ),
+                ),
+              ],
             );
           },
         ),
