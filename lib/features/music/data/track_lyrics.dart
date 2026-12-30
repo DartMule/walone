@@ -163,7 +163,8 @@ class TrackLyrics {
     final now = DateTime.now();
     var wait = const Duration(seconds: 30);
     if (int.tryParse(header ?? '') case final seconds?) {
-      wait = Duration(seconds: seconds.clamp(1, 30 * 24 * 3600));
+      // Предел только у самих дат: 2^40 секунд — это 35 тысяч лет.
+      wait = Duration(seconds: seconds.clamp(1, 1 << 40));
     } else if (header != null) {
       try {
         wait = HttpDate.parse(header).difference(now);
