@@ -112,7 +112,7 @@ class _NowPlaying extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final library = context.select((MusicCubit c) => c.state.library);
-    final track = library.track(library.trackID);
+    final track = library.queued(library.trackID);
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: SystemUiOverlayStyle.light,
       child: Theme(
@@ -377,10 +377,11 @@ class _Transport extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final music = context.read<MusicCubit>();
-    final (playing, loading, shuffle, repeat) = context.select(
+    final (playing, loading, library, shuffle, repeat) = context.select(
       (MusicCubit c) => (
         c.state.active,
         c.state.loading,
+        c.state.library,
         c.state.library.shuffle,
         c.state.library.repeatMode,
       ),
@@ -395,12 +396,15 @@ class _Transport extends StatelessWidget {
       alignment: WrapAlignment.spaceEvenly,
       crossAxisAlignment: WrapCrossAlignment.center,
       children: [
-        IconButton(
-          tooltip: context.text('Перемешать', 'Shuffle'),
-          isSelected: shuffle,
-          icon: Icon(Icons.shuffle, color: shuffle ? color : null),
-          onPressed: () => music.configure(shuffle: !shuffle),
-        ),
+        if (MusicWave.playing(library))
+          WaveLike(music: music, library: library, russian: context.russian)
+        else
+          IconButton(
+            tooltip: context.text('Перемешать', 'Shuffle'),
+            isSelected: shuffle,
+            icon: Icon(Icons.shuffle, color: shuffle ? color : null),
+            onPressed: () => music.configure(shuffle: !shuffle),
+          ),
         IconButton(
           tooltip: context.text('Назад', 'Previous'),
           iconSize: 32,
@@ -457,7 +461,7 @@ void _showQueue(BuildContext context) {
           child: Column(
             children: [
               Text(
-                library.shuffle
+                library.shuffled
                     ? context.text('Случайный порядок', 'Shuffle enabled')
                     : context.text('Очередь', 'Queue'),
                 style: Theme.of(context).textTheme.titleLarge,

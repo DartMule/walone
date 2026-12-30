@@ -104,7 +104,7 @@ class NowPlaying extends StatelessWidget {
                   a.loading != b.loading ||
                   a.error != b.error,
               builder: (context, state) => _Player(
-                track: state.library.track(state.library.trackID),
+                track: state.library.queued(state.library.trackID),
                 error: state.error,
               ),
             ),

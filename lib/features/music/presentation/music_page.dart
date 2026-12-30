@@ -18,6 +18,8 @@ import 'music_dialogs.dart';
 import 'now_playing.dart';
 import 'online_results.dart';
 import 'track_cover.dart';
+import 'wave.dart';
+import 'wave_controls.dart';
 import '../../timer/presentation/sleep_timer_button.dart';
 import 'playlist_exchange.dart';
 import 'playlist_picker.dart';
@@ -191,6 +193,8 @@ class MusicPageState extends State<MusicPage> {
     final cubit = context.read<MusicCubit>();
     final library = cubit.state.library;
     if (library.trackID == null || library.playingID == null) return;
+    // Песен волны в списках нет.
+    if (MusicWave.playing(library)) return;
     if (library.selectedID != library.playingID) {
       await cubit.select(library.playingID!);
     }
@@ -865,6 +869,21 @@ class MusicPageState extends State<MusicPage> {
               controller: _scroll,
               slivers: [
                 if (!pinned) SliverToBoxAdapter(child: header),
+                // Уходит вместе со списком: шапка остаётся низкой.
+                if (_shelf == null &&
+                    query.isEmpty &&
+                    opened == _Tab.tracks &&
+                    all.isNotEmpty &&
+                    !_selecting)
+                  SliverPadding(
+                    padding: const EdgeInsets.fromLTRB(
+                      WaloneDesign.pagePadding,
+                      0,
+                      WaloneDesign.pagePadding,
+                      12,
+                    ),
+                    sliver: SliverToBoxAdapter(child: WaveCard(music: cubit)),
+                  ),
                 if (_shelf case final shelf?)
                   PlaylistShelf(
                     music: cubit,
@@ -1261,7 +1280,7 @@ class _MusicControls extends StatelessWidget {
   Widget build(BuildContext context) {
     final cubit = context.read<MusicCubit>();
     final library = state.library;
-    final track = library.track(library.trackID);
+    final track = library.queued(library.trackID);
     final previous = IconButton(
       tooltip: 'Предыдущий трек',
       onPressed: track == null ? null : cubit.previous,
@@ -1283,12 +1302,14 @@ class _MusicControls extends StatelessWidget {
       onPressed: track == null ? null : cubit.next,
       icon: const Icon(Icons.skip_next),
     );
-    final shuffle = IconButton(
-      tooltip: 'Случайный порядок',
-      isSelected: library.shuffle,
-      onPressed: () => cubit.configure(shuffle: !library.shuffle),
-      icon: const Icon(Icons.shuffle_rounded),
-    );
+    final shuffle = MusicWave.playing(library)
+        ? WaveLike(music: cubit, library: library)
+        : IconButton(
+            tooltip: 'Случайный порядок',
+            isSelected: library.shuffle,
+            onPressed: () => cubit.configure(shuffle: !library.shuffle),
+            icon: const Icon(Icons.shuffle_rounded),
+          );
     final repeat = IconButton(
       tooltip: switch (library.repeatMode) {
         MusicRepeat.off => 'Повтор выключен',
@@ -1363,7 +1384,7 @@ class MusicTransport extends StatelessWidget {
     builder: (context, state) => Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _MusicSeek(track: state.library.track(state.library.trackID)),
+        _MusicSeek(track: state.library.queued(state.library.trackID)),
         const SizedBox(height: 8),
         _MusicControls(state: state),
         const SizedBox(height: 8),
@@ -1419,7 +1440,7 @@ class MusicPlayerBar extends StatelessWidget {
     builder: (context, state) {
       final cubit = context.read<MusicCubit>();
       final library = state.library;
-      final track = library.track(library.trackID);
+      final track = library.queued(library.trackID);
       // Без треков плеер нужен только ради кнопки громкостей.
       if (library.tracks.isEmpty && !compact && trailing == null) {
         return const SizedBox.shrink();

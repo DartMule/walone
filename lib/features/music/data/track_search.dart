@@ -2,6 +2,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
+import '../domain/import.dart';
 import '../domain/music.dart';
 
 /// Находит названия, исполнителей и длительность в YouTube Music, а если он
@@ -46,8 +47,21 @@ abstract final class TrackSearch {
     HttpClient client,
     String query,
   ) async {
+    final request = await _ask(client, 'search', {
+      'query': query,
+      // Фильтр «Композиции»: без клипов, альбомов и плейлистов.
+      'params': 'EgWKAQIIAWoKEAkQBRAKEAMQBA==',
+    });
+    return parseYoutube(await _read(request));
+  }
+
+  static Future<HttpClientRequest> _ask(
+    HttpClient client,
+    String method,
+    Map<String, Object> body,
+  ) async {
     final request = await client.postUrl(
-      Uri.https('music.youtube.com', '/youtubei/v1/search', {
+      Uri.https('music.youtube.com', '/youtubei/v1/$method', {
         'prettyPrint': 'false',
       }),
     );
@@ -64,13 +78,85 @@ abstract final class TrackSearch {
               'hl': 'ru',
             },
           },
-          'query': query,
-          // Фильтр «Композиции»: без клипов, альбомов и плейлистов.
-          'params': 'EgWKAQIIAWoKEAkQBRAKEAMQBA==',
+          ...body,
         }),
       ),
     );
-    return parseYoutube(await _read(request));
+    return request;
+  }
+
+  /// Через VPN ответ в сотни килобайт идёт и 20 секунд.
+  static const _radioLimit = Duration(seconds: 25);
+
+  /// Радио YouTube Music: песни, похожие на [seed]. Пусто, если её там нет.
+  static Future<List<MusicTrack>> radio(MusicTrack seed) async {
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final id = await _videoID(client, seed);
+      if (id == null) return const [];
+      final request = await _ask(client, 'next', {
+        'videoId': id,
+        'playlistId': 'RDAMVM$id',
+        'isAudioOnly': true,
+      });
+      return parseRadio(await _read(request).timeout(_radioLimit));
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  static Future<String?> _videoID(HttpClient client, MusicTrack seed) async {
+    for (final key in seed.sourceIDs) {
+      final id = RegExp(r'^(?:online:)?youtube:([\w-]{11})$').firstMatch(key);
+      if (id != null) return id[1];
+    }
+    if (seed.artists.isEmpty) return null;
+    final found = await _youtube(
+      client,
+      songQuery({
+        'name': seed.title,
+        'artists': seed.artists,
+        'duration': seed.duration,
+      }),
+    ).timeout(_radioLimit);
+    final artists = {for (final name in seed.artists) name.toLowerCase()};
+    // Чужая песня увела бы волну в сторону.
+    return found
+        .where((t) => t.artists.any((a) => artists.contains(a.toLowerCase())))
+        .firstOrNull
+        ?.sourceID!
+        .substring('online:youtube:'.length);
+  }
+
+  static List<MusicTrack> parseRadio(String json) {
+    final data = jsonDecode(json);
+    if (data is! Map || data['contents'] is! Map) {
+      throw const FormatException('Неизвестный ответ радио');
+    }
+    final tracks = <MusicTrack>[];
+    void visit(Object? node) {
+      if (node is List) {
+        node.forEach(visit);
+      } else if (node is Map) {
+        if (node['playlistPanelVideoRenderer'] case {
+          'videoId': final String id,
+          'title': {'runs': final List<dynamic> title},
+          'longBylineText': {'runs': final List<dynamic> details},
+          'lengthText': {'runs': [{'text': final String time}, ...]},
+        }) {
+          if (_track(id, _texts(title).join(), _texts(details), time)
+              case final track?) {
+            tracks.add(track);
+          }
+        } else {
+          node.values.forEach(visit);
+        }
+      }
+    }
+
+    visit(data['contents']);
+    return tracks;
   }
 
   static Future<List<MusicTrack>> _itunes(
@@ -136,30 +222,38 @@ abstract final class TrackSearch {
       'playlistItemData': {'videoId': final String id},
       'flexColumns': [final title, final details, ...],
     }) {
-      final name = _runs(title).join().trim();
-      // «Исполнитель, исполнитель и исполнитель • альбом • 3:38».
       final parts = _runs(details);
-      final end = parts.indexOf(' • ');
-      final time = RegExp(r'^(?:(\d+):)?(\d{1,2}):(\d{2})$')
-          .firstMatch(parts.lastOrNull ?? '');
-      if (name.isEmpty || end < 1 || time == null) return null;
-      final artists = [
-        for (var i = 0; i < end; i += 2)
-          if (parts[i].trim().isNotEmpty) parts[i].trim(),
-      ];
-      final seconds =
-          int.parse(time[1] ?? '0') * 3600 +
-          int.parse(time[2]!) * 60 +
-          int.parse(time[3]!);
-      if (artists.isEmpty || seconds == 0) return null;
-      return MusicTrack.online(
-        key: 'youtube:$id',
-        title: name,
-        artists: artists,
-        duration: seconds.toDouble(),
-      );
+      return _track(id, _runs(title).join(), parts, parts.lastOrNull ?? '');
     }
     return null;
+  }
+
+  /// [parts]: «Исполнитель, исполнитель и исполнитель • альбом • 3:38».
+  static MusicTrack? _track(
+    String id,
+    String title,
+    List<String> parts,
+    String length,
+  ) {
+    final name = title.trim();
+    final end = parts.indexOf(' • ');
+    final time = RegExp(r'^(?:(\d+):)?(\d{1,2}):(\d{2})$').firstMatch(length);
+    if (name.isEmpty || end < 1 || time == null) return null;
+    final artists = [
+      for (var i = 0; i < end; i += 2)
+        if (parts[i].trim().isNotEmpty) parts[i].trim(),
+    ];
+    final seconds =
+        int.parse(time[1] ?? '0') * 3600 +
+        int.parse(time[2]!) * 60 +
+        int.parse(time[3]!);
+    if (artists.isEmpty || seconds == 0) return null;
+    return MusicTrack.online(
+      key: 'youtube:$id',
+      title: name,
+      artists: artists,
+      duration: seconds.toDouble(),
+    );
   }
 
   static List<String> _runs(Object? column) => switch (column) {
@@ -168,12 +262,14 @@ abstract final class TrackSearch {
         'text': {'runs': final List<dynamic> runs},
       },
     } =>
-      [
-        for (final run in runs)
-          if (run case {'text': final String text}) text,
-      ],
+      _texts(runs),
     _ => const [],
   };
+
+  static List<String> _texts(List<dynamic> runs) => [
+    for (final run in runs)
+      if (run case {'text': final String text}) text,
+  ];
 
   static List<MusicTrack> parse(String json) {
     final data = jsonDecode(json);

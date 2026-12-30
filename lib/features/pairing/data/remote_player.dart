@@ -104,7 +104,7 @@ class RemotePlayer {
         throw const FormatException('Unknown remote command');
     }
     final m = music.state;
-    final track = m.library.track(m.library.trackID);
+    final track = m.library.queued(m.library.trackID);
     final a = atmosphere.state;
     final t = timer.state;
     return {

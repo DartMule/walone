@@ -18,6 +18,7 @@ import '../data/playlist_offer.dart';
 import '../domain/import.dart';
 import '../domain/music.dart';
 import '../domain/library_replica.dart';
+import 'wave.dart';
 
 class MusicState {
   MusicState({
@@ -68,6 +69,10 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   final MusicRepository repository;
+  late final wave = MusicWave(
+    this,
+    File(p.join(repository.directory.parent.path, 'Wave.json')),
+  );
   final MusicWaveform Function() waveformFactory;
   final _visualization = ValueNotifier<List<double>?>(null);
   ValueListenable<List<double>?> get visualization => _visualization;
@@ -108,7 +113,7 @@ class MusicCubit extends Cubit<MusicState> {
   }
 
   void _syncVisualization(MusicState next) {
-    final track = next.library.track(next.library.trackID);
+    final track = next.library.queued(next.library.trackID);
     final path = track == null ? null : repository.audioPath(track);
     if (path != _waveformPath) {
       _waveform?.cancel();
@@ -227,6 +232,14 @@ class MusicCubit extends Cubit<MusicState> {
     return future;
   }
 
+  /// Растёт, когда музыкой управляет пользователь, а не сама очередь.
+  int get gestures => _gestures;
+  int _gestures = 0;
+  Future<void> _byUser(Future<void> Function() action) {
+    _gestures++;
+    return _run(action);
+  }
+
   Future<void> _run(Future<void> Function() action) => _transaction(() async {
     _error = null;
     try {
@@ -254,12 +267,13 @@ class MusicCubit extends Cubit<MusicState> {
     }
     _position = min(
       repository.library.position,
-      repository.library.track(repository.library.trackID)?.duration ?? 0,
+      repository.library.queued(repository.library.trackID)?.duration ?? 0,
     );
+    await wave.load();
   });
 
   Future<void> select(String id) => _run(() async {
-    if (repository.library.playlist(id) != null) {
+    if (id != waveMusicID && repository.library.playlist(id) != null) {
       await repository.commit(repository.library.copyWith(selectedID: id));
     }
   });
@@ -414,6 +428,9 @@ class MusicCubit extends Cubit<MusicState> {
             else
               p,
         ],
+        wave: playlistID == null
+            ? library.wave.where((t) => !ids.contains(t.id)).toList()
+            : null,
         trackID: stops ? null : library.trackID,
         position: stops ? 0 : library.position,
       ),
@@ -442,6 +459,7 @@ class MusicCubit extends Cubit<MusicState> {
           for (final list in library.playlists)
             list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
         ],
+        wave: [for (final track in library.wave) next[track.id] ?? track],
         trackID: library.trackID == null ? null : swap(library.trackID!),
       ),
       replaced: next.keys.toSet(),
@@ -515,6 +533,10 @@ class MusicCubit extends Cubit<MusicState> {
           for (final list in library.playlists)
             list.copyWith(trackIDs: {...list.trackIDs.map(swap)}.toList()),
         ],
+        wave: {
+          for (final track in library.wave)
+            swap(track.id): merged[swap(track.id)] ?? track,
+        }.values.toList(),
         trackID: library.trackID == null ? null : swap(library.trackID!),
         position: stops ? 0 : library.position,
       ),
@@ -621,6 +643,10 @@ class MusicCubit extends Cubit<MusicState> {
           playlists: [
             for (final list in library.playlists)
               list.copyWith(trackIDs: placed(list.trackIDs)),
+          ],
+          wave: [
+            for (final track in library.wave)
+              swap(track.id) == result.id ? result : track,
           ],
           trackID: library.trackID == null ? null : swap(library.trackID!),
           position: stops ? 0 : library.position,
@@ -991,6 +1017,7 @@ class MusicCubit extends Cubit<MusicState> {
           ] else
             track,
       ],
+      wave: [for (final track in library.wave) swaps[track.id] ?? track],
       playlists: [
         for (final list in library.playlists)
           list.copyWith(
@@ -1184,8 +1211,13 @@ class MusicCubit extends Cubit<MusicState> {
 
   PlaybackPoint? get playbackPoint {
     final current = state;
-    final track = current.library.track(current.library.trackID);
-    if (track == null || !current.position.isFinite) return null;
+    final track = current.library.queued(current.library.trackID);
+    if (track == null ||
+        !current.position.isFinite ||
+        // Песен волны на другом устройстве нет.
+        current.library.playingID == waveMusicID) {
+      return null;
+    }
     final point = (
       trackId: track.id,
       milliseconds: (current.position * 1000).floor(),
@@ -1234,7 +1266,7 @@ class MusicCubit extends Cubit<MusicState> {
     String? trackID,
     String? playlistID,
     bool fromQueue = false,
-  }) => _run(() async {
+  }) => _byUser(() async {
     onUserPlay?.call();
     final library = repository.library;
     if (trackID != null && playlistID != null) {
@@ -1256,7 +1288,7 @@ class MusicCubit extends Cubit<MusicState> {
             position: 0,
           ),
         );
-        if (fromQueue && library.shuffle) {
+        if (fromQueue && library.shuffled) {
           final skip = _remaining.indexOf(trackID);
           if (library.repeatMode == MusicRepeat.playlist &&
               _remaining.length ==
@@ -1277,7 +1309,7 @@ class MusicCubit extends Cubit<MusicState> {
       await repository.commit(
         library.copyWith(
           playingID: library.selectedID,
-          trackID: library.shuffle
+          trackID: library.shuffled
               ? ids[_random.nextInt(ids.length)]
               : ids.first,
           position: 0,
@@ -1289,9 +1321,53 @@ class MusicCubit extends Cubit<MusicState> {
     _intent = true;
     await _start();
   });
+
+  Future<void> playWave(List<MusicTrack> tracks) => _run(() async {
+    if (tracks.isEmpty) return;
+    onUserPlay?.call();
+    await _reset();
+    _remaining = [];
+    _history = [];
+    await repository.commit(
+      repository.library.copyWith(
+        wave: tracks,
+        playingID: waveMusicID,
+        trackID: tracks.first.id,
+        position: 0,
+      ),
+    );
+    // Песни выбирал не пользователь: ненайденную запись можно пропустить.
+    _advanced = true;
+    _skipped = 0;
+    _intent = true;
+    await _start();
+  });
+
+  /// Переход к продолжению волны: ненайденное пропускается, как и в очереди,
+  /// а пауза остаётся паузой.
+  Future<void> resumeWave(String id, {required bool playing}) => _run(() async {
+    if (repository.library.playingID != waveMusicID) return;
+    _advanced = true;
+    _skipped = 0;
+    _intent = playing;
+    await _switch(id);
+  });
+
+  /// Продолжает волну. Далёкое прошлое уходит, чтобы очередь не росла.
+  Future<void> extendWave(List<MusicTrack> tracks) => _run(() async {
+    final library = repository.library;
+    if (library.playingID != waveMusicID) return;
+    final index = library.wave.indexWhere((t) => t.id == library.trackID);
+    final kept = library.wave.skip(max(0, index - 50)).toList();
+    final ids = kept.map((t) => t.id).toSet();
+    await repository.commit(
+      library.copyWith(wave: [...kept, ...tracks.where((t) => ids.add(t.id))]),
+    );
+  });
+
   Future<void> _start() async {
     final library = repository.library;
-    final track = library.track(library.trackID);
+    final track = library.queued(library.trackID);
     if (!_allowed || !_intent || track == null) return;
     if (track.online &&
         _loaded != track.id &&
@@ -1364,7 +1440,7 @@ class MusicCubit extends Cubit<MusicState> {
 
   // Случайный порядок, повтор и правки плейлиста меняют следующий трек.
   void _refreshPrefetch() {
-    final track = repository.library.track(repository.library.trackID);
+    final track = repository.library.queued(repository.library.trackID);
     if (!_playing || track == null || isClosed) {
       // Начатая загрузка продолжится, но новых прежний обход не запустит.
       _prefetchRevision++;
@@ -1382,7 +1458,7 @@ class MusicCubit extends Cubit<MusicState> {
     final queue = playbackQueue.skip(1).take(10).toList();
     repository.online.keepOnly({current.id, ?queue.firstOrNull});
     for (final id in queue) {
-      final next = repository.library.track(id);
+      final next = repository.library.queued(id);
       if (next == null || !next.online) return;
       if (repository.online.missing.value.containsKey(id)) continue;
       repository.online.keepOnly({current.id, id});
@@ -1405,7 +1481,7 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> pause() {
     _silence();
-    return _run(() async {
+    return _byUser(() async {
       _intent = false;
       await _suspend();
     });
@@ -1424,6 +1500,7 @@ class MusicCubit extends Cubit<MusicState> {
   }) {
     // Сразу, не дожидаясь очереди: звук мог остаться без наушников.
     if (clearIntent || _audible && !allowed) _silence();
+    if (clearIntent) _gestures++;
     _audible = allowed;
     return _run(() async {
       _master = master.clamp(0, 1);
@@ -1446,7 +1523,7 @@ class MusicCubit extends Cubit<MusicState> {
 
   Future<void> seek(double seconds) => _run(() async {
     final duration =
-        repository.library.track(repository.library.trackID)?.duration ?? 0;
+        repository.library.queued(repository.library.trackID)?.duration ?? 0;
     _position = seconds.clamp(0, duration);
     if (_loaded != null) {
       await _output?.seek(
@@ -1455,7 +1532,7 @@ class MusicCubit extends Cubit<MusicState> {
     }
     await _savePosition();
   });
-  Future<void> previous() => _run(() async {
+  Future<void> previous() => _byUser(() async {
     if (_position > 3) {
       _position = 0;
       if (_loaded != null) await _output?.seek(Duration.zero);
@@ -1469,7 +1546,7 @@ class MusicCubit extends Cubit<MusicState> {
     bool playable(String id) =>
         !repository.online.missing.value.containsKey(id);
     String? id;
-    if (library.shuffle) {
+    if (library.shuffled) {
       while (id == null && _history.isNotEmpty) {
         final last = _history.removeLast();
         if (playable(last)) id = last;
@@ -1509,23 +1586,33 @@ class MusicCubit extends Cubit<MusicState> {
     final current = library.trackID;
     if (current == null || !ids.contains(current)) return [];
     if (library.repeatMode == MusicRepeat.track) return [current];
-    if (library.shuffle) {
+    if (library.shuffled) {
       _prepareShuffle(library, ids, automatic: true);
       return [current, ..._remaining];
     }
     final index = ids.indexOf(current);
     return [
       ...ids.skip(index),
-      if (library.repeatMode == MusicRepeat.playlist) ...ids.take(index),
+      if (library.repeatMode == MusicRepeat.playlist &&
+          library.playingID != waveMusicID)
+        ...ids.take(index),
     ];
   }
 
-  Future<void> next() => _run(() => _next());
+  Future<void> next() => _byUser(() => _next());
   Future<void> _next({bool automatic = false, bool unavailable = false}) async {
     // Кнопка «Дальше» тоже ведёт к следующему доступному треку.
     _advanced = true;
+    final playing = _intent;
     if (!unavailable) _skipped = 0;
     final library = repository.library;
+    // Волну продолжают новые песни, а не её начало.
+    final onWave = library.playingID == waveMusicID;
+    if (!automatic && onWave) {
+      if (library.queued(library.trackID) case final track?) {
+        wave.skipped(track, _position);
+      }
+    }
     final ids = library.playlist(library.playingID)?.trackIDs ?? [];
     final index = ids.indexOf(library.trackID ?? '');
     if (index < 0) return;
@@ -1543,7 +1630,7 @@ class MusicCubit extends Cubit<MusicState> {
       return;
     }
     String? next;
-    if (library.shuffle) {
+    if (library.shuffled) {
       if (!_prepareShuffle(library, ids, automatic: automatic)) {
         _intent = false;
         _position = 0;
@@ -1563,7 +1650,7 @@ class MusicCubit extends Cubit<MusicState> {
     } else {
       next = index + 1 < ids.length
           ? ids[index + 1]
-          : library.repeatMode == MusicRepeat.playlist
+          : library.repeatMode == MusicRepeat.playlist && !onWave
           ? ids.first
           : null;
     }
@@ -1573,9 +1660,10 @@ class MusicCubit extends Cubit<MusicState> {
       await _output?.pause();
       await _output?.seek(Duration.zero);
       await _savePosition();
+      if (onWave) wave.ended(playing: playing);
       return;
     }
-    if (library.shuffle) _history.add(ids[index]);
+    if (library.shuffled) _history.add(ids[index]);
     await _switch(next);
   }
 
@@ -1602,6 +1690,7 @@ class MusicCubit extends Cubit<MusicState> {
   @override
   Future<void> close() async {
     _timer?.cancel();
+    if (wave.close() case final saving?) await saving;
     _fetching = null;
     _fetchRevision++;
     await _tail;

@@ -113,7 +113,7 @@ class MobileAudioHandler extends BaseAudioHandler {
     if (session == null) return;
     final m = session.music.state;
     final a = session.atmosphere.state;
-    final track = m.library.track(m.library.trackID);
+    final track = m.library.queued(m.library.trackID);
     final background = a.running && a.mix.layers.values.any((l) => l.enabled);
     final playing = _desktop
         ? m.active && session.music.allowed

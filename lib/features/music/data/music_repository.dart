@@ -104,6 +104,31 @@ class MusicRepository {
     }
   }
 
+  ({String? playingID, String? trackID, double position})? _beforeWave;
+
+  /// Волна не сохраняется: на диске остаётся место, где слушали до неё.
+  MusicLibrary _stored(MusicLibrary next) {
+    if (library.playingID != waveMusicID) {
+      _beforeWave = (
+        playingID: library.playingID,
+        trackID: library.trackID,
+        position: library.position,
+      );
+    }
+    if (next.playingID != waveMusicID) return next;
+    final last = _beforeWave;
+    final kept =
+        last != null &&
+        (next.playlist(last.playingID)?.trackIDs.contains(last.trackID) ??
+            false);
+    return next.copyWith(
+      wave: const [],
+      playingID: kept ? last.playingID : null,
+      trackID: kept ? last.trackID : null,
+      position: kept ? last.position : 0,
+    );
+  }
+
   Future<void> commit(
     MusicLibrary next, {
     Set<String> replaced = const {},
@@ -113,7 +138,7 @@ class MusicRepository {
     if (replaced.isEmpty &&
         listEquals(library.tracks, next.tracks) &&
         listEquals(library.playlists, next.playlists)) {
-      await database.save(next, library);
+      await database.save(_stored(next), library);
       library = next;
       return;
     }
@@ -131,7 +156,7 @@ class MusicRepository {
     Map<String, String> moved = const {},
     Set<String> merging = const {},
   }) async {
-    await database.save(next, library, replica: updated);
+    await database.save(_stored(next), library, replica: updated);
     versions = updated;
     library = next;
     // Память о копиях следует за медиатекой: переезжает на новый ID и уходит

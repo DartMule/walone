@@ -34,6 +34,8 @@ import 'features/music/presentation/playlist_exchange.dart';
 import 'features/music/presentation/playlist_picker.dart';
 import 'features/music/presentation/playlist_shelf.dart';
 import 'features/music/presentation/track_cover.dart';
+import 'features/music/presentation/wave.dart';
+import 'features/music/presentation/wave_controls.dart';
 import 'features/statistics/domain/activity.dart';
 import 'features/statistics/presentation/statistics_cubit.dart';
 import 'features/timer/presentation/android_timer_controls.dart';
@@ -856,6 +858,15 @@ class _LibraryState extends State<_Library> {
               style: text.bodyMedium?.copyWith(color: colors.onSurfaceVariant),
             ),
           ),
+        if (!shelf &&
+            _found == null &&
+            kind == 0 &&
+            query.isEmpty &&
+            tracks.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.only(top: 4, bottom: 8),
+            child: WaveCard(music: music, russian: context.russian),
+          ),
         if (!shelf && _found == null)
           Row(
             children: [
@@ -1141,7 +1152,7 @@ class _Player extends StatelessWidget {
     final music = context.read<MusicCubit>();
     final (track, playing, loading) = context.select(
       (MusicCubit c) => (
-        c.state.library.track(c.state.library.trackID),
+        c.state.library.queued(c.state.library.trackID),
         c.state.active,
         c.state.loading,
       ),

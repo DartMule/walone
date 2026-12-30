@@ -6,6 +6,7 @@ import '../../../core/storage.dart';
 
 const _keep = Object();
 const allMusicID = '@all';
+const waveMusicID = '@wave';
 String artistMusicID(String name) => '@artist:${Uri.encodeComponent(name)}';
 
 List<String> cleanArtistNames(Iterable<String> names) => {
@@ -185,7 +186,9 @@ class MusicLibrary {
     this.volume = 0.7,
     this.shuffle = false,
     this.repeatMode = MusicRepeat.off,
+    List<MusicTrack> wave = const [],
   }) : tracks = List.unmodifiable(tracks),
+       wave = List.unmodifiable(wave),
        playlists = List.unmodifiable(playlists),
        artists = List.unmodifiable({
          ...artists,
@@ -203,7 +206,20 @@ class MusicLibrary {
   final bool shuffle;
   final MusicRepeat repeatMode;
 
+  /// Очередь «Моей волны». Живёт до закрытия: ни на диск, ни в обмен не идёт.
+  final List<MusicTrack> wave;
+
+  /// У волны свой порядок, перемешивание к ней не относится.
+  bool get shuffled => shuffle && playingID != waveMusicID;
+
   MusicPlaylist? playlist(String? id) {
+    if (id == waveMusicID) {
+      return MusicPlaylist(
+        id: waveMusicID,
+        name: 'Моя волна',
+        trackIDs: wave.map((t) => t.id).toList(),
+      );
+    }
     if (id == allMusicID) {
       return MusicPlaylist(
         id: allMusicID,
@@ -227,9 +243,19 @@ class MusicLibrary {
   }
 
   bool isSavedPlaylist(String? id) => playlists.any((p) => p.id == id);
+
+  /// Трек медиатеки. Песен волны здесь нет.
   MusicTrack? track(String? id) => tracks.where((t) => t.id == id).firstOrNull;
+
+  /// То же для очереди: играть может и песня волны, которой в медиатеке нет.
+  MusicTrack? queued(String? id) =>
+      track(id) ?? wave.where((t) => t.id == id).firstOrNull;
   List<MusicTrack> tracksIn(String? id) {
-    final byID = {for (final track in tracks) track.id: track};
+    final byID = {
+      if (id == waveMusicID)
+        for (final track in wave) track.id: track,
+      for (final track in tracks) track.id: track,
+    };
     return [
       for (final id in playlist(id)?.trackIDs ?? <String>[])
         if (byID[id] != null) byID[id]!,
@@ -248,6 +274,7 @@ class MusicLibrary {
     double? volume,
     bool? shuffle,
     MusicRepeat? repeatMode,
+    List<MusicTrack>? wave,
   }) => MusicLibrary(
     tracks: tracks ?? this.tracks,
     artists: artists ?? this.artists,
@@ -264,6 +291,7 @@ class MusicLibrary {
     volume: volume ?? this.volume,
     shuffle: shuffle ?? this.shuffle,
     repeatMode: repeatMode ?? this.repeatMode,
+    wave: wave ?? this.wave,
   );
 
   factory MusicLibrary.fromJson(Map<String, dynamic> row) {
@@ -319,9 +347,10 @@ class MusicLibrary {
     'tracks': tracks.map((t) => t.toJson()).toList(),
     'playlists': playlists.map((p) => p.toJson()).toList(),
     'selectedID': selectedID,
-    'playingID': playingID,
-    'trackID': trackID,
-    'position': position,
+    // Песен волны в медиатеке нет, поэтому и места в ней не сохранить.
+    'playingID': playingID == waveMusicID ? null : playingID,
+    'trackID': playingID == waveMusicID ? null : trackID,
+    'position': playingID == waveMusicID ? 0.0 : position,
     'importLimit': importLimit,
     'volume': volume,
     'shuffle': shuffle,
