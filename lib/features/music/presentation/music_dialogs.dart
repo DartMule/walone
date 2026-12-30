@@ -626,7 +626,7 @@ class _MusicImportDialogState extends State<MusicImportDialog> {
                       contentPadding: EdgeInsets.zero,
                       title: const Text('Добавлять новые треки каждые 6 часов'),
                       subtitle: const Text(
-                        'Плейлисты YouTube и SoundCloud, загрузки исполнителей SoundCloud. Пока приложение открыто и есть сеть.',
+                        'Пока приложение открыто и есть сеть, проверяются только первые N треков. Новинки в конце списка за пределами лимита не попадут в подписку. Укажите 0, чтобы проверять весь список.',
                       ),
                       value: _follow,
                       onChanged: state.busy

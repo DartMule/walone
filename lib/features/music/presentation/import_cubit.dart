@@ -312,13 +312,14 @@ class ImportCubit extends Cubit<ImportState> {
   }
 
   Future<void> _run(
-    Future<String> Function(MusicProcess, Directory) action,
-  ) async {
+    Future<String> Function(MusicProcess, Directory) action, {
+    bool lockLibrary = true,
+  }) async {
     if (state.busy || music.state.importing) return;
     final worker = workerFactory();
     _worker = worker;
     worker.progress = _status;
-    music.setImporting(true);
+    if (lockLibrary) music.setImporting(true);
     _status('Подготовка…');
     final task = () async {
       Directory? directory;
@@ -341,7 +342,7 @@ class ImportCubit extends Cubit<ImportState> {
         }
       } finally {
         _worker = null;
-        music.setImporting(false);
+        if (lockLibrary) music.setImporting(false);
         try {
           await directory?.delete(recursive: true);
         } catch (_) {
@@ -831,6 +832,7 @@ class ImportCubit extends Cubit<ImportState> {
     bool online,
     String? youtubeBrowser, {
     String? playlistKey,
+    Set<String>? seen,
     bool background = false,
   }) async {
     if (provider == ImportProvider.web) {
@@ -1005,6 +1007,7 @@ class ImportCubit extends Cubit<ImportState> {
       args,
       ffmpeg,
       playlistKey: playlistKey,
+      seen: seen,
       background: background,
     );
   }
@@ -1058,6 +1061,7 @@ class ImportCubit extends Cubit<ImportState> {
     List<String> args,
     String ffmpeg, {
     String? playlistKey,
+    Set<String>? seen,
     bool background = false,
   }) async {
     String? playlistID = link.playlist ? null : destination;
@@ -1066,7 +1070,7 @@ class ImportCubit extends Cubit<ImportState> {
         : link.provider == ImportProvider.spotify
         ? 'Spotify'
         : 'SoundCloud';
-    var added = 0, skipped = 0;
+    var added = 0, skipped = 0, known = 0;
     Object? lastError;
     for (var i = 0; i < entries.length; i++) {
       worker.check();
@@ -1082,6 +1086,14 @@ class ImportCubit extends Cubit<ImportState> {
         continue;
       }
       final id = '${row['id']}';
+      if (background &&
+          !music.repository.library.isSavedPlaylist(playlistKey)) {
+        return '';
+      }
+      if (seen?.contains(id) == true) {
+        known++;
+        continue;
+      }
       final sourceID = row['spotifyID'] is String
           ? 'spotify:${row['spotifyID']}'
           : '${youtube ? 'youtube' : 'soundcloud'}:$id';
@@ -1095,7 +1107,8 @@ class ImportCubit extends Cubit<ImportState> {
                     ?.trackIDs
                     .contains(prepared.id) ==
                 true) {
-          added++;
+          seen?.add(id);
+          known++;
           continue;
         }
         if (prepared == null) {
@@ -1184,13 +1197,14 @@ class ImportCubit extends Cubit<ImportState> {
               ? label
               : name.trim().substring(0, min(80, name.trim().length)),
         );
+        seen?.add(id);
         playlistID ??= playlistKey ?? music.repository.library.selectedID;
         added++;
       } finally {
         await music.repository.discard([prepared]);
       }
     }
-    if (added == 0) {
+    if (added == 0 && (known == 0 || lastError != null)) {
       throw lastError ?? StateError('$label не вернул доступные полные записи');
     }
     return '$label: добавлено $added, пропущено $skipped.';

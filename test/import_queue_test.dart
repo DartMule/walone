@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,32 @@ import 'package:walone/features/music/presentation/music_cubit.dart';
 
 import 'media_fakes.dart';
 import 'music_library_test.dart' show PlaylistProcess;
+
+class WaitingPlaylist extends PlaylistProcess {
+  final started = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<String> run(
+    String tool,
+    List<String> arguments,
+    Directory directory, {
+    Duration timeout = const Duration(minutes: 60),
+    bool capture = false,
+  }) async {
+    if (arguments.contains('--flat-playlist')) {
+      started.complete();
+      await resume.future;
+    }
+    return super.run(
+      tool,
+      arguments,
+      directory,
+      timeout: timeout,
+      capture: capture,
+    );
+  }
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -54,6 +81,38 @@ void main() {
     ]) {
       expect(() => mediaUri(value), throwsFormatException, reason: value);
     }
+  });
+
+  test('DNS по HTTPS только для подменённых ответов VPN и с повторной проверкой IP', () async {
+    final public = InternetAddress('104.20.23.154');
+    final vpn = InternetAddress('198.18.1.62');
+    final local = InternetAddress('192.168.1.1');
+    var queries = 0;
+    Future<InternetAddress> resolve(
+      List<InternetAddress> system,
+      List<InternetAddress> fallback,
+    ) => resolveMediaHost(
+      'example.com',
+      lookup: (_) async => system,
+      httpsLookup: (host) async {
+        expect(host, 'example.com');
+        queries++;
+        return fallback;
+      },
+    );
+    expect(await resolve([public], []), public);
+    await expectLater(resolve([vpn, local], [public]), throwsFormatException);
+    await expectLater(resolve([local], [public]), throwsFormatException);
+    await expectLater(resolve([], [public]), throwsFormatException);
+    expect(queries, 0);
+    expect(
+      await resolve([vpn, InternetAddress('198.19.255.254')], [public]),
+      public,
+    );
+    expect(queries, 1);
+    await expectLater(resolve([vpn], [public, local]), throwsFormatException);
+    await expectLater(resolve([vpn], [vpn]), throwsFormatException);
+    await expectLater(resolve([vpn], []), throwsFormatException);
   });
 
   test('Прогресс отображает только числовые поля', () {
@@ -167,6 +226,102 @@ void main() {
         expect(music.repository.library.playlist(id), isNotNull);
       },
     );
+    test('Подписка повторяет только неудачные загрузки', () async {
+      final failed = {'abcdefghij1'};
+      final process = PlaylistProcess(failedDownloads: failed);
+      worker = process;
+      await cubit.runQueue(links: parseBatch(playlist), follow: true);
+      expect(cubit.state.error, isNull);
+      failed.clear();
+      await cubit.refreshSubscriptions(force: true);
+      await cubit.refreshSubscriptions(force: true);
+      expect(process.downloadedIDs, [
+        'abcdefghij0',
+        'abcdefghij1',
+        'abcdefghij2',
+        'abcdefghij1',
+      ]);
+      expect(music.repository.library.playlists.single.trackIDs.length, 3);
+    });
+
+    for (final fromLibrary in [false, true]) {
+      test(
+        'Подписка помнит удаление после перезапуска, из медиатеки: $fromLibrary',
+        () async {
+          final rows = <String, Map<String, dynamic>>{
+            '1': {'id': '1', 'title': 'One', 'duration': 10},
+          };
+          final process = PlaylistProcess(soundcloudTracks: rows);
+          worker = process;
+          await cubit.runQueue(links: parseBatch(profile), follow: true);
+          final id = cubit.queue.subscriptions.single.target!;
+          rows['2'] = {'id': '2', 'title': 'Two', 'duration': 11};
+          await cubit.refreshSubscriptions(force: true);
+          final trackIDs = music.repository.library.playlist(id)!.trackIDs;
+          await music.removeTracks(
+            trackIDs.toSet(),
+            playlistID: fromLibrary ? null : id,
+          );
+          await cubit.close();
+          cubit = create();
+          await cubit.startQueue(store);
+          rows['3'] = {'id': '3', 'title': 'Three', 'duration': 12};
+          await cubit.refreshSubscriptions(force: true);
+          expect(process.downloadedIDs, ['1', '2', '3']);
+          expect(music.repository.library.playlist(id)!.trackIDs.length, 1);
+          expect(
+            music.repository.library
+                .playlist(id)!
+                .trackIDs
+                .toSet()
+                .intersection(trackIDs.toSet()),
+            isEmpty,
+          );
+        },
+      );
+    }
+    for (final deleteList in [false, true]) {
+      test(
+        'Медиатека доступна во время запроса подписки, удалить список: $deleteList',
+        () async {
+          worker = PlaylistProcess();
+          await cubit.runQueue(links: parseBatch(playlist), follow: true);
+          final job = cubit.queue.subscriptions.single;
+          final id = job.target!;
+          job.checked = null;
+          final process = WaitingPlaylist();
+          worker = process;
+          final refresh = cubit.refreshSubscriptions();
+          await process.started.future;
+          final removed = music.repository.library.playlist(id)!.trackIDs.first;
+          try {
+            if (deleteList) {
+              await music.deletePlaylist(id);
+              expect(music.repository.library.playlist(id), isNull);
+            } else {
+              await music.removeTrack(removed, id);
+              expect(
+                music.repository.library.playlist(id)!.trackIDs,
+                isNot(contains(removed)),
+              );
+            }
+          } finally {
+            process.resume.complete();
+            await refresh;
+          }
+          if (deleteList) {
+            expect(music.repository.library.playlist(id), isNull);
+          } else {
+            expect(
+              music.repository.library.playlist(id)!.trackIDs,
+              isNot(contains(removed)),
+            );
+          }
+          expect(process.downloadedIDs, isEmpty);
+        },
+      );
+    }
+
     test('Остановка при нарезке сохраняет задание', () async {
       worker.cancelAt = 1;
       await cubit.runQueue(links: parseBatch(video));
@@ -252,6 +407,7 @@ void main() {
           find.text('Добавлять новые треки каждые 6 часов'),
           findsOneWidget,
         );
+        expect(find.textContaining('в конце списка'), findsOneWidget);
         expect(tester.takeException(), isNull);
         await tester.pumpWidget(const SizedBox.shrink());
         await importer.close();

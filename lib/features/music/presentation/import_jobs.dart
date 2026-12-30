@@ -27,6 +27,7 @@ extension ImportJobs on ImportCubit {
     final jobs = queue.subscriptions.where((j) => force || j.due).toList();
     if (jobs.isEmpty) return;
     final previous = state;
+    // Во время сетевых запросов библиотека доступна. MusicCubit.accept ставит записи в очередь транзакций.
     await _run((worker, root) async {
       _chooseArtist = (name, matches) async =>
           matches.length == 1 ? matches.first : name;
@@ -36,7 +37,6 @@ extension ImportJobs on ImportCubit {
         worker.check();
         if (music.offline.value) break;
         job.checked = DateTime.now();
-        await queue.save();
         if (!music.repository.library.isSavedPlaylist(job.target)) {
           queue.subscriptions.remove(job);
           await queue.save();
@@ -50,13 +50,18 @@ extension ImportJobs on ImportCubit {
           rethrow;
         } catch (_) {
           failed++;
+        } finally {
+          if (!music.repository.library.isSavedPlaylist(job.target)) {
+            queue.subscriptions.remove(job);
+          }
+          await queue.save();
         }
       }
       if (failed > 0) {
         return 'Не удалось обновить подписки: $failed. Повторим позже.';
       }
       return force ? 'Подписки обновлены' : '';
-    });
+    }, lockLibrary: false);
     if (!force && state.error == null && state.status.isEmpty && !isClosed) {
       _restoreResult(previous);
     }
@@ -85,6 +90,7 @@ extension ImportJobs on ImportCubit {
                 (link.playlist || link.provider == ImportProvider.youtube)
             ? job.target
             : null,
+        seen: job.follow ? job.seen : null,
         background: background,
       );
     } finally {

@@ -43,6 +43,8 @@ class ImportJob {
   final String? browser;
   final bool online;
   DateTime? checked;
+  // Удаление из медиатеки не сбрасывает историю подписки.
+  final seen = <String>{};
 
   static bool canSave(MusicLink link) =>
       link.provider == ImportProvider.youtube ||
@@ -79,6 +81,7 @@ class ImportJob {
     'target': target,
     'follow': follow,
     'checked': checked?.toUtc().toIso8601String(),
+    if (follow) 'seen': seen.toList(),
   };
 
   factory ImportJob.read(Map<String, dynamic> json) {
@@ -100,7 +103,7 @@ class ImportJob {
       target,
       follow: follow,
       checked: DateTime.tryParse(json['checked'] as String? ?? ''),
-    );
+    )..seen.addAll((json['seen'] as List<dynamic>? ?? const []).cast<String>());
   }
 }
 

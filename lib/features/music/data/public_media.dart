@@ -47,13 +47,55 @@ bool directAudio(Uri uri) => const {
   '.aiff',
 }.contains(p.extension(uri.path).toLowerCase());
 
+Future<List<InternetAddress>> _systemLookup(String host) =>
+    InternetAddress.lookup(host, type: InternetAddressType.IPv4);
+
+bool _vpnAddress(InternetAddress ip) {
+  final bytes = ip.rawAddress;
+  return ip.type == InternetAddressType.IPv4 &&
+      bytes[0] == 198 &&
+      (bytes[1] == 18 || bytes[1] == 19);
+}
+
+// Обычный сокет ОС сохраняет системный маршрут, включая VPN.
+// В отличие от VkRoute здесь нет привязки к физическому интерфейсу.
+Future<List<InternetAddress>> _httpsLookup(String host) async {
+  final client = HttpClient()
+    ..connectionTimeout = _timeout
+    ..findProxy = ((_) => 'DIRECT');
+  try {
+    final request = await client.getUrl(
+      Uri.https('1.1.1.1', '/dns-query', {'name': host, 'type': 'A'}),
+    );
+    request.followRedirects = false;
+    request.headers.set(HttpHeaders.acceptHeader, 'application/dns-json');
+    final response = await request.close().timeout(_timeout);
+    if (response.statusCode != 200) throw const FormatException();
+    final data = jsonDecode(
+      await utf8.decoder.bind(response).join().timeout(_timeout),
+    ) as Map<String, dynamic>;
+    if (data['Status'] != 0) throw const FormatException();
+    return [
+      for (final row in data['Answer'] as List<dynamic>? ?? const [])
+        if (row['type'] == 1) InternetAddress(row['data'] as String),
+    ];
+  } finally {
+    client.close(force: true);
+  }
+}
+
+// Повторяем запрос по HTTPS только при подмене всего ответа адресами 198.18/15.
 // Соединяемся с проверенным IP без повторного DNS-запроса, включая редиректы.
-Future<InternetAddress> _resolve(String host) async {
+Future<InternetAddress> resolveMediaHost(
+  String host, {
+  Future<List<InternetAddress>> Function(String) lookup = _systemLookup,
+  Future<List<InternetAddress>> Function(String) httpsLookup = _httpsLookup,
+}) async {
   if (!publicHost(host)) throw const FormatException();
-  final ips = await InternetAddress.lookup(
-    host,
-    type: InternetAddressType.IPv4,
-  ).timeout(_timeout);
+  var ips = await lookup(host).timeout(_timeout);
+  if (ips.isNotEmpty && ips.every(_vpnAddress)) {
+    ips = await httpsLookup(host).timeout(_timeout);
+  }
   if (ips.isEmpty || !ips.every(VkRoute.isPublicIPv4)) {
     throw const FormatException();
   }
@@ -67,7 +109,7 @@ HttpClient publicMediaClient() => HttpClient()
   ..connectionFactory = (uri, _, _) async {
     final host = mediaUri(uri.toString()).host;
     final socket = await Socket.connect(
-      await _resolve(host),
+      await resolveMediaHost(host),
       443,
       timeout: _timeout,
     );
@@ -175,7 +217,7 @@ class MediaTunnel {
         ).firstMatch(header)?[1]?.toLowerCase();
         if (host == null) return;
         final upstream = remote = await Socket.connect(
-          await _resolve(host),
+          await resolveMediaHost(host),
           443,
           timeout: _timeout,
         );
