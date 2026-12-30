@@ -578,6 +578,27 @@ void main() {
       expect(repository.online.missing.value, isEmpty);
     });
 
+    test('не даёт скачанному прежнему звуку занять место новой', () async {
+      final old = online('a');
+      await playlist([old]);
+      final gate = Completer<void>();
+      final asked = Completer<void>();
+      repository.online.loader = (_, target, _) async {
+        asked.complete();
+        await gate.future;
+        await target.writeAsString('10');
+      };
+      final download = music.downloadOnline(old);
+      final failed = expectLater(download, throwsStateError);
+      await asked.future;
+      await sync(old);
+      gate.complete();
+      await failed;
+      final track = repository.library.tracks.single;
+      expect(track.online, isTrue);
+      expect(track.title, 'Новая');
+    });
+
     test('после перезапуска начинается с нуля и молчит', () async {
       final old = online('a');
       final id = await playlist([old]);
@@ -1007,6 +1028,34 @@ void main() {
       expect(repository.library.playlists.single.name, 'Список');
     }
     expect(worker.searches, isEmpty);
+    await importer.close();
+  });
+
+  test('Синхронизация ждёт, пока пользователь добавляет файлы', () async {
+    final importer = ImportCubit(
+      music,
+      FakeVkSession(root),
+      soundcloud: FakeSoundcloud(),
+    );
+    music.setImporting(true);
+    final added = importer.addSynced(
+      [
+        {
+          'song_id': 'x',
+          'name': 'Песня',
+          'artists': ['Автор'],
+          'duration': 200,
+        },
+      ],
+      service: 'Spotify',
+      playlistID: 'online:x',
+      name: 'Список',
+      onTop: false,
+      check: () {},
+    );
+    await pumpEventQueue();
+    music.setImporting(false);
+    expect(await added, 1);
     await importer.close();
   });
 

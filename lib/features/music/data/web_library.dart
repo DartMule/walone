@@ -97,18 +97,26 @@ abstract class WebLibrary {
     stop();
     final turn = _turn;
     _open.add(this);
+    _loggingIn = login;
     try {
       await _start(login, turn);
     } catch (_) {
       // Вместо этого окна могли уже открыть новое.
       if (turn == _turn) stop();
       rethrow;
+    } finally {
+      if (turn == _turn) _loggingIn = false;
     }
   }
 
+  bool _loggingIn = false;
+
+  /// Страница сейчас нужна: фоновое обновление другого сервиса подождёт.
+  bool get _busy => _loggingIn;
+
   /// Прокси VK на Android действует на все страницы приложения, поэтому
   /// VK и другой сервис не открываются одновременно.
-  Future<void> _separateVk() async {
+  Future<void> _separateVk(bool login) async {
     if (!Platform.isAndroid) return;
     if (this is VkLibrary) {
       if (_open.any((library) => library is! VkLibrary)) {
@@ -118,14 +126,18 @@ abstract class WebLibrary {
       }
       return;
     }
-    for (final library in _open.whereType<VkLibrary>().toList()) {
-      library.stop();
+    final pages = _open.whereType<VkLibrary>().toList();
+    if (pages.any((vk) => login ? vk._loggingIn : vk._busy)) {
+      throw ImportTemporaryFailure('Сейчас открыт VK. Попробуйте позже.');
+    }
+    for (final vk in pages) {
+      vk.stop();
     }
     await VkRoute.cleared;
   }
 
   Future<void> _start(bool login, int turn) async {
-    await _separateVk();
+    await _separateVk(login);
     if (!Platform.isAndroid && !await WebviewWindow.isWebviewAvailable()) {
       throw StateError(
         'Установите Microsoft Edge WebView2 Runtime для входа в $service',
@@ -230,13 +242,16 @@ abstract class WebLibrary {
   /// [check] прерывает ожидание, если ответ уже не нужен.
   Future<Object?> read(String expression, {void Function()? check}) async {
     final view = _view;
-    if (view == null) throw StateError('Окно $service закрыто');
+    // Закрытое окно ничего не говорит о самой записи.
+    if (view == null) throw ImportTemporaryFailure('Окно $service закрыто');
     await view.evaluateJavaScript(request(expression));
     final deadline = DateTime.now().add(const Duration(minutes: 3));
     while (DateTime.now().isBefore(deadline)) {
       await Future<void>.delayed(const Duration(milliseconds: 200));
       check?.call();
-      if (!identical(_view, view)) throw StateError('Окно $service закрыто');
+      if (!identical(_view, view)) {
+        throw ImportTemporaryFailure('Окно $service закрыто');
+      }
       final result = _decode(await view.evaluateJavaScript(poll));
       if (result is! Map<String, dynamic>) continue;
       if (result['value'] case final value?) return value;
@@ -473,6 +488,7 @@ class VkLibrary extends WebLibrary {
     final result = _last.then((_) async {
       check?.call();
       if (_shut != shut) return null;
+      _asking = true;
       // Данные записей на странице со временем устаревают.
       if (!isOpen ||
           DateTime.now().difference(_opened) > const Duration(minutes: 30)) {
@@ -490,9 +506,15 @@ class VkLibrary extends WebLibrary {
         rethrow;
       }
     });
-    _last = result.then((_) {}, onError: (_) {});
+    _last = result.then((_) {}, onError: (_) {}).whenComplete(() {
+      _asking = false;
+    });
     return result;
   }
+
+  bool _asking = false;
+  @override
+  bool get _busy => super._busy || _asking;
 
   static Uri? _address(Object? url) {
     final uri = url is String ? Uri.tryParse(url) : null;

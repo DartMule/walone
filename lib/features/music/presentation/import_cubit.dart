@@ -1289,9 +1289,9 @@ class ImportCubit extends Cubit<ImportState> {
     required bool onTop,
     required void Function() check,
   }) async {
-    // Ждём импорт пользователя и обновление другого сервиса.
-    while (_task != null) {
-      await _task;
+    // Ждём импорт пользователя, выбор файлов и обновление другого сервиса.
+    while (_task != null || music.state.importing) {
+      await (_task ?? music.stream.firstWhere((s) => !s.importing));
     }
     check();
     final before = state;

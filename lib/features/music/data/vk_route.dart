@@ -219,6 +219,16 @@ class VkRoute {
         _desktopOwner = this;
       }
       final proxyPort = port;
+      if (Platform.isAndroid && !_diagnostic) {
+        // До установки прокси: отмена должна снять и тот, что ещё ставится.
+        _androidOwner = proxyPort;
+        mobileChannel.setMethodCallHandler((call) async {
+          if (call.method == 'vkNetworkChanged' &&
+              call.arguments == _androidOwner) {
+            invalidate();
+          }
+        });
+      }
       if (await _channel.invokeMethod<bool>('vkProxy', proxyPort) != true) {
         throw VkRouteError();
       }
@@ -235,15 +245,6 @@ class VkRoute {
       if (_closed && (_diagnostic || Platform.isAndroid)) {
         await mobileChannel.invokeMethod<void>('vkClose', proxyPort);
         throw VkRouteError();
-      }
-      if (Platform.isAndroid && !_diagnostic) {
-        _androidOwner = proxyPort;
-        mobileChannel.setMethodCallHandler((call) async {
-          if (call.method == 'vkNetworkChanged' &&
-              call.arguments == _androidOwner) {
-            invalidate();
-          }
-        });
       }
       try {
         view = await createView();
